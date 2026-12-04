@@ -16,6 +16,7 @@ class Zona(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     nombre = Column(String(100), nullable=False)
+    codigo = Column(String(3), nullable=True)
     dias_reparto = Column(JSON, nullable=True)
     color = Column(String(7), nullable=True)
     activo = Column(Boolean, default=True, nullable=False)

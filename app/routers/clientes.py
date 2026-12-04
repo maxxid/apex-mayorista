@@ -1,15 +1,22 @@
-"""Router de Clientes: CRUD básico."""
+"""Router de Clientes: CRUD básico, distribución y WhatsApp."""
 
-from typing import Optional
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 from app.database import get_db
 from app.models.cliente import Cliente
+from app.models.oferta import Oferta
+from app.models.pedido import Pedido, PedidoItem
+from app.models.producto import Producto
+from app.models.subzona import Subzona
+from app.models.zona import Zona
 from app.schemas.common import RespuestaData, RespuestaLista
 from app.auth.dependencies import get_current_user, require_role
 from app.models.usuario import Usuario
-from app.services import auditoria_service
+from app.services import auditoria_service, precio_service, stock_service, telefono_service, wa_service
 
 router = APIRouter(prefix="/api/clientes", tags=["Clientes"])
 
@@ -23,6 +30,10 @@ def _cli_to_dict(c):
         "saldo_cta_corriente": c.saldo_cta_corriente or 0,
         "limite_credito": c.limite_credito or 0,
         "zona_id": c.zona_id, "zona_nombre": c.zona.nombre if c.zona else None,
+        "subzona_id": c.subzona_id,
+        "subzona_nombre": c.subzona.nombre if c.subzona else None,
+        "orden": c.orden,
+        "codigo_cliente": c.codigo_cliente,
         "lista_precio_id": c.lista_precio_id,
         "lista_precio_nombre": c.lista_precio.nombre if c.lista_precio else None,
         "categoria_comercio": c.categoria_comercio,
@@ -64,6 +75,8 @@ class ClienteCreate(BaseModel):
     limite_credito: float = 0.0
     notas: Optional[str] = None
     zona_id: Optional[int] = None
+    subzona_id: Optional[int] = None
+    orden: Optional[int] = None
     lista_precio_id: Optional[int] = None
     categoria_comercio: Optional[str] = None
     dia_visita: Optional[int] = None
@@ -84,6 +97,8 @@ class ClienteUpdate(BaseModel):
     notas: Optional[str] = None
     activo: Optional[bool] = None
     zona_id: Optional[int] = None
+    subzona_id: Optional[int] = None
+    orden: Optional[int] = None
     lista_precio_id: Optional[int] = None
     categoria_comercio: Optional[str] = None
     dia_visita: Optional[int] = None
@@ -98,18 +113,127 @@ class AbonoCreate(BaseModel):
     notas: Optional[str] = None
 
 
+class RenumerarRequest(BaseModel):
+    zona_id: int
+    subzona_id: Optional[int] = None
+    order: List[int]
+
+
+def _normalizar_telefono(valor):
+    """Devuelve (telefono_a_guardar, warning). Nunca pierde lo cargado."""
+    if not valor:
+        return valor, None
+    normalizado = telefono_service.normalizar_telefono_ar(valor)
+    if normalizado:
+        return normalizado, None
+    return valor, f"No se pudo normalizar el teléfono '{valor}'. Se guardó tal cual."
+
+
+def _warning_orden_duplicado(db: Session, cliente: Cliente):
+    if not cliente.orden or not cliente.zona_id:
+        return None
+    query = db.query(Cliente).filter(
+        Cliente.id != cliente.id,
+        Cliente.activo == True,
+        Cliente.zona_id == cliente.zona_id,
+        Cliente.orden == cliente.orden,
+    )
+    if cliente.subzona_id:
+        query = query.filter(Cliente.subzona_id == cliente.subzona_id)
+    else:
+        query = query.filter(Cliente.subzona_id.is_(None))
+    if query.first():
+        return f"El orden {cliente.orden} está duplicado en esta zona. Sugerencia: renumerar."
+    return None
+
+
+def _preventista_nombre(db: Session, preventista_id, user) -> str:
+    if preventista_id:
+        u = db.query(Usuario).filter(Usuario.id == preventista_id).first()
+        if u:
+            return u.nombre
+    return getattr(user, "nombre", None) or "tu preventista"
+
+
+def _habitual_data(db: Session, cliente: Cliente, dias: int = 90) -> list:
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=dias)
+    filas = (
+        db.query(PedidoItem, Pedido)
+        .join(Pedido, Pedido.id == PedidoItem.pedido_id)
+        .filter(
+            Pedido.cliente_id == cliente.id,
+            Pedido.venta_id.isnot(None),
+            Pedido.fecha_pedido >= cutoff,
+        )
+        .order_by(Pedido.fecha_pedido.desc(), PedidoItem.id.desc())
+        .all()
+    )
+    if not filas:
+        return []
+
+    agrupado = {}
+    for item, pedido in filas:
+        dato = agrupado.setdefault(item.producto_id, {
+            "pedidos": set(), "ultimo": None, "fecha": None,
+        })
+        dato["pedidos"].add(pedido.id)
+        if dato["ultimo"] is None:
+            dato["ultimo"] = item
+            dato["fecha"] = pedido.fecha_pedido
+
+    ids = list(agrupado.keys())
+    productos = {
+        p.id: p for p in db.query(Producto).filter(Producto.id.in_(ids)).all()
+    }
+    precios = precio_service.precios_de_lista(db, ids, cliente.lista_precio_id)
+    disponible = stock_service.disponible_bulk(db, ids)
+
+    filas_salida = []
+    for producto_id, dato in agrupado.items():
+        producto = productos.get(producto_id)
+        if not producto:
+            continue
+        precio_unidad, precio_bulto = precios.get(producto_id, (None, None))
+        factor = float(producto.unidades_por_bulto or 1) or 1.0
+        if precio_unidad is None:
+            precio_unidad = float(producto.precio_venta or 0)
+        if precio_bulto is None:
+            precio_bulto = float(precio_unidad or 0) * factor
+        disp, proy = disponible.get(producto_id, (0.0, 0.0))
+        ultimo = dato["ultimo"]
+        filas_salida.append({
+            "producto_id": producto_id,
+            "producto_nombre": producto.nombre,
+            "marca": producto.marca,
+            "rubro": producto.categoria.nombre if producto.categoria else None,
+            "unidades_por_bulto": factor,
+            "precio_unidad": round(float(precio_unidad), 2),
+            "precio_bulto": round(float(precio_bulto), 2),
+            "veces_pedido": len(dato["pedidos"]),
+            "ultima_cantidad": float(ultimo.cantidad or 0),
+            "ultima_unidad": ultimo.unidad_pedido or "unidad",
+            "ultima_fecha": dato["fecha"].isoformat() if dato["fecha"] else None,
+            "disponible": None if producto.controla_stock is False else round(disp, 2),
+            "proyectado": None if producto.controla_stock is False else round(proy, 2),
+        })
+    filas_salida.sort(key=lambda f: (-f["veces_pedido"], f["ultima_fecha"] or ""))
+    return filas_salida
+
+
 @router.get("", response_model=RespuestaLista)
 def listar(
     search: Optional[str] = Query(None),
     zona_id: Optional[int] = Query(None),
+    subzona_id: Optional[int] = None,
     dia_visita: Optional[int] = Query(None),
     lista_precio_id: Optional[int] = Query(None),
+    order_by: str = "codigo",
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
     user: Usuario = Depends(get_current_user),
 ):
-    """Lista clientes con búsqueda, filtros de distribución y paginación."""
+    """Lista clientes con búsqueda, filtros y orden por código de cliente."""
     query = db.query(Cliente).filter(Cliente.activo == True)
 
     if search:
@@ -119,14 +243,29 @@ def listar(
         )
     if zona_id is not None:
         query = query.filter(Cliente.zona_id == zona_id)
+    if subzona_id is not None:
+        query = query.filter(Cliente.subzona_id == subzona_id)
     if dia_visita is not None:
         query = query.filter(Cliente.dia_visita == dia_visita)
     if lista_precio_id is not None:
         query = query.filter(Cliente.lista_precio_id == lista_precio_id)
 
     total = query.count()
+
+    if order_by == "nombre":
+        orden = (Cliente.nombre.asc(),)
+    else:
+        query = query.outerjoin(Zona, Cliente.zona_id == Zona.id)
+        query = query.outerjoin(Subzona, Cliente.subzona_id == Subzona.id)
+        orden = (
+            Zona.codigo.asc().nulls_last(),
+            Subzona.codigo.asc().nulls_first(),
+            Cliente.orden.asc().nulls_last(),
+            Cliente.nombre.asc(),
+        )
+
     clientes = (
-        query.order_by(Cliente.nombre)
+        query.order_by(*orden)
         .offset((page - 1) * page_size)
         .limit(page_size)
         .all()
@@ -135,6 +274,42 @@ def listar(
         data=[_cli_to_dict(c) for c in clientes], total=total, page=page, page_size=page_size,
         message=f"{total} cliente(s)"
     )
+
+
+@router.get("/proximo-orden", response_model=RespuestaData)
+def proximo_orden(
+    zona_id: int = Query(...),
+    subzona_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_current_user),
+):
+    query = db.query(func.max(Cliente.orden)).filter(Cliente.zona_id == zona_id)
+    if subzona_id is not None:
+        query = query.filter(Cliente.subzona_id == subzona_id)
+    maximo = query.scalar()
+    return RespuestaData(data={"orden": int(maximo or 0) + 1})
+
+
+@router.post("/renumerar", response_model=RespuestaData)
+def renumerar(
+    data: RenumerarRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role("admin", "encargado", permiso="gestionar_clientes")),
+):
+    afectados = 0
+    for indice, cliente_id in enumerate(data.order, start=1):
+        query = db.query(Cliente).filter(
+            Cliente.id == cliente_id, Cliente.zona_id == data.zona_id
+        )
+        if data.subzona_id is not None:
+            query = query.filter(Cliente.subzona_id == data.subzona_id)
+        cliente = query.first()
+        if cliente is None:
+            continue
+        cliente.orden = indice
+        afectados += 1
+    db.commit()
+    return RespuestaData(data={"afectados": afectados}, message=f"{afectados} cliente(s) renumerados")
 
 
 @router.get("/{cliente_id}", response_model=RespuestaData)
@@ -160,10 +335,19 @@ def crear(
     _validar_distribucion(
         data.dia_visita, data.frecuencia, data.categoria_comercio, data.lat, data.lng
     )
-    cliente = Cliente(**data.model_dump())
+    payload = data.model_dump()
+    telefono, telefono_warning = _normalizar_telefono(payload.get("telefono"))
+    payload["telefono"] = telefono
+    cliente = Cliente(**payload)
     db.add(cliente)
     db.commit()
     db.refresh(cliente)
+    warnings = []
+    if telefono_warning:
+        warnings.append(telefono_warning)
+    orden_warning = _warning_orden_duplicado(db, cliente)
+    if orden_warning:
+        warnings.append(orden_warning)
     auditoria_service.registrar(db, user.id, "cliente_creado", None, None, {
         "cliente_id": cliente.id,
         "nombre": cliente.nombre,
@@ -171,7 +355,9 @@ def crear(
         "tipo_documento": cliente.tipo_documento,
         "numero_documento": cliente.numero_documento,
     })
-    return RespuestaData(data=_cli_to_dict(cliente), message="Cliente creado")
+    salida = _cli_to_dict(cliente)
+    salida["warnings"] = warnings
+    return RespuestaData(data=salida, message="Cliente creado")
 
 
 @router.put("/{cliente_id}", response_model=RespuestaData)
@@ -186,6 +372,10 @@ def actualizar(
     if not cliente:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
     update = data.model_dump(exclude_unset=True)
+    telefono_warning = None
+    if "telefono" in update:
+        telefono, telefono_warning = _normalizar_telefono(update["telefono"])
+        update["telefono"] = telefono
     _validar_distribucion(
         update.get("dia_visita", cliente.dia_visita),
         update.get("frecuencia", cliente.frecuencia),
@@ -227,7 +417,91 @@ def actualizar(
             "nombre": cliente.nombre,
         })
 
-    return RespuestaData(data=_cli_to_dict(cliente), message="Cliente actualizado")
+    warnings = []
+    if telefono_warning:
+        warnings.append(telefono_warning)
+    orden_warning = _warning_orden_duplicado(db, cliente)
+    if orden_warning:
+        warnings.append(orden_warning)
+    salida = _cli_to_dict(cliente)
+    salida["warnings"] = warnings
+    return RespuestaData(data=salida, message="Cliente actualizado")
+
+
+@router.get("/{cliente_id}/habitual", response_model=RespuestaLista)
+def habitual(
+    cliente_id: int,
+    dias: int = Query(90, ge=1, le=3650),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_current_user),
+):
+    """Productos que el cliente compró (pedidos entregados) en el período."""
+    cliente = db.query(Cliente).filter(Cliente.id == cliente_id).first()
+    if not cliente:
+        raise HTTPException(status_code=404, detail="Cliente no encontrado")
+    filas = _habitual_data(db, cliente, dias)
+    return RespuestaLista(data=filas, total=len(filas), message=f"{len(filas)} producto(s) habitual(es)")
+
+
+def _respuesta_wa(cliente, mensaje):
+    url = wa_service.construir_url_wa(cliente.telefono, mensaje)
+    return RespuestaData(
+        data={"telefono": cliente.telefono, "url": url, "mensaje": mensaje},
+        message="Mensaje listo" if url else "El cliente no tiene un teléfono válido",
+    )
+
+
+@router.get("/{cliente_id}/wa/habituales", response_model=RespuestaData)
+def wa_habituales(
+    cliente_id: int,
+    preventista_id: Optional[int] = Query(None),
+    dias: int = Query(90, ge=1, le=3650),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_current_user),
+):
+    cliente = db.query(Cliente).filter(Cliente.id == cliente_id).first()
+    if not cliente:
+        raise HTTPException(status_code=404, detail="Cliente no encontrado")
+    items = _habitual_data(db, cliente, dias)
+    nombre = _preventista_nombre(db, preventista_id, user)
+    mensaje = wa_service.armar_mensaje_habituales(cliente, items, nombre)
+    return _respuesta_wa(cliente, mensaje)
+
+
+@router.get("/{cliente_id}/wa/saludo", response_model=RespuestaData)
+def wa_saludo(
+    cliente_id: int,
+    preventista_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_current_user),
+):
+    cliente = db.query(Cliente).filter(Cliente.id == cliente_id).first()
+    if not cliente:
+        raise HTTPException(status_code=404, detail="Cliente no encontrado")
+    nombre = _preventista_nombre(db, preventista_id, user)
+    dia = wa_service.nombre_dia(cliente.dia_visita)
+    mensaje = wa_service.armar_mensaje_saludo(cliente, nombre, dia)
+    return _respuesta_wa(cliente, mensaje)
+
+
+@router.get("/{cliente_id}/wa/promo/{oferta_id}", response_model=RespuestaData)
+def wa_promo(
+    cliente_id: int,
+    oferta_id: int,
+    preventista_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_current_user),
+):
+    cliente = db.query(Cliente).filter(Cliente.id == cliente_id).first()
+    if not cliente:
+        raise HTTPException(status_code=404, detail="Cliente no encontrado")
+    oferta = db.query(Oferta).filter(Oferta.id == oferta_id).first()
+    if not oferta:
+        raise HTTPException(status_code=404, detail="Oferta no encontrada")
+    producto = db.query(Producto).filter(Producto.id == oferta.producto_id).first()
+    nombre = _preventista_nombre(db, preventista_id, user)
+    mensaje = wa_service.armar_mensaje_promo(cliente, oferta, producto, nombre)
+    return _respuesta_wa(cliente, mensaje)
 
 
 @router.post("/{cliente_id}/abonar", response_model=RespuestaData)

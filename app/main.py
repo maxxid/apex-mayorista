@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from app.config import settings
 from app.database import engine, Base
 from app.models import *  # noqa: F401, F403 — Registrar todos los modelos
-from app.routers import auth, productos, categorias, dashboard, caja, clientes, ventas, proveedores, compras, calendario, backups, usuarios, auditoria, licencia, catalogo, ofertas, facturacion, configuracion as config_router, pagos, lotes, denominaciones, reportes, recargas, etiquetas, ia as ia_router, sectores, recategorizar, notificaciones, avisos, permisos, listas_precios, zonas, pedidos, repartos, entregas, comprobantes, caja_reparto
+from app.routers import auth, productos, categorias, dashboard, caja, clientes, ventas, proveedores, compras, calendario, backups, usuarios, auditoria, licencia, catalogo, ofertas, facturacion, configuracion as config_router, pagos, lotes, denominaciones, reportes, recargas, etiquetas, ia as ia_router, sectores, recategorizar, notificaciones, avisos, permisos, listas_precios, zonas, pedidos, repartos, entregas, comprobantes, caja_reparto, subzonas
 
 
 def crear_app() -> FastAPI:
@@ -49,6 +49,7 @@ def crear_app() -> FastAPI:
     app.include_router(productos.router)
     app.include_router(listas_precios.router)
     app.include_router(zonas.router)
+    app.include_router(subzonas.router)
     app.include_router(pedidos.router)
     app.include_router(repartos.router)
     app.include_router(entregas.router)
@@ -491,6 +492,8 @@ def _migrate_new_columns():
         existentes_cli = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(clientes)"))]
         for col, tipo in [
             ("zona_id", "INTEGER"),
+            ("subzona_id", "INTEGER"),
+            ("orden", "INTEGER"),
             ("lista_precio_id", "INTEGER"),
             ("categoria_comercio", "VARCHAR(30)"),
             ("dia_visita", "INTEGER"),
@@ -504,6 +507,19 @@ def _migrate_new_columns():
                 conn.execute(sa.text(f"ALTER TABLE clientes ADD COLUMN {col} {tipo}"))
                 conn.commit()
         conn.execute(sa.text("CREATE INDEX IF NOT EXISTS ix_clientes_zona_id ON clientes (zona_id)"))
+        conn.execute(sa.text("CREATE INDEX IF NOT EXISTS ix_clientes_subzona_id ON clientes (subzona_id)"))
+        conn.execute(sa.text(
+            "CREATE INDEX IF NOT EXISTS ix_clientes_zona_sub_orden ON clientes (zona_id, subzona_id, orden)"
+        ))
+        conn.commit()
+        existentes_zonas = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(zonas)"))]
+        if "codigo" not in existentes_zonas:
+            conn.execute(sa.text("ALTER TABLE zonas ADD COLUMN codigo VARCHAR(3)"))
+            conn.commit()
+        conn.execute(sa.text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_zonas_codigo_unique "
+            "ON zonas (codigo) WHERE codigo IS NOT NULL"
+        ))
         conn.commit()
         if "unidades_por_bulto" not in existentes_prod:
             conn.execute(sa.text("ALTER TABLE productos ADD COLUMN unidades_por_bulto INTEGER NOT NULL DEFAULT 1"))

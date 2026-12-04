@@ -27,6 +27,8 @@ class Cliente(Base):
     limite_credito = Column(Float, default=0.0)
 
     zona_id = Column(Integer, ForeignKey("zonas.id"), nullable=True, index=True)
+    subzona_id = Column(Integer, ForeignKey("subzonas.id"), nullable=True)
+    orden = Column(Integer, nullable=True)
     lista_precio_id = Column(Integer, ForeignKey("listas_precio.id"), nullable=True)
     categoria_comercio = Column(String(30), nullable=True)
     dia_visita = Column(Integer, nullable=True)
@@ -45,7 +47,17 @@ class Cliente(Base):
 
     ventas = relationship("Venta", back_populates="cliente")
     zona = relationship("Zona")
+    subzona = relationship("Subzona")
     lista_precio = relationship("ListaPrecio")
+
+    @property
+    def codigo_cliente(self):
+        z = self.zona.codigo if self.zona and self.zona.codigo else ""
+        s = self.subzona.codigo if self.subzona and self.subzona.codigo else ""
+        n = f"{self.orden:03d}" if self.orden else ""
+        if not (z or s or n):
+            return f"ID{self.id}"
+        return f"{z}{s}{n}"
 
     def __repr__(self):
         return f"<Cliente(id={self.id}, nombre='{self.nombre}')>"

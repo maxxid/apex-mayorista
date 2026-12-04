@@ -61,6 +61,7 @@
     <BaseCard padding="none">
       <BaseTable
         :columns="[
+          { key: 'codigo', label: 'Código' },
           { key: 'name', label: 'Nombre' },
           { key: 'docType', label: 'Doc. Tipo' },
           { key: 'docNumber', label: 'Doc. Número' },
@@ -76,6 +77,9 @@
         empty-text="No hay clientes registrados."
         empty-icon="fa-users-slash"
       >
+        <template #codigo="{ row }">
+          <span class="font-mono-data font-bold text-brand-600 dark:text-brand-400">{{ row.codigoCliente || '—' }}</span>
+        </template>
         <template #name="{ row }">
           <span class="font-medium text-slate-900 dark:text-white">{{ row.name }}</span>
         </template>
@@ -218,11 +222,19 @@
 
         <div class="border-t border-slate-100 dark:border-slate-800 pt-3 space-y-3">
           <p class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Distribución</p>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <BaseSelect
               v-model="form.zona_id"
               label="Zona"
               :options="zonaFormOptions"
+              option-value="value"
+              option-label="label"
+              @update:model-value="cambioZona"
+            />
+            <BaseSelect
+              v-model="form.subzona_id"
+              label="Subzona"
+              :options="subzonaFormOptions"
               option-value="value"
               option-label="label"
             />
@@ -238,7 +250,7 @@
               Lista: <strong class="ml-1 text-slate-700 dark:text-slate-200">{{ listaDefaultNombre }}</strong>
             </div>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <BaseSelect
               v-model="form.dia_visita"
               label="Día de visita"
@@ -259,6 +271,14 @@
               :options="categoriaOptions"
               option-value="value"
               option-label="label"
+            />
+            <BaseInput
+              v-model.number="form.orden"
+              label="Orden en la zona"
+              type="number"
+              min="1"
+              placeholder="Sugerido"
+              input-class="font-mono-data text-right"
             />
           </div>
         </div>
@@ -480,6 +500,7 @@ const saving = ref(false)
 
 const clients = ref([])
 const zonas = ref([])
+const subzonas = ref([])
 const listas = ref([])
 const ubicando = ref(false)
 
@@ -514,8 +535,17 @@ const listaDefaultNombre = computed(() => listaDefault.value?.nombre || 'Lista g
 
 const zonaFormOptions = computed(() => [
   { value: '', label: 'Sin zona' },
-  ...zonas.value.map(z => ({ value: z.id, label: z.nombre })),
+  ...zonas.value.map(z => ({ value: z.id, label: z.codigo ? `${z.codigo} · ${z.nombre}` : z.nombre })),
 ])
+const subzonaFormOptions = computed(() => {
+  const zonaId = form.zona_id === '' || form.zona_id == null ? null : Number(form.zona_id)
+  return [
+    { value: '', label: 'Sin subzona' },
+    ...subzonas.value
+      .filter(s => s.activo !== false && (zonaId == null || s.zona_id === zonaId))
+      .map(s => ({ value: s.id, label: `${s.codigo || ''} · ${s.nombre}` })),
+  ]
+})
 const listaFormOptions = computed(() => [
   { value: '', label: 'Sin lista' },
   ...listasActivas.value.map(l => ({ value: l.id, label: l.nombre })),
@@ -555,6 +585,9 @@ function apiToClient(item) {
     activo: item.activo !== false,
     zonaId: item.zona_id ?? '',
     zonaNombre: item.zona_nombre || '',
+    subzonaId: item.subzona_id ?? '',
+    orden: item.orden ?? '',
+    codigoCliente: item.codigo_cliente || '',
     listaId: item.lista_precio_id ?? '',
     categoria: item.categoria_comercio || '',
     diaVisita: item.dia_visita ?? '',
@@ -581,6 +614,8 @@ function formToPayload() {
     telefono: form.phone,
     limite_credito: form.creditLimit,
     zona_id: _numOrNull(form.zona_id),
+    subzona_id: _numOrNull(form.subzona_id),
+    orden: _numOrNull(form.orden),
     lista_precio_id: _numOrNull(form.lista_precio_id),
     categoria_comercio: _strOrNull(form.categoria_comercio),
     dia_visita: _numOrNull(form.dia_visita),
@@ -612,6 +647,8 @@ const form = reactive({
   phone: '',
   creditLimit: 0,
   zona_id: '',
+  subzona_id: '',
+  orden: '',
   lista_precio_id: '',
   categoria_comercio: '',
   dia_visita: '',
@@ -654,12 +691,14 @@ function _filas(resp) {
 
 async function loadCatalogs() {
   try {
-    const [zs, ls] = await Promise.all([
+    const [zs, ls, ss] = await Promise.all([
       api.get('/api/zonas', { solo_activas: true }).catch(() => []),
       api.get('/api/listas-precios').catch(() => []),
+      api.get('/api/subzonas', { solo_activas: true }).catch(() => []),
     ])
     zonas.value = _filas(zs)
     listas.value = _filas(ls)
+    subzonas.value = _filas(ss)
   } catch { /* sin catálogos */ }
 }
 
@@ -701,6 +740,8 @@ function openCreateModal() {
   form.phone = ''
   form.creditLimit = 0
   form.zona_id = ''
+  form.subzona_id = ''
+  form.orden = ''
   form.lista_precio_id = !mostrarSelectorLista.value && listaDefault.value ? listaDefault.value.id : ''
   form.categoria_comercio = ''
   form.dia_visita = ''
@@ -719,6 +760,8 @@ function openEditModal(client) {
   form.phone = client.phone
   form.creditLimit = client.creditLimit
   form.zona_id = client.zonaId
+  form.subzona_id = client.subzonaId
+  form.orden = client.orden
   form.lista_precio_id = client.listaId || (!mostrarSelectorLista.value && listaDefault.value ? listaDefault.value.id : '')
   form.categoria_comercio = client.categoria
   form.dia_visita = client.diaVisita
@@ -727,6 +770,15 @@ function openEditModal(client) {
   form.lng = client.lng
   form.geo_precision = client.geoPrecision
   showModal.value = true
+}
+
+async function cambioZona() {
+  form.subzona_id = ''
+  if (form.zona_id === '' || form.zona_id == null || form.orden) return
+  try {
+    const resp = await api.get('/api/clientes/proximo-orden', { zona_id: Number(form.zona_id) })
+    form.orden = resp?.orden ?? ''
+  } catch { /* sugerencia opcional */ }
 }
 
 function usarUbicacion() {

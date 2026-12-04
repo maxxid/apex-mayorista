@@ -7,6 +7,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import get_current_user, require_role
@@ -21,6 +22,7 @@ router = APIRouter(prefix="/api/zonas", tags=["Zonas"])
 
 class ZonaBase(BaseModel):
     nombre: str = Field(..., min_length=1, max_length=100)
+    codigo: Optional[str] = Field(None, max_length=3)
     dias_reparto: Optional[List[int]] = None
     color: Optional[str] = Field(None, max_length=7)
     activo: bool = True
@@ -32,9 +34,22 @@ class ZonaCreate(ZonaBase):
 
 class ZonaUpdate(BaseModel):
     nombre: Optional[str] = Field(None, min_length=1, max_length=100)
+    codigo: Optional[str] = Field(None, max_length=3)
     dias_reparto: Optional[List[int]] = None
     color: Optional[str] = Field(None, max_length=7)
     activo: Optional[bool] = None
+
+
+def _normalizar_codigo(db: Session, codigo, excluir_id: Optional[int] = None):
+    if codigo in (None, ""):
+        return None
+    valor = str(codigo).strip().upper()[:3]
+    query = db.query(Zona).filter(func.upper(Zona.codigo) == valor)
+    if excluir_id is not None:
+        query = query.filter(Zona.id != excluir_id)
+    if query.first():
+        raise HTTPException(status_code=400, detail=f"Ya existe una zona con el código '{valor}'")
+    return valor
 
 
 def _normalizar_dias(dias) -> Optional[List[int]]:
@@ -59,6 +74,7 @@ def _zona_to_dict(z: Zona) -> dict:
     return {
         "id": z.id,
         "nombre": z.nombre,
+        "codigo": z.codigo,
         "dias_reparto": z.dias_reparto or [],
         "color": z.color,
         "activo": bool(z.activo),
@@ -87,6 +103,7 @@ def crear(
 ):
     zona = Zona(
         nombre=data.nombre.strip(),
+        codigo=_normalizar_codigo(db, data.codigo),
         dias_reparto=_normalizar_dias(data.dias_reparto),
         color=_normalizar_color(data.color),
         activo=data.activo,
@@ -111,6 +128,8 @@ def actualizar(
 
     if data.nombre is not None:
         zona.nombre = data.nombre.strip()
+    if data.codigo is not None:
+        zona.codigo = _normalizar_codigo(db, data.codigo, excluir_id=zona.id)
     if data.dias_reparto is not None:
         zona.dias_reparto = _normalizar_dias(data.dias_reparto)
     if data.color is not None:
