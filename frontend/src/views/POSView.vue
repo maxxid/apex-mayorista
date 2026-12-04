@@ -394,7 +394,7 @@
                   ? 'flex items-center gap-3 shrink-0'
                   : 'flex items-center justify-between gap-3 mt-2'">
                   <span class="text-sm font-bold font-mono-data text-brand-600 dark:text-brand-400">
-                    {{ fc(p.tipo_venta === 'kilo' ? p.precio_por_kilo : p.precio_venta) }}
+                    {{ fc(p.tipo_venta === 'kilo' ? p.precio_por_kilo : (p.precio_unidad ?? p.precio_venta)) }}
                     <span v-if="p.tipo_venta === 'kilo'" class="text-[9px] text-amber-500">/kg</span>
                   </span>
                   <BaseBadge
@@ -624,7 +624,7 @@
                       :class="item._recarga ? 'opacity-40 cursor-not-allowed' : ''"
                       @click="updateCartQty(idx, item.cantidad - 1)"
                     >&minus;</button>
-                    <span class="text-xs font-mono-data font-bold text-slate-700 dark:text-slate-200 w-6 text-center">{{ item.cantidad }}u.</span>
+                    <span class="text-xs font-mono-data font-bold text-slate-700 dark:text-slate-200 w-10 text-center">{{ item.cantidad }}{{ item.unidad_pedido === 'bulto' ? 'b.' : 'u.' }}</span>
                     <button
                       type="button"
                       aria-label="Aumentar cantidad"
@@ -633,6 +633,15 @@
                     >+</button>
                     <BaseBadge v-if="item.oferta" size="xs" variant="warning" class="ml-1">{{ item.oferta.tipo === 'porcentaje' ? item.oferta.valor + '%' : item.oferta.tipo === 'monto_fijo' ? '$' + item.oferta.valor : '2x1' }}</BaseBadge>
                     <BaseBadge v-if="item._revision" size="xs" variant="danger" class="ml-1" title="Se vende por encima del stock registrado en lotes. Revisar.">A revisar</BaseBadge>
+                    <button
+                      v-if="!item._recarga && Number(item.unidades_por_bulto) > 1"
+                      type="button"
+                      :class="['text-[10px] px-2 py-0.5 rounded-full font-bold transition', item.unidad_pedido === 'bulto' ? 'bg-brand-100 dark:bg-brand-900/40 text-brand-600 dark:text-brand-400' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400']"
+                      @click="toggleUnidadPedido(idx)"
+                    >{{ item.unidad_pedido === 'bulto' ? 'BULTO' : 'UNIDAD' }}</button>
+                    <span v-if="item.unidad_pedido === 'bulto'" class="text-[10px] text-slate-400">
+                      = {{ item.cantidad * (Number(item.unidades_por_bulto) || 1) }} u
+                    </span>
                   </div>
                   <!-- Oferta badge para kilo (afuera del div de cantidad) -->
                   <div v-if="item.por_kilo && item.oferta" class="flex items-center gap-2 mt-1">
@@ -2340,9 +2349,12 @@ function addToCart(product, qty = 1, price = null) {
   const sinCtrlStock = product.controla_stock === false
 
   const oferta = ofertas.value.find(o => o.producto_id === product.id && o.activo)
-  const basePrice = price || product.precio_por_kilo || product.precio_venta || 0
+  const factor = Math.max(1, Number(product.unidades_por_bulto) || 1)
+  const precioUnidadLista = product.precio_unidad ?? product.precio_venta ?? 0
+  const precioBultoLista = product.precio_bulto ?? (precioUnidadLista * factor)
+  const basePrice = price || product.precio_por_kilo || precioUnidadLista || 0
 
-  const existing = cart.items.find(i => i.producto_id === product.id)
+  const existing = cart.items.find(i => i.producto_id === product.id && (i.unidad_pedido || 'unidad') === 'unidad')
 
   const newQty = (existing ? existing.cantidad : 0) + qty
   if (!isManual && !sinCtrlStock && product.stock_actual !== undefined && newQty > product.stock_actual) {
@@ -2360,6 +2372,10 @@ function addToCart(product, qty = 1, price = null) {
       codigo_barras: product.codigo_barras,
       precio_unitario: basePrice,
       cantidad: qty,
+      unidad_pedido: 'unidad',
+      unidades_por_bulto: factor,
+      precio_unidad_lista: precioUnidadLista,
+      precio_bulto_lista: precioBultoLista,
       oferta: oferta && !isManual ? { ...oferta } : null,
       tipo_venta: product.tipo_venta || 'unidad',
       precio_kilo: product.precio_por_kilo || null,
@@ -2624,6 +2640,18 @@ function togglePorKilo(idx) {
   recalcCart()
 }
 
+function toggleUnidadPedido(idx) {
+  const item = cart.items[idx]
+  if (item.por_kilo) return
+  const pasarABulto = (item.unidad_pedido || 'unidad') !== 'bulto'
+  item.unidad_pedido = pasarABulto ? 'bulto' : 'unidad'
+  const factor = Math.max(1, Number(item.unidades_por_bulto) || 1)
+  const precioUnidad = item.precio_unidad_lista ?? item.precio_unitario ?? 0
+  const precioBulto = item.precio_bulto_lista ?? (precioUnidad * factor)
+  item.precio_unitario = pasarABulto ? precioBulto : precioUnidad
+  recalcCart()
+}
+
 function toggleStatsPanel() {
   showStatsPanel.value = !showStatsPanel.value
   posPrefs.setShowStatsPanel(showStatsPanel.value)
@@ -2739,6 +2767,7 @@ async function confirmarVenta() {
           peso: item.peso || null,
           importe: item.por_kilo && item._importe ? item._importe : null,
           medio_pago_carga: item.medio_pago_carga || null,
+          unidad_pedido: item.unidad_pedido || 'unidad',
         })
       }
 

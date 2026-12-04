@@ -20,6 +20,7 @@ from app.auth.dependencies import get_current_user, require_role
 from app.models.usuario import Usuario
 from app.models.producto import Producto, producto_proveedor
 from app.services import producto_service
+from app.services import precio_service
 from app.services import lookup_service as lk
 from app.services import stock_service
 from app.services import catalogo_service
@@ -636,6 +637,7 @@ def obtener(
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
     producto.stock_actual = producto_service._suma_lotes_activos(db, producto.id)
+    precio_service.adjuntar_precios_default(db, [producto])
     return RespuestaData(data=producto)
 
 

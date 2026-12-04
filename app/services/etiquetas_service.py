@@ -99,7 +99,16 @@ def obtener_productos_para_etiquetar(
     
     # Desempate estable: la pantalla pide por páginas y sin esto un empate de
     # fecha/precio podía repetir o saltear productos entre página y página.
-    return query.order_by(Producto.id.asc()).all()
+    productos = query.order_by(Producto.id.asc()).all()
+    from app.services import precio_service
+    precios = precio_service.precios_default_por_producto(db, [p.id for p in productos])
+    for p in productos:
+        precio_unidad, _precio_bulto = precios.get(p.id, (None, None))
+        p._precio_lista = (
+            float(precio_unidad) if precio_unidad is not None
+            else float(p.precio_venta or 0)
+        )
+    return productos
 
 
 @dataclass
@@ -136,6 +145,12 @@ def _igual(a, b) -> bool:
     return abs(float(a or 0) - float(b or 0)) < 0.005
 
 
+def _precio(p: Producto) -> float:
+    """Precio de venta vigente: el de la lista default (si se cargó) o precio_venta."""
+    valor = getattr(p, "_precio_lista", None)
+    return float(valor if valor is not None else (p.precio_venta or 0))
+
+
 def _clave_grupo(p: Producto) -> Optional[str]:
     g = (p.grupo_etiqueta or "").strip().lower()
     return g if g and not p.etiqueta_propia else None
@@ -144,7 +159,7 @@ def _clave_grupo(p: Producto) -> Optional[str]:
 def _motivo(p: Producto, filtros) -> str:
     es_nuevo = bool(p.created_at and filtros.desde <= p.created_at.date() <= filtros.hasta)
     es_cambio = bool(
-        (p.precio_etiqueta is None or p.precio_etiqueta != p.precio_venta)
+        (p.precio_etiqueta is None or not _igual(p.precio_etiqueta, _precio(p)))
         and p.updated_at and filtros.desde <= p.updated_at.date() <= filtros.hasta
     )
     if es_nuevo and es_cambio:
@@ -161,7 +176,7 @@ def _fila_individual(p: Producto, filtros) -> FilaEtiqueta:
         nombre=p.nombre,
         marca=p.marca,
         descripcion=p.descripcion,
-        precio_venta=float(p.precio_venta or 0),
+        precio_venta=float(_precio(p) or 0),
         precio_etiqueta=float(p.precio_etiqueta) if p.precio_etiqueta else None,
         tipo_venta=p.tipo_venta,
         precio_por_kilo=float(p.precio_por_kilo) if p.precio_por_kilo else None,
@@ -181,16 +196,16 @@ def _cubierto(p: Producto, miembros: List[Producto]) -> bool:
     return any(
         q.id != p.id
         and q.precio_etiqueta is not None
-        and _igual(q.precio_etiqueta, p.precio_venta)
-        and _igual(q.precio_venta, p.precio_venta)
+        and _igual(q.precio_etiqueta, _precio(p))
+        and _igual(_precio(q), _precio(p))
         for q in miembros
     )
 
 
 def _fila_grupo(restantes: List[Producto], miembros: List[Producto], filtros) -> FilaEtiqueta:
-    precio = Counter(round(float(p.precio_venta), 2) for p in restantes).most_common(1)[0][0]
-    rep = next(p for p in restantes if _igual(p.precio_venta, precio))
-    cubiertos = [m for m in miembros if _igual(m.precio_venta, precio)]
+    precio = Counter(round(float(_precio(p)), 2) for p in restantes).most_common(1)[0][0]
+    rep = next(p for p in restantes if _igual(_precio(p), precio))
+    cubiertos = [m for m in miembros if _igual(_precio(m), precio)]
     pendientes_ids = {p.id for p in restantes}
     marcas = {(m.marca or "").strip().lower() for m in miembros}
     motivos = {_motivo(p, filtros) for p in restantes}
@@ -227,15 +242,15 @@ def _fila_grupo(restantes: List[Producto], miembros: List[Producto], filtros) ->
                 "nombre": m.nombre,
                 "marca": (m.marca or "").strip() or None,
                 "codigo_barras": m.codigo_barras,
-                "precio_venta": float(m.precio_venta or 0),
+                "precio_venta": float(_precio(m) or 0),
                 "precio_etiqueta": float(m.precio_etiqueta) if m.precio_etiqueta else None,
                 "stock_actual": float(m.stock_actual or 0),
                 "pendiente": m.id in pendientes_ids,
-                "distinto": not _igual(m.precio_venta, precio),
+                "distinto": not _igual(_precio(m), precio),
             }
             for m in sorted(miembros, key=lambda x: (x.nombre or "").lower())
         ],
-        precios_distintos=len({round(float(m.precio_venta), 2) for m in miembros}) > 1,
+        precios_distintos=len({round(float(_precio(m)), 2) for m in miembros}) > 1,
         sectores_distintos=len({m.sector_id for m in miembros}) > 1,
     )
 
@@ -264,6 +279,14 @@ def construir_filas_etiquetas(db: Session, filtros: "EtiquetasFiltros") -> List[
             Producto.grupo_etiqueta.isnot(None),
             Producto.precio_venta.isnot(None),
         ).all()
+        from app.services import precio_service
+        precios = precio_service.precios_default_por_producto(db, [m.id for m in activos])
+        for m in activos:
+            precio_unidad, _precio_bulto = precios.get(m.id, (None, None))
+            m._precio_lista = (
+                float(precio_unidad) if precio_unidad is not None
+                else float(m.precio_venta or 0)
+            )
         for m in activos:
             clave = _clave_grupo(m)
             if clave in pend_por_clave:

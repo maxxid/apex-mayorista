@@ -77,6 +77,8 @@ def _venta_to_dict(v: Venta) -> dict:
                 "oferta_info": i.oferta_info,
                 "por_kilo": i.por_kilo,
                 "peso": i.peso,
+                "unidad_pedido": i.unidad_pedido or "unidad",
+                "unidades_por_bulto": i.unidades_por_bulto,
             }
             for i in (v.items or [])
         ],
@@ -101,6 +103,7 @@ class VentaItemAdd(BaseModel):
     peso: Optional[float] = None
     importe: Optional[float] = Field(None, gt=0, description="Importe a cobrar por peso. Si viene, define el subtotal exacto y el peso se recalcula como importe / precio_unitario.")
     medio_pago_carga: Optional[str] = Field(None, description="Cuenta de donde sale el dinero para recargas (smartpoint, mercadopago_qr, etc.). Si es 'manual' o null, no genera egreso en caja.")
+    unidad_pedido: Optional[str] = Field("unidad", description="'unidad' o 'bulto'. En bulto, cantidad cuenta bultos y el stock se descuenta cantidad x unidades_por_bulto.")
 
 
 class VentaConfirmar(BaseModel):
@@ -274,7 +277,8 @@ def agregar_item(
         item = venta_service.agregar_item(
             db, venta, data.producto_id, data.cantidad, data.precio_unitario,
             data.oferta_tipo, data.oferta_valor, data.oferta_info,
-            data.por_kilo, data.peso, data.importe, data.medio_pago_carga
+            data.por_kilo, data.peso, data.importe, data.medio_pago_carga,
+            unidad_pedido=data.unidad_pedido or "unidad",
         )
         db.refresh(venta)
         auditoria_service.registrar(db, user.id, "item_agregado", venta.id, venta.numero, {

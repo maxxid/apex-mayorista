@@ -281,6 +281,9 @@ const defaultForm = () => ({
   marca: '',
   precio_venta: 0,
   precio_costo: 0,
+  precio_unidad: null,
+  precio_bulto: null,
+  unidades_por_bulto: 1,
   categoria_id: null,
   sector_id: null,
   stock_actual: 0,
@@ -541,6 +544,9 @@ function openEditModal(product) {
     marca: product.marca,
     precio_venta: product.tipo_venta === 'kilo' ? (product.precio_por_kilo || product.precio_venta) : product.precio_venta,
     precio_costo: product.precio_costo,
+    precio_unidad: product.precio_unidad ?? product.precio_venta,
+    precio_bulto: product.precio_bulto ?? null,
+    unidades_por_bulto: product.unidades_por_bulto || 1,
     categoria_id: product.categoria_id,
     sector_id: product.sector_id || null,
     stock_actual: product.stock_actual,
@@ -674,6 +680,13 @@ async function saveProduct() {
     // BaseSelect emite string (o '' al elegir "Sin sector"): normalizar a int|null.
     payload.sector_id = form.sector_id === '' ? null : form.sector_id
     payload.controla_stock = form.controla_stock !== false
+    if (payload.precio_unidad === null || payload.precio_unidad === '' || payload.precio_unidad === undefined) {
+      payload.precio_unidad = form.precio_venta
+    }
+    if (payload.precio_bulto === '' || payload.precio_bulto === undefined) {
+      payload.precio_bulto = null
+    }
+    payload.unidades_por_bulto = Math.max(1, Number(form.unidades_por_bulto) || 1)
     if (form.tipo_venta === 'kilo') {
       payload.precio_por_kilo = form.precio_venta
       payload.precio_venta = null
@@ -1460,6 +1473,41 @@ function formatFecha(fechaStr) {
             step="0.01"
             min="0"
             required
+            input-class="font-mono-data text-right"
+          />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <BaseInput
+            v-model.number="form.precio_unidad"
+            label="Precio por unidad (lista)"
+            type="number"
+            step="0.01"
+            min="0"
+            input-class="font-mono-data text-right"
+          >
+            <template #hint>
+              <span class="text-[10px] text-slate-400">Vacío = usa el Precio Venta</span>
+            </template>
+          </BaseInput>
+          <BaseInput
+            v-model.number="form.precio_bulto"
+            label="Precio por bulto"
+            type="number"
+            step="0.01"
+            min="0"
+            input-class="font-mono-data text-right"
+          >
+            <template #hint>
+              <span class="text-[10px] text-slate-400">Vacío = unidad × unidades por bulto</span>
+            </template>
+          </BaseInput>
+          <BaseInput
+            v-model.number="form.unidades_por_bulto"
+            label="Unidades por bulto"
+            type="number"
+            step="1"
+            min="1"
             input-class="font-mono-data text-right"
           />
         </div>

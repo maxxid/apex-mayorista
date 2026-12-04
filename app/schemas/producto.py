@@ -25,6 +25,7 @@ class ProductoBase(BaseModel):
     stock_actual: Optional[float] = 0.0
     fecha_vencimiento: Optional[datetime] = None
     tipo_venta: Optional[str] = "unidad"
+    unidades_por_bulto: Optional[int] = 1
     precio_por_kilo: Optional[float] = None
     precio_por_unidad: Optional[float] = None
     controla_stock: Optional[bool] = True
@@ -34,6 +35,8 @@ class ProductoBase(BaseModel):
 class ProductoCreate(ProductoBase):
     """Schema para crear un producto."""
     cantidad_inicial: Optional[float] = 0.0
+    precio_unidad: Optional[float] = None
+    precio_bulto: Optional[float] = None
 
 
 class ProductoUpdate(BaseModel):
@@ -58,12 +61,15 @@ class ProductoUpdate(BaseModel):
     fecha_vencimiento: Optional[datetime] = None
     activo: Optional[bool] = None
     tipo_venta: Optional[str] = None
+    unidades_por_bulto: Optional[int] = None
     precio_por_kilo: Optional[float] = None
     precio_por_unidad: Optional[float] = None
     controla_stock: Optional[bool] = None
     es_recarga: Optional[bool] = None
     grupo_etiqueta: Optional[str] = None
     etiqueta_propia: Optional[bool] = None
+    precio_unidad: Optional[float] = None
+    precio_bulto: Optional[float] = None
 
 
 class ProductoOut(ProductoBase):
@@ -83,6 +89,8 @@ class ProductoOut(ProductoBase):
     es_recarga: bool = False
     grupo_etiqueta: Optional[str] = None
     etiqueta_propia: bool = False
+    precio_unidad: Optional[float] = None
+    precio_bulto: Optional[float] = None
     proveedor_ids: List[int] = []
     created_at: datetime
     updated_at: Optional[datetime] = None

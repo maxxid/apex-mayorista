@@ -70,6 +70,13 @@ class VentaItem(Base):
     peso = Column(Float, nullable=True)
     medio_pago_carga = Column(String(30), nullable=True)
 
+    # Venta mayorista: la línea puede ser por unidad o por bulto. En bulto,
+    # `cantidad` cuenta bultos y `precio_unitario` es el precio del bulto; el
+    # stock se descuenta `cantidad x unidades_por_bulto` (se guarda el factor
+    # usado al vender para no depender de cambios posteriores del producto).
+    unidad_pedido = Column(String(10), nullable=False, default="unidad")
+    unidades_por_bulto = Column(Float, nullable=True)
+
     # Relaciones
     venta = relationship("Venta", back_populates="items")
     producto = relationship("Producto", back_populates="venta_items")

@@ -71,6 +71,8 @@ def listar_productos(
         for p in productos:
             p.stock_actual = float(sumas.get(p.id, 0) or 0)
             p.proveedor_ids = provs.get(p.id, [])
+        from app.services import precio_service
+        precio_service.adjuntar_precios_default(db, productos)
 
     return productos, total
 
@@ -206,7 +208,11 @@ def resolver_grupo_etiqueta(db: Session, nombre: Optional[str]) -> Optional[str]
 
 def crear_producto(db: Session, data: dict) -> Producto:
     """Crea un producto nuevo con stock inicial."""
+    from app.services import precio_service
+
     cantidad_inicial = data.pop("cantidad_inicial", 0) or data.pop("stock_actual", 0) or 0
+    precio_unidad = data.pop("precio_unidad", None)
+    precio_bulto = data.pop("precio_bulto", None)
 
     if not data.get("codigo_barras"):
         data["codigo_barras"] = _generar_codigo_barras(db)
@@ -231,6 +237,14 @@ def crear_producto(db: Session, data: dict) -> Producto:
             cantidad=cantidad_inicial,
             notas="Stock inicial de alta",
         )
+    if precio_unidad is not None or precio_bulto is not None:
+        precio_service.guardar_precio(
+            db, producto,
+            precio_unidad=precio_unidad if precio_unidad is not None else producto.precio_venta,
+            precio_bulto=precio_bulto,
+        )
+        db.commit()
+        db.refresh(producto)
     return producto
 
 
@@ -240,14 +254,21 @@ def actualizar_producto(db: Session, producto: Producto, data: dict) -> Producto
     El stock NO se edita aquí: es siempre la suma de los lotes activos.
     Se ignora cualquier `stock_actual` enviado y se recalcula desde lotes.
     """
+    from app.services import precio_service
+
     normalizar_producto_campos(data)
+
+    toca_precio_unidad = "precio_unidad" in data
+    toca_precio_bulto = "precio_bulto" in data
+    precio_unidad = data.pop("precio_unidad", None)
+    precio_bulto = data.pop("precio_bulto", None)
 
     updatable = [
         "nombre", "marca", "descripcion", "codigo_barras", "precio_referencia", "precio_costo",
         "precio_venta", "precio_etiqueta", "imagen_url", "sku", "propiedades", "fuente",
         "categoria_id", "stock_minimo", "observaciones", "fecha_vencimiento",
-        "tipo_venta", "precio_por_kilo", "precio_por_unidad", "controla_stock",
-        "es_recarga", "etiqueta_propia",
+        "tipo_venta", "unidades_por_bulto", "precio_por_kilo", "precio_por_unidad",
+        "controla_stock", "es_recarga", "etiqueta_propia",
     ]
     for field in updatable:
         if field in data and data[field] is not None:
@@ -274,6 +295,13 @@ def actualizar_producto(db: Session, producto: Producto, data: dict) -> Producto
         producto.sector_id = data["sector_id"]
 
     producto.stock_actual = _suma_lotes_activos(db, producto.id)
+
+    if toca_precio_unidad or toca_precio_bulto:
+        precio_service.guardar_precio(
+            db, producto,
+            precio_unidad=precio_unidad,
+            precio_bulto=precio_bulto,
+        )
 
     db.commit()
     db.refresh(producto)

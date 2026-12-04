@@ -37,6 +37,19 @@ def generar_numero(db: Session, prefijo: str = "V") -> str:
     return f"{prefijo}-{num:08d}"
 
 
+def _cantidad_base(item: VentaItem, producto: Optional[Producto] = None) -> float:
+    """Unidades base que mueve un ítem: por kilo el peso, por bulto el factor."""
+    if item.por_kilo:
+        return float(item.peso or 0)
+    cantidad = float(item.cantidad or 0)
+    if (item.unidad_pedido or "unidad").lower() == "bulto":
+        factor = item.unidades_por_bulto
+        if factor is None and producto is not None:
+            factor = producto.unidades_por_bulto
+        cantidad *= float(factor or 1)
+    return cantidad
+
+
 def crear_venta(
     db: Session,
     usuario_id: int,
@@ -73,6 +86,7 @@ def agregar_item(
     peso: Optional[float] = None,
     importe: Optional[float] = None,
     medio_pago_carga: Optional[str] = None,
+    unidad_pedido: str = "unidad",
 ) -> VentaItem:
     """Agrega un producto a la venta.
 
@@ -96,7 +110,14 @@ def agregar_item(
         if por_kilo and producto.precio_por_kilo:
             precio_unitario = producto.precio_por_kilo
         else:
-            precio_unitario = producto.precio_venta or producto.precio_referencia or 0
+            from app.services import precio_service
+            unidad = "bulto" if (unidad_pedido or "").lower() == "bulto" else "unidad"
+            precio_unitario = (
+                precio_service.resolver_precio(db, producto, unidad)
+                or producto.precio_venta
+                or producto.precio_referencia
+                or 0
+            )
 
     if por_kilo and importe and importe > 0 and precio_unitario:
         peso = round(importe / precio_unitario, 3)
@@ -118,6 +139,11 @@ def agregar_item(
         por_kilo=por_kilo,
         peso=peso if por_kilo else None,
         medio_pago_carga=medio_pago_carga,
+        unidad_pedido="bulto" if (unidad_pedido or "").lower() == "bulto" else "unidad",
+        unidades_por_bulto=(
+            float(producto.unidades_por_bulto or 1)
+            if (unidad_pedido or "").lower() == "bulto" else None
+        ),
     )
     db.add(item)
 
@@ -205,7 +231,7 @@ def confirmar_venta(
         if producto is not None and producto.controla_stock is False:
             continue
 
-        cantidad_a_descontar = item.peso if item.por_kilo else item.cantidad
+        cantidad_a_descontar = _cantidad_base(item, producto)
         consumos, deficit = lote_service.descontar_fefo_detallado(
             db, item.producto_id, cantidad_a_descontar
         )
@@ -326,7 +352,7 @@ def anular_venta(
         if producto is not None and producto.controla_stock is False:
             continue
 
-        cantidad_vendida = item.peso if item.por_kilo else item.cantidad or 0
+        cantidad_vendida = _cantidad_base(item, producto)
         reingresado = 0.0
         for consumo in item.lote_consumos:
             lote_service.reingresar_en_lote(

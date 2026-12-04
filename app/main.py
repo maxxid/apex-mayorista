@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from app.config import settings
 from app.database import engine, Base
 from app.models import *  # noqa: F401, F403 — Registrar todos los modelos
-from app.routers import auth, productos, categorias, dashboard, caja, clientes, ventas, proveedores, compras, calendario, backups, usuarios, auditoria, licencia, catalogo, ofertas, facturacion, configuracion as config_router, pagos, lotes, denominaciones, reportes, recargas, etiquetas, ia as ia_router, sectores, recategorizar, notificaciones, avisos, permisos
+from app.routers import auth, productos, categorias, dashboard, caja, clientes, ventas, proveedores, compras, calendario, backups, usuarios, auditoria, licencia, catalogo, ofertas, facturacion, configuracion as config_router, pagos, lotes, denominaciones, reportes, recargas, etiquetas, ia as ia_router, sectores, recategorizar, notificaciones, avisos, permisos, listas_precios
 
 
 def crear_app() -> FastAPI:
@@ -47,6 +47,7 @@ def crear_app() -> FastAPI:
     # Routers
     app.include_router(auth.router)
     app.include_router(productos.router)
+    app.include_router(listas_precios.router)
     # Antes que cualquier `/{producto_id}` suelto: así `/sugerencias/*` y
     # `/aplicar-sugerencias` nunca caen en la captura genérica de productos.
     app.include_router(recategorizar.router)
@@ -361,6 +362,12 @@ def _migrate_new_columns():
         existentes_vi = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(venta_items)"))]
         if "medio_pago_carga" not in existentes_vi:
             conn.execute(sa.text("ALTER TABLE venta_items ADD COLUMN medio_pago_carga VARCHAR(30)"))
+            conn.commit()
+        if "unidad_pedido" not in existentes_vi:
+            conn.execute(sa.text("ALTER TABLE venta_items ADD COLUMN unidad_pedido VARCHAR(10) NOT NULL DEFAULT 'unidad'"))
+            conn.commit()
+        if "unidades_por_bulto" not in existentes_vi:
+            conn.execute(sa.text("ALTER TABLE venta_items ADD COLUMN unidades_por_bulto FLOAT"))
             conn.commit()
         # ventas: bandera de que la venta se corrigió después de cobrada
         # (cambio de medio de pago). NULL = nunca se tocó.
