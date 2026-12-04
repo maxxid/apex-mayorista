@@ -192,14 +192,12 @@
             ]"
             option-value="value"
             option-label="label"
-            required
           />
           <BaseInput
             v-model="form.docNumber"
             label="Número documento"
             type="text"
-            placeholder="Número"
-            required
+            placeholder="Número (opcional)"
             input-class="font-mono-data"
           />
         </div>
@@ -223,21 +221,33 @@
         <div class="border-t border-slate-100 dark:border-slate-800 pt-3 space-y-3">
           <p class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Distribución</p>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <BaseSelect
-              v-model="form.zona_id"
-              label="Zona"
-              :options="zonaFormOptions"
-              option-value="value"
-              option-label="label"
-              @update:model-value="cambioZona"
-            />
-            <BaseSelect
-              v-model="form.subzona_id"
-              label="Subzona"
-              :options="subzonaFormOptions"
-              option-value="value"
-              option-label="label"
-            />
+            <div class="flex items-end gap-1">
+              <BaseSelect
+                v-model="form.zona_id"
+                label="Zona"
+                :options="zonaFormOptions"
+                option-value="value"
+                option-label="label"
+                class="flex-1"
+                @update:model-value="cambioZona"
+              />
+              <BaseButton type="button" variant="secondary" size="sm" icon-only title="Agregar zona" @click="abrirZonaQuick">
+                <i class="fa-solid fa-plus"></i>
+              </BaseButton>
+            </div>
+            <div class="flex items-end gap-1">
+              <BaseSelect
+                v-model="form.subzona_id"
+                label="Subzona (opcional)"
+                :options="subzonaFormOptions"
+                option-value="value"
+                option-label="label"
+                class="flex-1"
+              />
+              <BaseButton type="button" variant="secondary" size="sm" icon-only title="Agregar subzona" :disabled="!form.zona_id" @click="abrirSubzonaQuick">
+                <i class="fa-solid fa-plus"></i>
+              </BaseButton>
+            </div>
             <BaseSelect
               v-if="mostrarSelectorLista"
               v-model="form.lista_precio_id"
@@ -338,6 +348,38 @@
         </div>
       </form>
     </BaseModal>
+
+    <!-- Alta rápida de zona -->
+    <div v-if="showZonaQuick" class="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-3">
+      <div class="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl p-4 space-y-3">
+        <h2 class="font-bold text-sm text-slate-800 dark:text-slate-100">Nueva zona</h2>
+        <BaseInput v-model="nuevaZona.nombre" label="Nombre" placeholder="Ej: Centro" required />
+        <BaseInput v-model="nuevaZona.codigo" label="Prefijo para clientes" placeholder="A" maxlength="3" required />
+        <p class="text-[10px] text-slate-400">El prefijo se usa para armar el código del cliente (ej. A001).</p>
+        <div class="flex gap-2 pt-1">
+          <BaseButton type="button" variant="secondary" class="flex-1" @click="showZonaQuick = false">Cancelar</BaseButton>
+          <BaseButton type="button" variant="primary" class="flex-1" :loading="guardandoZona" :disabled="guardandoZona || !nuevaZona.nombre.trim() || !nuevaZona.codigo.trim()" @click="crearZonaRapida">
+            <i class="fa-solid fa-plus"></i> Crear zona
+          </BaseButton>
+        </div>
+      </div>
+    </div>
+
+    <!-- Alta rápida de subzona -->
+    <div v-if="showSubzonaQuick" class="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-3">
+      <div class="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl p-4 space-y-3">
+        <h2 class="font-bold text-sm text-slate-800 dark:text-slate-100">Nueva subzona</h2>
+        <p class="text-[11px] text-slate-500">Zona: <strong>{{ zonaSeleccionadaNombre }}</strong></p>
+        <BaseInput v-model="nuevaSubzona.nombre" label="Nombre" placeholder="Ej: Norte" required />
+        <BaseInput v-model="nuevaSubzona.codigo" label="Prefijo (opcional)" placeholder="a" maxlength="3" />
+        <div class="flex gap-2 pt-1">
+          <BaseButton type="button" variant="secondary" class="flex-1" @click="showSubzonaQuick = false">Cancelar</BaseButton>
+          <BaseButton type="button" variant="primary" class="flex-1" :loading="guardandoZona" :disabled="guardandoZona || !nuevaSubzona.nombre.trim()" @click="crearSubzonaRapida">
+            <i class="fa-solid fa-plus"></i> Crear subzona
+          </BaseButton>
+        </div>
+      </div>
+    </div>
 
     <BaseModal
       v-model="showTicketsModal"
@@ -498,11 +540,16 @@ const toast = useToastStore()
 const syncing = ref(false)
 const saving = ref(false)
 
-const clients = ref([])
+const clientes = ref([])
 const zonas = ref([])
 const subzonas = ref([])
 const listas = ref([])
 const ubicando = ref(false)
+const showZonaQuick = ref(false)
+const showSubzonaQuick = ref(false)
+const guardandoZona = ref(false)
+const nuevaZona = reactive({ nombre: '', codigo: '' })
+const nuevaSubzona = reactive({ nombre: '', codigo: '' })
 
 const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
 const FRECUENCIAS = [
@@ -545,6 +592,10 @@ const subzonaFormOptions = computed(() => {
       .filter(s => s.activo !== false && (zonaId == null || s.zona_id === zonaId))
       .map(s => ({ value: s.id, label: `${s.codigo || ''} · ${s.nombre}` })),
   ]
+})
+const zonaSeleccionadaNombre = computed(() => {
+  const z = zonas.value.find(z => z.id === Number(form.zona_id))
+  return z ? z.nombre : '—'
 })
 const listaFormOptions = computed(() => [
   { value: '', label: 'Sin lista' },
@@ -781,6 +832,66 @@ async function cambioZona() {
   } catch { /* sugerencia opcional */ }
 }
 
+function abrirZonaQuick() {
+  nuevaZona.nombre = ''
+  nuevaZona.codigo = ''
+  showZonaQuick.value = true
+}
+
+function abrirSubzonaQuick() {
+  if (!form.zona_id) { toast.warning('Elegí una zona primero'); return }
+  nuevaSubzona.nombre = ''
+  nuevaSubzona.codigo = ''
+  showSubzonaQuick.value = true
+}
+
+async function crearZonaRapida() {
+  if (!nuevaZona.nombre.trim() || !nuevaZona.codigo.trim()) return
+  guardandoZona.value = true
+  try {
+    const zona = await api.post('/api/zonas', {
+      nombre: nuevaZona.nombre.trim(),
+      codigo: nuevaZona.codigo.trim(),
+      activo: true,
+    })
+    zonas.value.push(zona)
+    form.zona_id = zona.id
+    form.subzona_id = ''
+    if (!form.orden) {
+      try {
+        const prox = await api.get('/api/clientes/proximo-orden', { zona_id: zona.id })
+        form.orden = prox?.orden ?? ''
+      } catch { /* opcional */ }
+    }
+    showZonaQuick.value = false
+    toast.success('Zona creada')
+  } catch (e) {
+    toast.error(e?.data?.detail || 'No se pudo crear la zona')
+  } finally {
+    guardandoZona.value = false
+  }
+}
+
+async function crearSubzonaRapida() {
+  if (!form.zona_id || !nuevaSubzona.nombre.trim()) return
+  guardandoZona.value = true
+  try {
+    const sub = await api.post('/api/subzonas', {
+      zona_id: Number(form.zona_id),
+      nombre: nuevaSubzona.nombre.trim(),
+      codigo: nuevaSubzona.codigo.trim() || null,
+    })
+    subzonas.value.push(sub)
+    form.subzona_id = sub.id
+    showSubzonaQuick.value = false
+    toast.success('Subzona creada')
+  } catch (e) {
+    toast.error(e?.data?.detail || 'No se pudo crear la subzona')
+  } finally {
+    guardandoZona.value = false
+  }
+}
+
 function usarUbicacion() {
   if (!navigator.geolocation) {
     toast.warning('Este dispositivo no soporta geolocalización. Cargá las coordenadas a mano.')
@@ -873,6 +984,10 @@ async function confirmarCobro() {
 }
 
 async function saveClient() {
+  if (!editingClient.value && !form.zona_id) {
+    toast.warning('Elegí o creá una zona para el cliente')
+    return
+  }
   saving.value = true
   try {
     if (editingClient.value) {

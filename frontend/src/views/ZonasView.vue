@@ -45,7 +45,7 @@
     <BaseModal v-model="showModal" :title="editando ? 'Editar zona' : 'Nueva zona'" size="md">
       <form class="space-y-4" @submit.prevent="guardar">
         <div class="grid grid-cols-3 gap-2">
-          <BaseInput v-model="form.codigo" label="Código" placeholder="A" maxlength="3" class="col-span-1" />
+          <BaseInput v-model="form.codigo" label="Prefijo" placeholder="A" maxlength="3" required class="col-span-1" />
           <BaseInput v-model="form.nombre" label="Nombre" placeholder="Ej: Centro" required class="col-span-2" />
         </div>
 
@@ -102,7 +102,7 @@
 
         <div class="flex justify-end gap-3 pt-1">
           <BaseButton type="button" variant="secondary" @click="showModal = false">Cancelar</BaseButton>
-          <BaseButton type="submit" variant="primary" :loading="guardando" :disabled="guardando || !form.nombre.trim()">
+          <BaseButton type="submit" variant="primary" :loading="guardando" :disabled="guardando || !form.nombre.trim() || !form.codigo.trim()">
             <i class="fa-solid fa-check"></i>
             {{ editando ? 'Guardar cambios' : 'Crear zona' }}
           </BaseButton>
