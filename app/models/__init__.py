@@ -25,6 +25,13 @@ from app.models.oferta import Oferta
 from app.models.factura_electronica import FacturaElectronica
 from app.models.recarga import Recarga
 from app.models.notificacion import Notificacion, NotificacionLeida
+from app.models.lista_precio import ListaPrecio, PrecioProducto
+from app.models.zona import Zona
+from app.models.pedido import Pedido, PedidoItem
+from app.models.visita_cliente import VisitaCliente
+from app.models.reparto import Reparto, RepartoPedido
+from app.models.comprobante import Comprobante
+from app.models.devolucion import Devolucion
 
 __all__ = [
     "Categoria",
@@ -53,4 +60,14 @@ __all__ = [
     "Recarga",
     "Notificacion",
     "NotificacionLeida",
+    "ListaPrecio",
+    "PrecioProducto",
+    "Zona",
+    "Pedido",
+    "PedidoItem",
+    "VisitaCliente",
+    "Reparto",
+    "RepartoPedido",
+    "Comprobante",
+    "Devolucion",
 ]

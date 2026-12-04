@@ -119,6 +119,7 @@ def crear_app() -> FastAPI:
         _seed_denominaciones()
         _seed_database()
         _seed_producto_recarga()
+        _seed_lista_precio_general()
         _start_backup_scheduler()
         _start_avisos_scheduler()
         _start_salud_scheduler()
@@ -474,6 +475,26 @@ def _migrate_new_columns():
                 )
             )
             conn.commit()
+        existentes_cli = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(clientes)"))]
+        for col, tipo in [
+            ("zona_id", "INTEGER"),
+            ("lista_precio_id", "INTEGER"),
+            ("categoria_comercio", "VARCHAR(30)"),
+            ("dia_visita", "INTEGER"),
+            ("frecuencia", "VARCHAR(20)"),
+            ("lat", "FLOAT"),
+            ("lng", "FLOAT"),
+            ("geo_precision", "VARCHAR(20)"),
+            ("ultima_visita", "DATETIME"),
+        ]:
+            if col not in existentes_cli:
+                conn.execute(sa.text(f"ALTER TABLE clientes ADD COLUMN {col} {tipo}"))
+                conn.commit()
+        conn.execute(sa.text("CREATE INDEX IF NOT EXISTS ix_clientes_zona_id ON clientes (zona_id)"))
+        conn.commit()
+        if "unidades_por_bulto" not in existentes_prod:
+            conn.execute(sa.text("ALTER TABLE productos ADD COLUMN unidades_por_bulto INTEGER NOT NULL DEFAULT 1"))
+            conn.commit()
     finally:
         conn.close()
 
@@ -600,6 +621,53 @@ def _seed_producto_recarga():
         print("[Recargas] Producto 'Recarga SUBE' creado")
     except Exception as e:
         print(f"[Recargas] Error al crear el producto de recarga: {e}")
+        db.rollback()
+    finally:
+        db.close()
+
+
+def _seed_lista_precio_general():
+    """Crea la lista de precios default y backfillea los precios desde `precio_venta`.
+
+    Idempotente: si la lista ya existe no la duplica, y sólo inserta los precios
+    de los productos que todavía no tienen uno en esa lista.
+    """
+    from app.database import SessionLocal
+    from app.models.lista_precio import ListaPrecio, PrecioProducto
+    from app.models.producto import Producto
+
+    db = SessionLocal()
+    try:
+        lista = db.query(ListaPrecio).filter(ListaPrecio.es_default == True).first()
+        if lista is None:
+            lista = ListaPrecio(nombre="Lista general", es_default=True, activo=True)
+            db.add(lista)
+            db.commit()
+            db.refresh(lista)
+
+        existentes = {
+            row[0]
+            for row in db.query(PrecioProducto.producto_id)
+            .filter(PrecioProducto.lista_precio_id == lista.id)
+            .all()
+        }
+        creados = 0
+        for prod in db.query(Producto).filter(Producto.precio_venta.isnot(None)).all():
+            if prod.id in existentes:
+                continue
+            db.add(PrecioProducto(
+                producto_id=prod.id,
+                lista_precio_id=lista.id,
+                precio_unidad=prod.precio_venta,
+                precio_bulto=None,
+                activo=True,
+            ))
+            creados += 1
+        if creados:
+            db.commit()
+            print(f"[Precios] {creados} precio(s) backfilleado(s) en la lista '{lista.nombre}'")
+    except Exception as e:
+        print(f"[Precios] Error al sembrar la lista general: {e}")
         db.rollback()
     finally:
         db.close()

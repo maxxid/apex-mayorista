@@ -49,6 +49,7 @@ class Producto(Base):
     precio_etiqueta = Column(Float, nullable=True)   # último precio impreso en etiqueta. Si != precio_venta, necesita re-etiquetado.
 
     tipo_venta = Column(String(20), default="unidad", nullable=False)  # "unidad" | "kilo" | "ambos"
+    unidades_por_bulto = Column(Integer, nullable=False, default=1, server_default="1")
     precio_por_kilo = Column(Float, nullable=True)
     precio_por_unidad = Column(Float, nullable=True)
 

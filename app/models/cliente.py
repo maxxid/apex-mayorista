@@ -6,7 +6,7 @@ significa que nos debe dinero. El límite de crédito controla cuánto puede
 deber como máximo.
 """
 
-from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Text
+from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Text, ForeignKey
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
 from app.database import Base
@@ -25,6 +25,16 @@ class Cliente(Base):
 
     saldo_cta_corriente = Column(Float, default=0.0)
     limite_credito = Column(Float, default=0.0)
+
+    zona_id = Column(Integer, ForeignKey("zonas.id"), nullable=True, index=True)
+    lista_precio_id = Column(Integer, ForeignKey("listas_precio.id"), nullable=True)
+    categoria_comercio = Column(String(30), nullable=True)
+    dia_visita = Column(Integer, nullable=True)
+    frecuencia = Column(String(20), nullable=True)
+    lat = Column(Float, nullable=True)
+    lng = Column(Float, nullable=True)
+    geo_precision = Column(String(20), nullable=True)
+    ultima_visita = Column(DateTime, nullable=True)
 
     notas = Column(Text, nullable=True)
     activo = Column(Boolean, default=True)

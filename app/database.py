@@ -28,6 +28,9 @@ if "sqlite" in settings.DATABASE_URL:
     def _set_sqlite_pragma(dbapi_connection, connection_record):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
+        # Escritores concurrentes esperan hasta 5 s en vez de fallar al instante
+        # con "database is locked" (WAL ya está abajo).
+        cursor.execute("PRAGMA busy_timeout=5000")
         # WAL: lo necesita Litestream para replicar la base en vivo (Fase G,
         # ver FASE_G_CONTINUIDAD.md) y además deja a los lectores sin esperar
         # al que escribe, que en un mostrador con varias cajas es lo que importa.
