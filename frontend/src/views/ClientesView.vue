@@ -350,36 +350,40 @@
     </BaseModal>
 
     <!-- Alta rápida de zona -->
-    <div v-if="showZonaQuick" class="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-3">
-      <div class="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl p-4 space-y-3">
-        <h2 class="font-bold text-sm text-slate-800 dark:text-slate-100">Nueva zona</h2>
-        <BaseInput v-model="nuevaZona.nombre" label="Nombre" placeholder="Ej: Centro" required />
-        <BaseInput v-model="nuevaZona.codigo" label="Prefijo para clientes" placeholder="A" maxlength="3" required />
-        <p class="text-[10px] text-slate-400">El prefijo se usa para armar el código del cliente (ej. A001).</p>
-        <div class="flex gap-2 pt-1">
-          <BaseButton type="button" variant="secondary" class="flex-1" @click="showZonaQuick = false">Cancelar</BaseButton>
-          <BaseButton type="button" variant="primary" class="flex-1" :loading="guardandoZona" :disabled="guardandoZona || !nuevaZona.nombre.trim() || !nuevaZona.codigo.trim()" @click="crearZonaRapida">
-            <i class="fa-solid fa-plus"></i> Crear zona
-          </BaseButton>
+    <Teleport to="body">
+      <div v-if="showZonaQuick" class="fixed inset-0 z-[120] bg-black/50 flex items-center justify-center p-3">
+        <div class="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl p-4 space-y-3">
+          <h2 class="font-bold text-sm text-slate-800 dark:text-slate-100">Nueva zona</h2>
+          <BaseInput v-model="nuevaZona.nombre" label="Nombre" placeholder="Ej: Centro" required />
+          <BaseInput v-model="nuevaZona.codigo" label="Prefijo para clientes" placeholder="A" maxlength="3" required />
+          <p class="text-[10px] text-slate-400">El prefijo se usa para armar el código del cliente (ej. A001).</p>
+          <div class="flex gap-2 pt-1">
+            <BaseButton type="button" variant="secondary" class="flex-1" @click="showZonaQuick = false">Cancelar</BaseButton>
+            <BaseButton type="button" variant="primary" class="flex-1" :loading="guardandoZona" :disabled="guardandoZona || !nuevaZona.nombre.trim() || !nuevaZona.codigo.trim()" @click="crearZonaRapida">
+              <i class="fa-solid fa-plus"></i> Crear zona
+            </BaseButton>
+          </div>
         </div>
       </div>
-    </div>
+    </Teleport>
 
     <!-- Alta rápida de subzona -->
-    <div v-if="showSubzonaQuick" class="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-3">
-      <div class="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl p-4 space-y-3">
-        <h2 class="font-bold text-sm text-slate-800 dark:text-slate-100">Nueva subzona</h2>
-        <p class="text-[11px] text-slate-500">Zona: <strong>{{ zonaSeleccionadaNombre }}</strong></p>
-        <BaseInput v-model="nuevaSubzona.nombre" label="Nombre" placeholder="Ej: Norte" required />
-        <BaseInput v-model="nuevaSubzona.codigo" label="Prefijo (opcional)" placeholder="a" maxlength="3" />
-        <div class="flex gap-2 pt-1">
-          <BaseButton type="button" variant="secondary" class="flex-1" @click="showSubzonaQuick = false">Cancelar</BaseButton>
-          <BaseButton type="button" variant="primary" class="flex-1" :loading="guardandoZona" :disabled="guardandoZona || !nuevaSubzona.nombre.trim()" @click="crearSubzonaRapida">
-            <i class="fa-solid fa-plus"></i> Crear subzona
-          </BaseButton>
+    <Teleport to="body">
+      <div v-if="showSubzonaQuick" class="fixed inset-0 z-[120] bg-black/50 flex items-center justify-center p-3">
+        <div class="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl p-4 space-y-3">
+          <h2 class="font-bold text-sm text-slate-800 dark:text-slate-100">Nueva subzona</h2>
+          <p class="text-[11px] text-slate-500">Zona: <strong>{{ zonaSeleccionadaNombre }}</strong></p>
+          <BaseInput v-model="nuevaSubzona.nombre" label="Nombre" placeholder="Ej: Norte" required />
+          <BaseInput v-model="nuevaSubzona.codigo" label="Prefijo (opcional)" placeholder="a" maxlength="3" />
+          <div class="flex gap-2 pt-1">
+            <BaseButton type="button" variant="secondary" class="flex-1" @click="showSubzonaQuick = false">Cancelar</BaseButton>
+            <BaseButton type="button" variant="primary" class="flex-1" :loading="guardandoZona" :disabled="guardandoZona || !nuevaSubzona.nombre.trim()" @click="crearSubzonaRapida">
+              <i class="fa-solid fa-plus"></i> Crear subzona
+            </BaseButton>
+          </div>
         </div>
       </div>
-    </div>
+    </Teleport>
 
     <BaseModal
       v-model="showTicketsModal"
