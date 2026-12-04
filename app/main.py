@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from app.config import settings
 from app.database import engine, Base
 from app.models import *  # noqa: F401, F403 — Registrar todos los modelos
-from app.routers import auth, productos, categorias, dashboard, caja, clientes, ventas, proveedores, compras, calendario, backups, usuarios, auditoria, licencia, catalogo, ofertas, facturacion, configuracion as config_router, pagos, lotes, denominaciones, reportes, recargas, etiquetas, ia as ia_router, sectores, recategorizar, notificaciones, avisos, permisos, listas_precios, zonas, pedidos
+from app.routers import auth, productos, categorias, dashboard, caja, clientes, ventas, proveedores, compras, calendario, backups, usuarios, auditoria, licencia, catalogo, ofertas, facturacion, configuracion as config_router, pagos, lotes, denominaciones, reportes, recargas, etiquetas, ia as ia_router, sectores, recategorizar, notificaciones, avisos, permisos, listas_precios, zonas, pedidos, repartos
 
 
 def crear_app() -> FastAPI:
@@ -50,6 +50,7 @@ def crear_app() -> FastAPI:
     app.include_router(listas_precios.router)
     app.include_router(zonas.router)
     app.include_router(pedidos.router)
+    app.include_router(repartos.router)
     # Antes que cualquier `/{producto_id}` suelto: así `/sugerencias/*` y
     # `/aplicar-sugerencias` nunca caen en la captura genérica de productos.
     app.include_router(recategorizar.router)
