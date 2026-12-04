@@ -1,0 +1,108 @@
+"""Caja de reparto: cobros en la calle y rendición contra la caja de sucursal.
+
+El repartidor cobra sin que la caja central esté abierta. Al cerrar el reparto,
+sus cobros se vuelcan a la caja de la sucursal en un `MovimientoCaja` por medio.
+"""
+
+from datetime import datetime, timezone
+
+from sqlalchemy.orm import Session
+
+from app.models.caja_reparto import CajaReparto
+from app.models.reparto import Reparto
+from app.services import caja_service
+
+ESTADOS_ENTREGA_FINALES = ("ENTREGADO", "PARCIAL", "RECHAZADO", "REPROGRAMADO")
+
+
+def asegurar_abierta(db: Session, reparto: Reparto) -> CajaReparto:
+    caja = db.query(CajaReparto).filter(CajaReparto.reparto_id == reparto.id).first()
+    if caja is None:
+        caja = CajaReparto(
+            reparto_id=reparto.id,
+            repartidor_id=reparto.repartidor_id,
+            estado="ABIERTA",
+            totales_por_medio={},
+        )
+        db.add(caja)
+        db.commit()
+        db.refresh(caja)
+    return caja
+
+
+def registrar_cobro(db: Session, reparto: Reparto, medio_pago: str, monto: float) -> CajaReparto:
+    monto = round(float(monto or 0), 2)
+    caja = asegurar_abierta(db, reparto)
+    if monto <= 0:
+        return caja
+    if caja.estado != "ABIERTA":
+        raise ValueError("La caja del reparto ya está cerrada")
+    medio = medio_pago or "efectivo"
+    totales = dict(caja.totales_por_medio or {})
+    totales[medio] = round(float(totales.get(medio, 0)) + monto, 2)
+    caja.totales_por_medio = totales
+    db.commit()
+    db.refresh(caja)
+    return caja
+
+
+def resumen(db: Session, reparto: Reparto) -> dict:
+    caja = db.query(CajaReparto).filter(CajaReparto.reparto_id == reparto.id).first()
+    totales = dict(caja.totales_por_medio or {}) if caja else {}
+    return {
+        "reparto_id": reparto.id,
+        "estado": caja.estado if caja else "SIN_CAJA",
+        "totales_por_medio": totales,
+        "total": round(sum(float(v or 0) for v in totales.values()), 2),
+        "cerrado_at": caja.cerrado_at.isoformat() if caja and caja.cerrado_at else None,
+        "rendicion_movimiento_caja_id": caja.rendicion_movimiento_caja_id if caja else None,
+    }
+
+
+def cerrar(db: Session, reparto: Reparto, usuario_id: int) -> dict:
+    """Rinde la caja de reparto contra la caja de la sucursal."""
+    if reparto.estado != "EN_RUTA":
+        raise ValueError("Solo se puede cerrar la caja de un reparto EN_RUTA")
+
+    pendientes = [
+        rp for rp in reparto.pedidos
+        if (rp.estado_entrega or "PENDIENTE") not in ESTADOS_ENTREGA_FINALES
+    ]
+    if pendientes:
+        raise ValueError("Hay paradas sin confirmar entrega; no se puede rendir")
+
+    caja = asegurar_abierta(db, reparto)
+    if caja.estado == "CERRADA":
+        return resumen(db, reparto)
+
+    totales = dict(caja.totales_por_medio or {})
+    total = round(sum(float(v or 0) for v in totales.values()), 2)
+    if total > 0 and not caja_service.caja_abierta(db, reparto.sucursal_id):
+        raise ValueError(
+            "La caja de la sucursal está cerrada. Pedile al encargado que la abra para rendir."
+        )
+
+    nombre_rep = reparto.repartidor.nombre if reparto.repartidor else "sin repartidor"
+    ultimo_movimiento = None
+    for medio, monto in totales.items():
+        if float(monto or 0) <= 0:
+            continue
+        movimiento = caja_service.registrar_ingreso(
+            db,
+            monto=float(monto),
+            descripcion=f"Rendición reparto #{reparto.id} - {nombre_rep}",
+            usuario_id=usuario_id,
+            referencia_tipo="rendicion_reparto",
+            referencia_id=reparto.id,
+            sucursal_id=reparto.sucursal_id,
+            medio_pago=medio,
+        )
+        if ultimo_movimiento is None:
+            ultimo_movimiento = movimiento
+
+    caja.estado = "CERRADA"
+    caja.cerrado_at = datetime.now(timezone.utc)
+    caja.rendicion_movimiento_caja_id = ultimo_movimiento.id if ultimo_movimiento else None
+    reparto.estado = "CERRADO"
+    db.commit()
+    return resumen(db, reparto)

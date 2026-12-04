@@ -32,6 +32,7 @@ from app.models.visita_cliente import VisitaCliente
 from app.models.reparto import Reparto, RepartoPedido
 from app.models.comprobante import Comprobante
 from app.models.devolucion import Devolucion
+from app.models.caja_reparto import CajaReparto
 
 __all__ = [
     "Categoria",
@@ -70,4 +71,5 @@ __all__ = [
     "RepartoPedido",
     "Comprobante",
     "Devolucion",
+    "CajaReparto",
 ]

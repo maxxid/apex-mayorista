@@ -27,10 +27,14 @@ def _unidades_por_bulto(producto: Producto) -> float:
 
 
 def _a_base(item: PedidoItem, producto: Producto) -> float:
-    cantidad = float(item.cantidad or 0)
+    # Lo que falta cargar: descuenta lo ya entregado (remanente de una entrega
+    # parcial). Antes de entregar, cantidad_entregada es 0.
+    pendiente = float(item.cantidad or 0) - float(item.cantidad_entregada or 0)
+    if pendiente <= 0:
+        return 0.0
     if (item.unidad_pedido or "unidad") == "bulto":
-        cantidad *= _unidades_por_bulto(producto)
-    return cantidad
+        pendiente *= _unidades_por_bulto(producto)
+    return pendiente
 
 
 def _bultos_y_sueltas(total: float, factor: float):

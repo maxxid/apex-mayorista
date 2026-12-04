@@ -36,10 +36,15 @@ def _a_datetime(fecha) -> datetime:
 
 
 def _pedidos_en_repartos_activos(db: Session, pedido_ids=None) -> set:
+    # Solo cuenta paradas todavía pendientes: una vez entregada/rechazada, el
+    # pedido puede volver a entrar a otro reparto (reprogramación).
     query = (
         db.query(RepartoPedido.pedido_id)
         .join(Reparto, Reparto.id == RepartoPedido.reparto_id)
-        .filter(Reparto.estado.in_(ESTADOS_ACTIVOS))
+        .filter(
+            Reparto.estado.in_(ESTADOS_ACTIVOS),
+            RepartoPedido.estado_entrega == "PENDIENTE",
+        )
     )
     if pedido_ids:
         query = query.filter(RepartoPedido.pedido_id.in_(pedido_ids))
@@ -85,7 +90,7 @@ def agregar_pedido(
     if existente:
         return existente
 
-    if pedido.estado not in ("CONFIRMADO", "PREPARADO"):
+    if pedido.estado not in ("CONFIRMADO", "PREPARADO", "REPROGRAMADO"):
         raise ValueError(f"El pedido {pedido.numero} está en {pedido.estado} y no se puede cargar")
     if pedido.id in _pedidos_en_repartos_activos(db, [pedido.id]):
         raise ValueError(f"El pedido {pedido.numero} ya está en otro reparto activo")
@@ -147,7 +152,7 @@ def pedidos_pendientes_para_zona(
         return []
     asignados = _pedidos_en_repartos_activos(db)
     query = db.query(Pedido).filter(
-        Pedido.estado == "CONFIRMADO",
+        Pedido.estado.in_(("CONFIRMADO", "REPROGRAMADO")),
         Pedido.cliente_id.in_(cliente_ids),
     )
     if asignados:
@@ -201,4 +206,9 @@ def cambiar_estado(db: Session, reparto: Reparto, nuevo: str) -> Reparto:
 
     db.commit()
     db.refresh(reparto)
+
+    if nuevo == "EN_RUTA":
+        from app.services import caja_reparto_service
+        caja_reparto_service.asegurar_abierta(db, reparto)
+
     return reparto

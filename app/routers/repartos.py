@@ -55,6 +55,18 @@ def _rp_to_dict(rp: RepartoPedido) -> dict:
         "total": pedido.total if pedido else 0,
         "condicion_pago": pedido.condicion_pago if pedido else None,
         "observaciones": rp.observaciones,
+        "cobrado": rp.cobrado or 0,
+        "medio_cobro": rp.medio_cobro,
+        "items": [{
+            "id": i.id,
+            "producto_id": i.producto_id,
+            "producto_nombre": i.producto.nombre if i.producto else None,
+            "unidad_pedido": i.unidad_pedido or "unidad",
+            "cantidad": i.cantidad,
+            "cantidad_entregada": i.cantidad_entregada or 0,
+            "precio_unitario": i.precio_unitario,
+            "es_bonificacion": bool(i.es_bonificacion),
+        } for i in (pedido.items if pedido else [])],
     }
 
 

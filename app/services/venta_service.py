@@ -180,6 +180,10 @@ def confirmar_venta(
     efectivo_pagado: float = 0.0,
     descuento: float = 0.0,
     usuario_id: Optional[int] = None,
+    verificar_caja: bool = True,
+    registrar_caja: bool = True,
+    emitir_afip: bool = True,
+    verificar_credito: bool = True,
 ) -> Venta:
     """Confirma una venta pendiente.
 
@@ -203,12 +207,12 @@ def confirmar_venta(
     if venta.estado != "pendiente":
         raise ValueError("La venta ya fue procesada")
 
-    # Verificar caja abierta
-    if not caja_service.caja_abierta(db, venta.sucursal_id):
+    # Verificar caja abierta (el reparto cobra en su propia caja, no acá)
+    if verificar_caja and not caja_service.caja_abierta(db, venta.sucursal_id):
         raise ValueError("La caja no está abierta. Ábrala para poder vender.")
 
     # Verificar límite de crédito si es cta_corriente
-    if medio_pago == "cta_corriente" and venta.cliente_id:
+    if verificar_credito and medio_pago == "cta_corriente" and venta.cliente_id:
         cliente = db.query(Cliente).filter(Cliente.id == venta.cliente_id).first()
         if cliente:
             nuevo_saldo = cliente.saldo_cta_corriente + venta.subtotal - descuento
@@ -276,7 +280,7 @@ def confirmar_venta(
 
     # Emitir factura electrónica AFIP solo si está habilitado para este medio de pago
     from app.services import config_service
-    if config_service.get_factura_auto_por_medio(db, medio_pago):
+    if emitir_afip and config_service.get_factura_auto_por_medio(db, medio_pago):
         try:
             from app.services import afip_service
             afip_service.emitir_factura(db, venta)
@@ -286,7 +290,7 @@ def confirmar_venta(
 
     # Registrar ingreso en caja (solo si no es cta_corriente, porque la plata
     # no entra físicamente en ese caso)
-    if medio_pago != "cta_corriente":
+    if registrar_caja and medio_pago != "cta_corriente":
         efectivo_parte = min(max(float(efectivo_pagado or 0), 0.0), venta.total) if medio_pago != "efectivo" else 0.0
         resto_parte = venta.total - efectivo_parte
         if efectivo_parte > 0:
