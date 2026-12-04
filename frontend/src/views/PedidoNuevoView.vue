@@ -128,7 +128,8 @@
                 >B</button>
               </div>
               <input
-                v-model.number="cantidadDe(p.id)"
+                :value="cantidadDe(p.id)"
+                @input="setCantidad(p.id, $event.target.value)"
                 type="number"
                 min="1"
                 step="1"
@@ -310,6 +311,10 @@ function setUnidad(id, u) { unidades[id] = u }
 function cantidadDe(id) {
   if (cantidades[id] == null) cantidades[id] = 1
   return cantidades[id]
+}
+function setCantidad(id, valor) {
+  const numero = Number(valor)
+  cantidades[id] = Number.isFinite(numero) && numero > 0 ? numero : 1
 }
 
 async function cargarClientes() {
