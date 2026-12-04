@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 from app.database import get_db
@@ -127,6 +128,33 @@ def _normalizar_telefono(valor):
     if normalizado:
         return normalizado, None
     return valor, f"No se pudo normalizar el teléfono '{valor}'. Se guardó tal cual."
+
+
+def _documento_normalizado(valor):
+    if valor is None:
+        return None
+    limpio = str(valor).strip()
+    return limpio or None
+
+
+def _documento_duplicado(db: Session, numero, excluir_id=None):
+    if not numero:
+        return None
+    query = db.query(Cliente).filter(Cliente.numero_documento == numero)
+    if excluir_id is not None:
+        query = query.filter(Cliente.id != excluir_id)
+    return query.first()
+
+
+def _error_documento(existente: Cliente, numero) -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail=(
+            f"Ya existe un cliente con el documento {numero}: "
+            f"{existente.nombre} ({existente.codigo_cliente}). "
+            "Editalo desde la lista o usá otro número."
+        ),
+    )
 
 
 def _warning_orden_duplicado(db: Session, cliente: Cliente):
@@ -338,9 +366,17 @@ def crear(
     payload = data.model_dump()
     telefono, telefono_warning = _normalizar_telefono(payload.get("telefono"))
     payload["telefono"] = telefono
+    payload["numero_documento"] = _documento_normalizado(payload.get("numero_documento"))
+    existente = _documento_duplicado(db, payload["numero_documento"])
+    if existente:
+        raise _error_documento(existente, payload["numero_documento"])
     cliente = Cliente(**payload)
     db.add(cliente)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Ya existe un cliente con ese documento.")
     db.refresh(cliente)
     warnings = []
     if telefono_warning:
@@ -376,6 +412,11 @@ def actualizar(
     if "telefono" in update:
         telefono, telefono_warning = _normalizar_telefono(update["telefono"])
         update["telefono"] = telefono
+    if "numero_documento" in update:
+        update["numero_documento"] = _documento_normalizado(update["numero_documento"])
+        existente = _documento_duplicado(db, update["numero_documento"], excluir_id=cliente.id)
+        if existente:
+            raise _error_documento(existente, update["numero_documento"])
     _validar_distribucion(
         update.get("dia_visita", cliente.dia_visita),
         update.get("frecuencia", cliente.frecuencia),
@@ -392,7 +433,11 @@ def actualizar(
             cambios[k] = {"anterior": valor_anterior, "nuevo": v}
         setattr(cliente, k, v)
 
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Ya existe un cliente con ese documento.")
     db.refresh(cliente)
 
     if telefono_anterior != cliente.telefono and cliente.telefono:

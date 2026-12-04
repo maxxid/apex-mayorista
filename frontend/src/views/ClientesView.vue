@@ -693,8 +693,8 @@ function _telefonoCompleto(local) {
 function formToPayload() {
   return {
     nombre: form.name,
-    tipo_documento: form.docType,
-    numero_documento: form.docNumber,
+    tipo_documento: form.docType || 'DNI',
+    numero_documento: _strOrNull(String(form.docNumber || '').trim()),
     telefono: _telefonoCompleto(form.phone),
     limite_credito: form.creditLimit,
     zona_id: _numOrNull(form.zona_id),
