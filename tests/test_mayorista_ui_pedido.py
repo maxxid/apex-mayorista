@@ -16,7 +16,7 @@ from app.models.usuario import Sucursal, Usuario
 from app.models.zona import Zona
 from app.routers import clientes as router_clientes
 from app.routers import subzonas as router_subzonas
-from app.routers.clientes import ClienteCreate, RenumerarRequest
+from app.routers.clientes import ClienteCreate, ReasignarClientesRequest, RenumerarRequest
 from app.routers.subzonas import SubzonaCreate
 from app.services import (
     entrega_service,
@@ -175,6 +175,50 @@ class TestTelefonoEnAlta:
         )
         assert resp.data["telefono"] == "5491123456789"
         assert resp.data["warnings"] == []
+
+
+class TestReasignacionMasiva:
+    def test_mueve_clientes_y_renumera(self, db):
+        zona_a = _zona(db, "Zona A", "A")
+        zona_b = _zona(db, "Zona B", "B")
+        sub_b = _subzona(db, zona_b, "a", "Norte")
+        c1 = _cliente(db, "RE-1", zona=zona_a, orden=1)
+        c2 = _cliente(db, "RE-2", zona=zona_a, orden=2)
+        c3 = _cliente(db, "RE-3", zona=zona_a, orden=3)
+        db.add_all([c1, c2, c3])
+        db.commit()
+        for c in (c1, c2, c3):
+            db.refresh(c)
+
+        resp = router_clientes.reasignar(
+            ReasignarClientesRequest(
+                cliente_ids=[c1.id, c2.id], zona_id=zona_b.id,
+                subzona_id=sub_b["id"], renumerar=True,
+            ),
+            db, _admin(db),
+        )
+        assert resp.data["afectados"] == 2
+        for c in (c1, c2):
+            db.refresh(c)
+            assert c.zona_id == zona_b.id
+            assert c.subzona_id == sub_b["id"]
+        assert (c1.orden, c2.orden) == (1, 2)
+
+    def test_rechaza_subzona_de_otra_zona(self, db):
+        zona_a = _zona(db, "Zona A", "A")
+        zona_b = _zona(db, "Zona B", "B")
+        sub_a = _subzona(db, zona_a, "a", "Norte")
+        cliente = _cliente(db, "RE-X", zona=zona_a)
+        db.add(cliente); db.commit(); db.refresh(cliente)
+        with pytest.raises(HTTPException) as exc:
+            router_clientes.reasignar(
+                ReasignarClientesRequest(
+                    cliente_ids=[cliente.id], zona_id=zona_b.id,
+                    subzona_id=sub_a["id"],
+                ),
+                db, _admin(db),
+            )
+        assert exc.value.status_code == 400
 
 
 class TestHabitualYWA:

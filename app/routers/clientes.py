@@ -120,6 +120,13 @@ class RenumerarRequest(BaseModel):
     order: List[int]
 
 
+class ReasignarClientesRequest(BaseModel):
+    cliente_ids: List[int]
+    zona_id: int
+    subzona_id: Optional[int] = None
+    renumerar: bool = True
+
+
 def _normalizar_telefono(valor):
     """Devuelve (telefono_a_guardar, warning). Nunca pierde lo cargado."""
     if not valor:
@@ -257,7 +264,7 @@ def listar(
     lista_precio_id: Optional[int] = Query(None),
     order_by: str = "codigo",
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=200),
+    page_size: int = Query(50, ge=1, le=1000),
     db: Session = Depends(get_db),
     user: Usuario = Depends(get_current_user),
 ):
@@ -338,6 +345,44 @@ def renumerar(
         afectados += 1
     db.commit()
     return RespuestaData(data={"afectados": afectados}, message=f"{afectados} cliente(s) renumerados")
+
+
+@router.post("/reasignar", response_model=RespuestaData)
+def reasignar(
+    data: ReasignarClientesRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role("admin", "encargado", permiso="gestionar_clientes")),
+):
+    """Mueve varios clientes a otra zona/subzona y opcionalmente los renumera."""
+    if not data.cliente_ids:
+        raise HTTPException(status_code=400, detail="No se indicaron clientes")
+    zona = db.query(Zona).filter(Zona.id == data.zona_id).first()
+    if not zona:
+        raise HTTPException(status_code=404, detail="Zona no encontrada")
+    if data.subzona_id is not None:
+        subzona = db.query(Subzona).filter(Subzona.id == data.subzona_id).first()
+        if not subzona or subzona.zona_id != zona.id:
+            raise HTTPException(status_code=400, detail="La subzona no pertenece a la zona")
+
+    clientes = db.query(Cliente).filter(Cliente.id.in_(data.cliente_ids)).all()
+    siguiente = 0
+    if data.renumerar:
+        query = db.query(func.max(Cliente.orden)).filter(Cliente.zona_id == zona.id)
+        if data.subzona_id is not None:
+            query = query.filter(Cliente.subzona_id == data.subzona_id)
+        siguiente = int(query.scalar() or 0)
+
+    for cliente in clientes:
+        cliente.zona_id = zona.id
+        cliente.subzona_id = data.subzona_id
+        if data.renumerar:
+            siguiente += 1
+            cliente.orden = siguiente
+    db.commit()
+    return RespuestaData(
+        data={"afectados": len(clientes), "zona_id": zona.id, "subzona_id": data.subzona_id},
+        message=f"{len(clientes)} cliente(s) movidos a {zona.nombre}",
+    )
 
 
 @router.get("/{cliente_id}", response_model=RespuestaData)
