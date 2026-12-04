@@ -99,7 +99,7 @@ def listar(
 def crear(
     data: ZonaCreate,
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin")),
+    user: Usuario = Depends(require_role("admin", "encargado")),
 ):
     zona = Zona(
         nombre=data.nombre.strip(),
@@ -120,7 +120,7 @@ def actualizar(
     zona_id: int,
     data: ZonaUpdate,
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin")),
+    user: Usuario = Depends(require_role("admin", "encargado")),
 ):
     zona = db.query(Zona).filter(Zona.id == zona_id).first()
     if not zona:

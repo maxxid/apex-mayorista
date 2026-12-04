@@ -36,7 +36,7 @@ const LINK_META = {
   '/products': { icon: 'fa-boxes-stacked', label: 'Productos' },
   '/etiquetas-precios': { icon: 'fa-tag', label: 'Etiquetas' },
   '/listas-precios': { icon: 'fa-list', label: 'Listas de Precios', roles: ['admin'], muted: true },
-  '/zonas': { icon: 'fa-map-location-dot', label: 'Zonas', roles: ['admin'], muted: true },
+  '/zonas': { icon: 'fa-map-location-dot', label: 'Zonas', roles: ['admin', 'encargado'], muted: true },
   '/pedidos/colgados': { icon: 'fa-hourglass-half', label: 'Pedidos Colgados', roles: ['admin', 'encargado'], muted: true },
   '/repartos': { icon: 'fa-route', label: 'Repartos', roles: ['admin', 'encargado'] },
   '/hoja-ruta': { icon: 'fa-truck-fast', label: 'Hoja de Ruta', roles: ['admin', 'encargado', 'repartidor'] },
