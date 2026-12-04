@@ -562,7 +562,7 @@ const toast = useToastStore()
 const syncing = ref(false)
 const saving = ref(false)
 
-const clientes = ref([])
+const clients = ref([])
 const zonas = ref([])
 const subzonas = ref([])
 const listas = ref([])
