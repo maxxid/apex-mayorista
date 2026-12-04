@@ -1,0 +1,478 @@
+"""Router de Pedidos (preventa).
+
+Un pedido no toca stock ni caja; se confirma y queda reservando ATP hasta que
+se entregue (M5). Los preventistas solo ven y editan sus propios pedidos.
+"""
+
+from datetime import datetime, timedelta
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.auth.dependencies import get_current_user, require_role
+from app.database import get_db
+from app.models.cliente import Cliente
+from app.models.pedido import Pedido, PedidoItem
+from app.models.producto import Producto
+from app.models.usuario import Usuario
+from app.schemas.common import RespuestaData, RespuestaLista
+from app.services import auditoria_service, pedido_service
+
+router = APIRouter(prefix="/api/pedidos", tags=["Pedidos"])
+
+ROLES_PEDIDO = ("admin", "encargado", "preventista", "administrativo")
+
+
+def _es_preventista(user: Usuario) -> bool:
+    return (user.rol or "").lower() == "preventista"
+
+
+def _autorizar_pedido(user: Usuario, pedido: Pedido) -> None:
+    if _es_preventista(user) and pedido.preventista_id != user.id:
+        raise HTTPException(status_code=403, detail="Solo podés ver tus propios pedidos")
+
+
+def _item_to_dict(i: PedidoItem) -> dict:
+    return {
+        "id": i.id,
+        "producto_id": i.producto_id,
+        "producto_nombre": i.producto.nombre if i.producto else None,
+        "unidad_pedido": i.unidad_pedido or "unidad",
+        "cantidad": i.cantidad,
+        "precio_unitario": i.precio_unitario,
+        "descuento": i.descuento or 0,
+        "subtotal": i.subtotal,
+        "es_bonificacion": bool(i.es_bonificacion),
+        "oferta_info": i.oferta_info,
+        "cantidad_entregada": i.cantidad_entregada or 0,
+    }
+
+
+def _pedido_to_dict(p: Pedido, incluir_items: bool = True) -> dict:
+    return {
+        "id": p.id,
+        "numero": p.numero,
+        "cliente_id": p.cliente_id,
+        "cliente_nombre": p.cliente.nombre if p.cliente else None,
+        "sucursal_id": p.sucursal_id,
+        "preventista_id": p.preventista_id,
+        "lista_precio_id": p.lista_precio_id,
+        "origen": p.origen,
+        "estado": p.estado,
+        "condicion_pago": p.condicion_pago,
+        "fecha_pedido": p.fecha_pedido.isoformat() if p.fecha_pedido else None,
+        "fecha_entrega": p.fecha_entrega.isoformat() if p.fecha_entrega else None,
+        "subtotal": p.subtotal,
+        "descuento": p.descuento,
+        "total": p.total,
+        "observaciones": p.observaciones,
+        "venta_id": p.venta_id,
+        "lat_captura": p.lat_captura,
+        "lng_captura": p.lng_captura,
+        "items": [_item_to_dict(i) for i in p.items] if incluir_items else [],
+        "created_at": p.created_at.isoformat() if p.created_at else None,
+        "updated_at": p.updated_at.isoformat() if p.updated_at else None,
+    }
+
+
+def _parse_fecha(valor: Optional[str]) -> Optional[datetime]:
+    if not valor:
+        return None
+    try:
+        return datetime.strptime(valor, "%Y-%m-%d")
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Fecha inválida: '{valor}'. Usar YYYY-MM-DD")
+
+
+class PedidoItemIn(BaseModel):
+    producto_id: int
+    cantidad: float = Field(..., gt=0)
+    unidad_pedido: str = "unidad"
+
+
+class PedidoCreate(BaseModel):
+    cliente_id: int
+    preventista_id: Optional[int] = None
+    origen: str = "PREVENTA"
+    condicion_pago: Optional[str] = None
+    observaciones: Optional[str] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    items: List[PedidoItemIn] = []
+
+
+class PedidoUpdate(BaseModel):
+    condicion_pago: Optional[str] = None
+    observaciones: Optional[str] = None
+    fecha_entrega: Optional[datetime] = None
+    lat_captura: Optional[float] = None
+    lng_captura: Optional[float] = None
+    items: Optional[List[PedidoItemIn]] = None
+
+
+class ConfirmarRequest(BaseModel):
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+
+
+class AnularRequest(BaseModel):
+    motivo: Optional[str] = None
+
+
+class ItemUpdate(BaseModel):
+    cantidad: Optional[float] = Field(None, gt=0)
+    unidad_pedido: Optional[str] = None
+
+
+class VisitaRequest(BaseModel):
+    cliente_id: int
+    resultado: str
+    motivo_no_compra: Optional[str] = None
+    pedido_id: Optional[int] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+
+
+class ColgadosAnularRequest(BaseModel):
+    ids: List[int]
+    motivo: str = "vencido por antigüedad"
+
+
+def _producto_o_404(db: Session, producto_id: int) -> Producto:
+    producto = db.query(Producto).filter(Producto.id == producto_id).first()
+    if not producto:
+        raise HTTPException(status_code=404, detail=f"Producto {producto_id} no encontrado")
+    return producto
+
+
+def _cliente_o_404(db: Session, cliente_id: int) -> Cliente:
+    cliente = db.query(Cliente).filter(Cliente.id == cliente_id).first()
+    if not cliente:
+        raise HTTPException(status_code=404, detail="Cliente no encontrado")
+    return cliente
+
+
+@router.get("/catalogo", response_model=RespuestaLista)
+def catalogo(
+    cliente_id: int = Query(...),
+    search: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    """Catálogo del cliente con precios de su lista y disponible/proyectado."""
+    cliente = _cliente_o_404(db, cliente_id)
+    filas = pedido_service.catalogo_para_cliente(db, cliente, search=search)
+    return RespuestaLista(data=filas, total=len(filas), message=f"{len(filas)} producto(s)")
+
+
+@router.get("/colgados", response_model=RespuestaLista)
+def colgados(
+    dias: int = Query(7, ge=1),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role("admin", "encargado")),
+):
+    """Pedidos confirmados/preparados con más de N días sin entregar."""
+    pedidos = pedido_service.pedidos_colgados(db, dias=dias)
+    data = [_pedido_to_dict(p, incluir_items=False) for p in pedidos]
+    return RespuestaLista(data=data, total=len(data), message=f"{len(data)} pedido(s) colgado(s)")
+
+
+@router.post("/colgados/anular", response_model=RespuestaData)
+def anular_colgados(
+    data: ColgadosAnularRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role("admin", "encargado")),
+):
+    afectados = 0
+    for pedido_id in data.ids:
+        pedido = db.query(Pedido).filter(Pedido.id == pedido_id).first()
+        if not pedido:
+            continue
+        try:
+            pedido_service.anular(db, pedido, data.motivo)
+            afectados += 1
+        except ValueError:
+            continue
+    return RespuestaData(data={"anulados": afectados}, message=f"{afectados} pedido(s) anulados")
+
+
+@router.post("/visitas", response_model=RespuestaData)
+def registrar_visita(
+    data: VisitaRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    cliente = _cliente_o_404(db, data.cliente_id)
+    pedido = None
+    if data.pedido_id:
+        pedido = db.query(Pedido).filter(Pedido.id == data.pedido_id).first()
+        if not pedido:
+            raise HTTPException(status_code=404, detail="Pedido no encontrado")
+        _autorizar_pedido(user, pedido)
+    try:
+        visita = pedido_service.registrar_visita(
+            db, cliente, user, data.resultado,
+            motivo_no_compra=data.motivo_no_compra, pedido=pedido,
+            lat=data.lat, lng=data.lng,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return RespuestaData(
+        data={"id": visita.id, "resultado": visita.resultado},
+        message="Visita registrada",
+    )
+
+
+@router.post("", response_model=RespuestaData)
+def crear(
+    data: PedidoCreate,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    cliente = _cliente_o_404(db, data.cliente_id)
+    preventista_id = user.id if _es_preventista(user) else (data.preventista_id or user.id)
+    preventista = db.query(Usuario).filter(Usuario.id == preventista_id).first()
+    try:
+        pedido = pedido_service.crear_borrador(
+            db, cliente, preventista,
+            origen=data.origen, condicion_pago=data.condicion_pago,
+            observaciones=data.observaciones,
+        )
+        if data.lat is not None:
+            pedido.lat_captura = data.lat
+        if data.lng is not None:
+            pedido.lng_captura = data.lng
+        for item in data.items:
+            producto = _producto_o_404(db, item.producto_id)
+            pedido_service.agregar_item(
+                db, pedido, producto, item.cantidad, item.unidad_pedido
+            )
+        db.refresh(pedido)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    auditoria_service.registrar(db, user.id, "pedido_creado", pedido.id, pedido.numero, {
+        "cliente_id": cliente.id, "estado": pedido.estado,
+    })
+    return RespuestaData(data=_pedido_to_dict(pedido), message=f"Pedido {pedido.numero} creado")
+
+
+@router.get("", response_model=RespuestaLista)
+def listar(
+    cliente_id: Optional[int] = Query(None),
+    preventista_id: Optional[int] = Query(None),
+    estado: Optional[str] = Query(None),
+    fecha_desde: Optional[str] = Query(None),
+    fecha_hasta: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    query = db.query(Pedido)
+    if _es_preventista(user):
+        query = query.filter(Pedido.preventista_id == user.id)
+    elif preventista_id is not None:
+        query = query.filter(Pedido.preventista_id == preventista_id)
+    if cliente_id is not None:
+        query = query.filter(Pedido.cliente_id == cliente_id)
+    if estado:
+        query = query.filter(Pedido.estado == estado.upper())
+    desde = _parse_fecha(fecha_desde)
+    hasta = _parse_fecha(fecha_hasta)
+    if desde:
+        query = query.filter(Pedido.fecha_pedido >= desde)
+    if hasta:
+        query = query.filter(Pedido.fecha_pedido < hasta + timedelta(days=1))
+
+    total = query.count()
+    pedidos = (
+        query.order_by(Pedido.fecha_pedido.desc(), Pedido.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+    return RespuestaLista(
+        data=[_pedido_to_dict(p, incluir_items=False) for p in pedidos],
+        total=total, page=page, page_size=page_size,
+        message=f"{total} pedido(s)",
+    )
+
+
+@router.get("/{pedido_id}", response_model=RespuestaData)
+def obtener(
+    pedido_id: int,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    pedido = db.query(Pedido).filter(Pedido.id == pedido_id).first()
+    if not pedido:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
+    _autorizar_pedido(user, pedido)
+    return RespuestaData(data=_pedido_to_dict(pedido))
+
+
+@router.get("/{pedido_id}/previsualizar", response_model=RespuestaData)
+def previsualizar(
+    pedido_id: int,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    """Warnings de ATP/crédito que aparecerían al confirmar (sin confirmar)."""
+    pedido = db.query(Pedido).filter(Pedido.id == pedido_id).first()
+    if not pedido:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
+    _autorizar_pedido(user, pedido)
+    if pedido.estado != "BORRADOR":
+        return RespuestaData(data={"warnings": []}, message="El pedido ya no está en borrador")
+    warnings = pedido_service.previsualizar_confirmacion(db, pedido)
+    return RespuestaData(data={"warnings": warnings}, message="Previsualización lista")
+
+
+@router.put("/{pedido_id}", response_model=RespuestaData)
+def actualizar(
+    pedido_id: int,
+    data: PedidoUpdate,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    pedido = db.query(Pedido).filter(Pedido.id == pedido_id).first()
+    if not pedido:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
+    _autorizar_pedido(user, pedido)
+    try:
+        pedido_service._exigir_borrador(pedido)
+        if data.condicion_pago is not None:
+            if data.condicion_pago not in pedido_service.CONDICIONES_PAGO:
+                raise ValueError("Condición de pago inválida")
+            pedido.condicion_pago = data.condicion_pago
+        if data.observaciones is not None:
+            pedido.observaciones = data.observaciones
+        if data.fecha_entrega is not None:
+            pedido.fecha_entrega = data.fecha_entrega
+        if data.lat_captura is not None:
+            pedido.lat_captura = data.lat_captura
+        if data.lng_captura is not None:
+            pedido.lng_captura = data.lng_captura
+        if data.items is not None:
+            for item in list(pedido.items):
+                db.delete(item)
+            db.flush()
+            for item in data.items:
+                producto = _producto_o_404(db, item.producto_id)
+                pedido_service.agregar_item(
+                    db, pedido, producto, item.cantidad, item.unidad_pedido
+                )
+        pedido_service.recalcular_totales(db, pedido)
+        db.commit()
+        db.refresh(pedido)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return RespuestaData(data=_pedido_to_dict(pedido), message="Pedido actualizado")
+
+
+@router.post("/{pedido_id}/confirmar", response_model=RespuestaData)
+def confirmar(
+    pedido_id: int,
+    data: ConfirmarRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    pedido = db.query(Pedido).filter(Pedido.id == pedido_id).first()
+    if not pedido:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
+    _autorizar_pedido(user, pedido)
+    try:
+        pedido, warnings = pedido_service.confirmar(db, pedido, lat=data.lat, lng=data.lng)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    auditoria_service.registrar(db, user.id, "pedido_confirmado", pedido.id, pedido.numero, {
+        "total": pedido.total, "warnings": warnings,
+    })
+    return RespuestaData(
+        data={"pedido": _pedido_to_dict(pedido), "warnings": warnings},
+        message=f"Pedido {pedido.numero} confirmado",
+    )
+
+
+@router.post("/{pedido_id}/anular", response_model=RespuestaData)
+def anular(
+    pedido_id: int,
+    data: AnularRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    pedido = db.query(Pedido).filter(Pedido.id == pedido_id).first()
+    if not pedido:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
+    _autorizar_pedido(user, pedido)
+    try:
+        pedido = pedido_service.anular(db, pedido, data.motivo)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    auditoria_service.registrar(db, user.id, "pedido_anulado", pedido.id, pedido.numero, {
+        "motivo": data.motivo,
+    })
+    return RespuestaData(data=_pedido_to_dict(pedido), message="Pedido anulado")
+
+
+@router.post("/{pedido_id}/items", response_model=RespuestaData)
+def agregar_item(
+    pedido_id: int,
+    data: PedidoItemIn,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    pedido = db.query(Pedido).filter(Pedido.id == pedido_id).first()
+    if not pedido:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
+    _autorizar_pedido(user, pedido)
+    producto = _producto_o_404(db, data.producto_id)
+    try:
+        pedido_service.agregar_item(db, pedido, producto, data.cantidad, data.unidad_pedido)
+        db.refresh(pedido)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return RespuestaData(data=_pedido_to_dict(pedido), message="Ítem agregado")
+
+
+@router.put("/items/{item_id}", response_model=RespuestaData)
+def editar_item(
+    item_id: int,
+    data: ItemUpdate,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    item = db.query(PedidoItem).filter(PedidoItem.id == item_id).first()
+    if not item:
+        raise HTTPException(status_code=404, detail="Ítem no encontrado")
+    pedido = db.query(Pedido).filter(Pedido.id == item.pedido_id).first()
+    _autorizar_pedido(user, pedido)
+    try:
+        pedido_service.editar_item(
+            db, pedido, item, cantidad=data.cantidad, unidad_pedido=data.unidad_pedido
+        )
+        db.refresh(pedido)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return RespuestaData(data=_pedido_to_dict(pedido), message="Ítem actualizado")
+
+
+@router.delete("/items/{item_id}", response_model=RespuestaData)
+def eliminar_item(
+    item_id: int,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    item = db.query(PedidoItem).filter(PedidoItem.id == item_id).first()
+    if not item:
+        raise HTTPException(status_code=404, detail="Ítem no encontrado")
+    pedido = db.query(Pedido).filter(Pedido.id == item.pedido_id).first()
+    _autorizar_pedido(user, pedido)
+    try:
+        pedido_service.eliminar_item(db, pedido, item)
+        db.refresh(pedido)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return RespuestaData(data=_pedido_to_dict(pedido), message="Ítem eliminado")

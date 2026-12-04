@@ -24,13 +24,16 @@ import json
 
 from fastapi import HTTPException
 
-ROLES = ("admin", "encargado", "cajero", "repositor")
+ROLES = ("admin", "encargado", "cajero", "repositor", "preventista", "repartidor", "administrativo")
 
 NOMBRE_ROL = {
     "admin": "Dueño / Administrador",
     "encargado": "Encargado",
     "cajero": "Cajero",
     "repositor": "Repositor",
+    "preventista": "Preventista",
+    "repartidor": "Repartidor",
+    "administrativo": "Administrativo",
 }
 
 # Cada permiso especial: la clave que se guarda en la base, cómo se llama en
@@ -126,6 +129,16 @@ MATRIZ = (
         "acciones": (
             {"accion": "Ver la lista de clientes (la necesita el POS)", "roles": ROLES},
             {"accion": "Dar de alta y editar clientes", "roles": ("admin", "encargado"), "permiso": "gestionar_clientes"},
+        ),
+    },
+    {
+        "area": "Pedidos",
+        "icono": "fa-solid fa-clipboard-list",
+        "acciones": (
+            {"accion": "Tomar pedidos y registrar visitas", "roles": ("admin", "encargado", "preventista")},
+            {"accion": "Ver todos los pedidos", "roles": ("admin", "encargado")},
+            {"accion": "Ver solo sus propios pedidos", "roles": ("preventista",)},
+            {"accion": "Anular pedidos colgados", "roles": ("admin", "encargado")},
         ),
     },
     {

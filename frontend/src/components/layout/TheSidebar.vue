@@ -32,10 +32,12 @@ const defasadosCount = ref(0)
 const LINK_META = {
   '/dashboard': { icon: 'fa-chart-pie', label: 'Dashboard' },
   '/pos': { icon: 'fa-cash-register', label: 'POS de Ventas' },
+  '/pedidos/nuevo': { icon: 'fa-clipboard-list', label: 'Nuevo Pedido', roles: ['admin', 'encargado', 'preventista', 'administrativo'] },
   '/products': { icon: 'fa-boxes-stacked', label: 'Productos' },
   '/etiquetas-precios': { icon: 'fa-tag', label: 'Etiquetas' },
   '/listas-precios': { icon: 'fa-list', label: 'Listas de Precios', roles: ['admin'], muted: true },
   '/zonas': { icon: 'fa-map-location-dot', label: 'Zonas', roles: ['admin'], muted: true },
+  '/pedidos/colgados': { icon: 'fa-hourglass-half', label: 'Pedidos Colgados', roles: ['admin', 'encargado'], muted: true },
   '/caja': { icon: 'fa-vault', label: 'Arqueos y Caja', roles: ['admin', 'cajero'] },
   '/ventas': { icon: 'fa-receipt', label: 'Ventas' },
   '/calendario': { icon: 'fa-calendar', label: 'Calendario' },
@@ -60,6 +62,7 @@ const LINK_META = {
 const DEFAULT_BLOCKS = [
   { type: 'link', to: '/dashboard' },
   { type: 'link', to: '/pos' },
+  { type: 'link', to: '/pedidos/nuevo' },
   { type: 'link', to: '/products' },
   { type: 'link', to: '/etiquetas-precios' },
   { type: 'link', to: '/caja' },
@@ -78,6 +81,7 @@ const DEFAULT_BLOCKS = [
   { type: 'link', to: '/recategorizar' },
   { type: 'link', to: '/listas-precios' },
   { type: 'link', to: '/zonas' },
+  { type: 'link', to: '/pedidos/colgados' },
   { type: 'link', to: '/licencias' },
   { type: 'link', to: '/ajustes' },
   { type: 'link', to: '/auditoria' },

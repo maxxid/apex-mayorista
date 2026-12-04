@@ -8,7 +8,7 @@ from datetime import datetime
 class OfertaBase(BaseModel):
     """Campos compartidos por create y update."""
     producto_id: int
-    tipo: str = Field(..., pattern=r"^(2x1|porcentaje|monto_fijo)$")
+    tipo: str = Field(..., pattern=r"^(2x1|porcentaje|monto_fijo|bonificacion)$")
     valor: float = Field(0, ge=0)
     requiere_cantidad: int = Field(2, ge=1)
     fecha_inicio: Optional[datetime] = None
@@ -24,7 +24,7 @@ class OfertaCreate(OfertaBase):
 
 class OfertaUpdate(BaseModel):
     """Schema para actualizar. Todos los campos opcionales."""
-    tipo: Optional[str] = Field(None, pattern=r"^(2x1|porcentaje|monto_fijo)$")
+    tipo: Optional[str] = Field(None, pattern=r"^(2x1|porcentaje|monto_fijo|bonificacion)$")
     valor: Optional[float] = Field(None, ge=0)
     requiere_cantidad: Optional[int] = Field(None, ge=1)
     fecha_inicio: Optional[datetime] = None

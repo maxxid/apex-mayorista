@@ -80,13 +80,15 @@ def resolver_precio(
     return base * factor if unidad == "bulto" else base
 
 
-def precios_default_por_producto(db: Session, producto_ids) -> dict:
-    """Mapa producto_id -> (precio_unidad, precio_bulto) de la lista default."""
+def precios_de_lista(db: Session, producto_ids, lista_precio_id: Optional[int] = None) -> dict:
+    """Mapa producto_id -> (precio_unidad, precio_bulto) para una lista concreta."""
     ids = [pid for pid in (producto_ids or []) if pid is not None]
     if not ids:
         return {}
-    lista = obtener_lista_default(db)
-    if lista is None:
+    if lista_precio_id is None:
+        lista = obtener_lista_default(db)
+        lista_precio_id = lista.id if lista else None
+    if lista_precio_id is None:
         return {}
     filas = (
         db.query(
@@ -95,12 +97,21 @@ def precios_default_por_producto(db: Session, producto_ids) -> dict:
             PrecioProducto.precio_bulto,
         )
         .filter(
-            PrecioProducto.lista_precio_id == lista.id,
+            PrecioProducto.lista_precio_id == lista_precio_id,
             PrecioProducto.producto_id.in_(ids),
+            PrecioProducto.activo == True,
         )
         .all()
     )
     return {fila[0]: (fila[1], fila[2]) for fila in filas}
+
+
+def precios_default_por_producto(db: Session, producto_ids) -> dict:
+    """Mapa producto_id -> (precio_unidad, precio_bulto) de la lista default."""
+    lista = obtener_lista_default(db)
+    if lista is None:
+        return {}
+    return precios_de_lista(db, producto_ids, lista.id)
 
 
 def adjuntar_precios_default(db: Session, productos) -> None:

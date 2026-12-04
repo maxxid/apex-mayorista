@@ -1,0 +1,491 @@
+"""Servicio de Pedidos (preventa).
+
+Un Pedido **no es una Venta**: vive días, se confirma sin tocar stock ni caja y
+recién al entregarse (M5) genera la Venta que descuenta stock y mueve la caja.
+
+Reglas:
+- El precio se congela al agregar/editar el ítem (`precio_unitario`) y no se
+  recalcula aunque cambie la lista. Es el que vale en la entrega.
+- Confirmar reserva stock vía `comprometido` (ATP) sin mover `MovimientoStock`.
+- Las promociones descuentan o agregan ítems bonificados (`es_bonificacion`).
+"""
+
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Optional, Tuple
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.models.cliente import Cliente
+from app.models.pedido import Pedido, PedidoItem
+from app.models.producto import Producto
+from app.models.usuario import Usuario
+from app.models.visita_cliente import VisitaCliente
+from app.services import numero_service, oferta_service, precio_service, stock_service
+
+
+TRANSICIONES = {
+    "BORRADOR": {"CONFIRMADO", "ANULADO"},
+    "CONFIRMADO": {"PREPARADO", "ANULADO"},
+    "PREPARADO": {"EN_RUTA", "ANULADO"},
+    "EN_RUTA": {"ENTREGADO", "RECHAZADO"},
+    "ENTREGADO": set(),
+    "RECHAZADO": set(),
+    "ANULADO": set(),
+}
+
+ORIGENES = {"PREVENTA", "AUTOVENTA", "ONLINE", "TELEFONO", "MOSTRADOR"}
+CONDICIONES_PAGO = {"ANTICIPADO", "CONTRA_ENTREGA", "CUENTA_CORRIENTE"}
+RESULTADOS_VISITA = {"COMPRO", "NO_COMPRO", "CERRADO", "AUSENTE"}
+
+
+def _redondear(valor: float) -> float:
+    return round(float(valor or 0), 2)
+
+
+def _unidad(unidad_pedido) -> str:
+    return "bulto" if (unidad_pedido or "unidad").lower() == "bulto" else "unidad"
+
+
+def _siguiente_numero(db: Session) -> str:
+    for _ in range(100):
+        numero = numero_service.siguiente_numero(db, Pedido, "P")
+        if not db.query(Pedido.id).filter(Pedido.numero == numero).first():
+            return numero
+    raise ValueError("No se pudo generar un número único para el pedido")
+
+
+def validar_transicion(actual: str, nuevo: str) -> None:
+    permitidas = TRANSICIONES.get(actual, set())
+    if nuevo not in permitidas:
+        raise ValueError(f"Transición inválida: {actual} → {nuevo}")
+
+
+def crear_borrador(
+    db: Session,
+    cliente: Cliente,
+    preventista: Optional[Usuario] = None,
+    origen: str = "PREVENTA",
+    condicion_pago: Optional[str] = None,
+    observaciones: Optional[str] = None,
+    sucursal_id: int = 1,
+) -> Pedido:
+    """Crea un pedido vacío en BORRADOR, con numeración propia (P-...)."""
+    if origen not in ORIGENES:
+        raise ValueError(f"Origen inválido: {origen}")
+    if condicion_pago is not None and condicion_pago not in CONDICIONES_PAGO:
+        raise ValueError(f"Condición de pago inválida: {condicion_pago}")
+
+    pedido = None
+    for _ in range(5):
+        pedido = Pedido(
+            numero=_siguiente_numero(db),
+            cliente_id=cliente.id if cliente else None,
+            sucursal_id=sucursal_id,
+            preventista_id=preventista.id if preventista else None,
+            lista_precio_id=cliente.lista_precio_id if cliente else None,
+            origen=origen,
+            estado="BORRADOR",
+            condicion_pago=condicion_pago,
+            observaciones=observaciones,
+            fecha_pedido=datetime.now(timezone.utc),
+            subtotal=0.0,
+            descuento=0.0,
+            total=0.0,
+        )
+        db.add(pedido)
+        try:
+            db.commit()
+            break
+        except IntegrityError:
+            db.rollback()
+            pedido = None
+    if pedido is None:
+        raise ValueError("No se pudo crear el pedido (numeración en conflicto)")
+    db.refresh(pedido)
+    return pedido
+
+
+def _precio_item(db: Session, pedido: Pedido, producto: Producto, unidad_pedido: str) -> float:
+    return precio_service.resolver_precio(
+        db, producto, unidad_pedido, lista_precio_id=pedido.lista_precio_id
+    )
+
+
+def agregar_item(
+    db: Session,
+    pedido: Pedido,
+    producto: Producto,
+    cantidad: float,
+    unidad_pedido: str = "unidad",
+    es_bonificacion: bool = False,
+    oferta_info: Optional[str] = None,
+) -> PedidoItem:
+    """Agrega un ítem al borrador, congela el precio y recalcula promos."""
+    _exigir_borrador(pedido)
+    cantidad = float(cantidad)
+    if cantidad <= 0:
+        raise ValueError("La cantidad debe ser mayor a 0")
+    unidad = _unidad(unidad_pedido)
+    if es_bonificacion:
+        precio = 0.0
+    else:
+        precio = _precio_item(db, pedido, producto, unidad)
+
+    item = PedidoItem(
+        pedido_id=pedido.id,
+        producto_id=producto.id,
+        unidad_pedido=unidad,
+        cantidad=cantidad,
+        precio_unitario=precio,
+        descuento=0.0,
+        subtotal=_redondear(cantidad * precio),
+        es_bonificacion=es_bonificacion,
+        oferta_info=oferta_info,
+        cantidad_entregada=0.0,
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(item)
+    db.flush()
+    if not es_bonificacion:
+        aplicar_promos(db, pedido)
+    recalcular_totales(db, pedido)
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+def _exigir_borrador(pedido: Pedido) -> None:
+    if pedido.estado != "BORRADOR":
+        raise ValueError("Solo se puede modificar un pedido en BORRADOR")
+
+
+def _distribuir_descuento(items: List[PedidoItem], monto: float) -> None:
+    restante = _redondear(monto)
+    for item in items:
+        if restante <= 0:
+            break
+        bruto = _redondear((item.cantidad or 0) * (item.precio_unitario or 0))
+        aplicable = min(bruto, restante)
+        if aplicable <= 0:
+            continue
+        item.descuento = _redondear((item.descuento or 0) + aplicable)
+        restante = _redondear(restante - aplicable)
+
+
+def aplicar_promos(db: Session, pedido: Pedido) -> None:
+    """Recalcula descuentos y bonificaciones del borrador desde las Ofertas.
+
+    Idempotente: borra las bonificaciones automáticas y las vuelve a generar.
+    - `2x1 | porcentaje | monto_fijo`: descuento sobre el ítem.
+    - `bonificacion`: crea un `PedidoItem` extra con precio 0 por cada N comprados
+      (`requiere_cantidad`=N, cantidad a bonificar=`valor`=M).
+    """
+    if pedido.estado != "BORRADOR":
+        return
+
+    regulares = [i for i in pedido.items if not i.es_bonificacion]
+    for item in list(pedido.items):
+        if item.es_bonificacion:
+            db.delete(item)
+    for item in regulares:
+        item.descuento = 0.0
+    db.flush()
+
+    grupos: Dict[Tuple[int, str], List[PedidoItem]] = {}
+    for item in regulares:
+        grupos.setdefault((item.producto_id, item.unidad_pedido or "unidad"), []).append(item)
+
+    for (producto_id, unidad), items in grupos.items():
+        oferta = oferta_service.obtener_oferta_activa_para_producto(db, producto_id)
+        if oferta is None:
+            continue
+        cantidad = sum(float(i.cantidad or 0) for i in items)
+        if cantidad < float(oferta.requiere_cantidad or 1):
+            continue
+        bruto = sum(_redondear((i.cantidad or 0) * (i.precio_unitario or 0)) for i in items)
+
+        if oferta.tipo == "2x1":
+            gratis = int(cantidad // oferta.requiere_cantidad)
+            precio_rep = float(items[0].precio_unitario or 0)
+            _distribuir_descuento(items, min(bruto, gratis * precio_rep))
+        elif oferta.tipo == "porcentaje":
+            _distribuir_descuento(items, bruto * float(oferta.valor or 0) / 100.0)
+        elif oferta.tipo == "monto_fijo":
+            _distribuir_descuento(items, min(bruto, float(oferta.valor or 0)))
+        elif oferta.tipo == "bonificacion":
+            bonificadas = int(float(oferta.valor or 0))
+            veces = int(cantidad // oferta.requiere_cantidad)
+            free_qty = bonificadas * veces
+            if free_qty > 0:
+                db.add(PedidoItem(
+                    pedido_id=pedido.id,
+                    producto_id=producto_id,
+                    unidad_pedido=unidad,
+                    cantidad=free_qty,
+                    precio_unitario=0.0,
+                    descuento=0.0,
+                    subtotal=0.0,
+                    es_bonificacion=True,
+                    oferta_info=(
+                        f"Bonificación {oferta.requiere_cantidad}+{bonificadas} "
+                        f"oferta #{oferta.id}"
+                    ),
+                    cantidad_entregada=0.0,
+                    created_at=datetime.now(timezone.utc),
+                ))
+
+    for item in regulares:
+        bruto = _redondear((item.cantidad or 0) * (item.precio_unitario or 0))
+        item.subtotal = _redondear(bruto - (item.descuento or 0))
+    db.flush()
+
+
+def recalcular_totales(db: Session, pedido: Pedido) -> None:
+    """Subtotal (bruto), descuento y total del pedido."""
+    bruto = 0.0
+    descuento = 0.0
+    for item in pedido.items:
+        if item.es_bonificacion:
+            continue
+        bruto += _redondear((item.cantidad or 0) * (item.precio_unitario or 0))
+        descuento += float(item.descuento or 0)
+    pedido.subtotal = _redondear(bruto)
+    pedido.descuento = _redondear(descuento)
+    pedido.total = _redondear(bruto - descuento)
+    db.flush()
+
+
+def editar_item(
+    db: Session,
+    pedido: Pedido,
+    item: PedidoItem,
+    cantidad: Optional[float] = None,
+    unidad_pedido: Optional[str] = None,
+) -> PedidoItem:
+    _exigir_borrador(pedido)
+    if item.es_bonificacion:
+        raise ValueError("No se puede editar un ítem bonificado")
+    if cantidad is not None:
+        cantidad = float(cantidad)
+        if cantidad <= 0:
+            raise ValueError("La cantidad debe ser mayor a 0")
+        item.cantidad = cantidad
+    if unidad_pedido is not None:
+        nueva_unidad = _unidad(unidad_pedido)
+        if nueva_unidad != item.unidad_pedido:
+            item.unidad_pedido = nueva_unidad
+            producto = db.query(Producto).filter(Producto.id == item.producto_id).first()
+            item.precio_unitario = _precio_item(db, pedido, producto, nueva_unidad)
+    aplicar_promos(db, pedido)
+    recalcular_totales(db, pedido)
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+def eliminar_item(db: Session, pedido: Pedido, item: PedidoItem) -> None:
+    _exigir_borrador(pedido)
+    era_regular = not item.es_bonificacion
+    db.delete(item)
+    db.flush()
+    if era_regular:
+        aplicar_promos(db, pedido)
+    recalcular_totales(db, pedido)
+    db.commit()
+
+
+def _base_por_producto(db: Session, pedido: Pedido) -> Dict[int, float]:
+    """Cantidad en unidades base que suma el pedido, por producto."""
+    totales: Dict[int, float] = {}
+    for item in pedido.items:
+        factor = 1.0
+        if (item.unidad_pedido or "unidad") == "bulto":
+            producto = db.query(Producto).filter(Producto.id == item.producto_id).first()
+            factor = float((producto.unidades_por_bulto if producto else 1) or 1)
+        totales[item.producto_id] = totales.get(item.producto_id, 0.0) + float(item.cantidad or 0) * factor
+    return totales
+
+
+def previsualizar_confirmacion(db: Session, pedido: Pedido) -> List[str]:
+    """Warnings que aparecerían al confirmar, sin cambiar el estado ni reservar."""
+    recalcular_totales(db, pedido)
+    warnings: List[str] = []
+    base = _base_por_producto(db, pedido)
+    disp = stock_service.disponible_bulk(db, list(base.keys()))
+    for producto_id, cantidad in base.items():
+        disponible, _proyectado = disp.get(producto_id, (0.0, 0.0))
+        restante = disponible - cantidad
+        if restante < -1e-6:
+            producto = db.query(Producto).filter(Producto.id == producto_id).first()
+            nombre = producto.nombre if producto else f"producto {producto_id}"
+            warnings.append(
+                f"Stock insuficiente de {nombre}: disponible {disponible:.2f}, "
+                f"el pedido lleva {cantidad:.2f}. Se puede confirmar igual."
+            )
+
+    cliente = db.query(Cliente).filter(Cliente.id == pedido.cliente_id).first() if pedido.cliente_id else None
+    if cliente and (cliente.limite_credito or 0) > 0:
+        nuevo_saldo = float(cliente.saldo_cta_corriente or 0) + float(pedido.total or 0)
+        if nuevo_saldo > float(cliente.limite_credito):
+            prefijo = "Cuenta corriente: " if pedido.condicion_pago == "CUENTA_CORRIENTE" else ""
+            warnings.append(
+                f"{prefijo}el cliente supera el límite de crédito "
+                f"(saldo + pedido = {nuevo_saldo:.2f} > {float(cliente.limite_credito):.2f}). "
+                "Se puede confirmar igual."
+            )
+    return warnings
+
+
+def confirmar(db: Session, pedido: Pedido, lat=None, lng=None) -> Tuple[Pedido, List[str]]:
+    """Confirma el pedido: reserva ATP, controla crédito y crea la visita.
+
+    Idempotente: si ya está CONFIRMADO devuelve el pedido sin volver a transicionar.
+    Nunca toca stock ni caja.
+    """
+    if pedido.estado == "CONFIRMADO":
+        return pedido, []
+    if pedido.estado != "BORRADOR":
+        raise ValueError(f"No se puede confirmar un pedido en estado {pedido.estado}")
+
+    recalcular_totales(db, pedido)
+    if not pedido.items:
+        raise ValueError("El pedido no tiene ítems")
+
+    warnings = previsualizar_confirmacion(db, pedido)
+
+    if lat is not None:
+        pedido.lat_captura = lat
+    if lng is not None:
+        pedido.lng_captura = lng
+
+    validar_transicion(pedido.estado, "CONFIRMADO")
+    pedido.estado = "CONFIRMADO"
+    db.flush()
+
+    cliente = db.query(Cliente).filter(Cliente.id == pedido.cliente_id).first() if pedido.cliente_id else None
+    if pedido.preventista_id and cliente:
+        db.add(VisitaCliente(
+            cliente_id=cliente.id,
+            usuario_id=pedido.preventista_id,
+            fecha=datetime.now(timezone.utc),
+            resultado="COMPRO",
+            pedido_id=pedido.id,
+            lat=pedido.lat_captura,
+            lng=pedido.lng_captura,
+        ))
+
+    db.commit()
+    db.refresh(pedido)
+    return pedido, warnings
+
+
+def anular(db: Session, pedido: Pedido, motivo: Optional[str] = None) -> Pedido:
+    if pedido.estado == "ANULADO":
+        return pedido
+    validar_transicion(pedido.estado, "ANULADO")
+    pedido.estado = "ANULADO"
+    if motivo:
+        previo = (pedido.observaciones or "").strip()
+        pedido.observaciones = (previo + f"\nAnulado: {motivo}").strip()
+    db.commit()
+    db.refresh(pedido)
+    return pedido
+
+
+def cambiar_estado(db: Session, pedido: Pedido, nuevo: str) -> Pedido:
+    if pedido.estado != nuevo:
+        validar_transicion(pedido.estado, nuevo)
+        pedido.estado = nuevo
+        db.commit()
+        db.refresh(pedido)
+    return pedido
+
+
+def registrar_visita(
+    db: Session,
+    cliente: Cliente,
+    usuario: Usuario,
+    resultado: str,
+    motivo_no_compra: Optional[str] = None,
+    pedido: Optional[Pedido] = None,
+    lat=None,
+    lng=None,
+) -> VisitaCliente:
+    if resultado not in RESULTADOS_VISITA:
+        raise ValueError(f"Resultado de visita inválido: {resultado}")
+    visita = VisitaCliente(
+        cliente_id=cliente.id,
+        usuario_id=usuario.id,
+        fecha=datetime.now(timezone.utc),
+        resultado=resultado,
+        motivo_no_compra=motivo_no_compra,
+        pedido_id=pedido.id if pedido else None,
+        lat=lat,
+        lng=lng,
+    )
+    db.add(visita)
+    db.commit()
+    db.refresh(visita)
+    return visita
+
+
+def catalogo_para_cliente(db: Session, cliente: Cliente, search: Optional[str] = None, limite: int = 200) -> list:
+    """Productos con el precio de la lista del cliente y su disponible/proyectado."""
+    query = db.query(Producto).filter(Producto.activo == True)
+    if search:
+        like = f"%{search}%"
+        from sqlalchemy import or_
+        query = query.filter(or_(
+            Producto.nombre.ilike(like),
+            Producto.codigo_barras.ilike(like),
+            Producto.sku.ilike(like),
+            Producto.marca.ilike(like),
+        ))
+    productos = query.order_by(Producto.nombre).limit(limite).all()
+    if not productos:
+        return []
+
+    ids = [p.id for p in productos]
+    precios = precio_service.precios_de_lista(db, ids, cliente.lista_precio_id)
+    disp = stock_service.disponible_bulk(db, ids)
+
+    filas = []
+    for p in productos:
+        factor = float(p.unidades_por_bulto or 1) or 1.0
+        precio_unidad, precio_bulto = precios.get(p.id, (None, None))
+        if precio_unidad is None:
+            precio_unidad = float(p.precio_venta or 0)
+        if precio_bulto is None:
+            precio_bulto = float(precio_unidad or 0) * factor
+        disponible, proyectado = disp.get(p.id, (0.0, 0.0))
+        filas.append({
+            "id": p.id,
+            "nombre": p.nombre,
+            "marca": p.marca,
+            "sku": p.sku,
+            "codigo_barras": p.codigo_barras,
+            "categoria_nombre": p.categoria.nombre if p.categoria else None,
+            "tipo_venta": p.tipo_venta,
+            "unidades_por_bulto": factor,
+            "precio_unidad": _redondear(precio_unidad),
+            "precio_bulto": _redondear(precio_bulto),
+            "disponible": None if p.controla_stock is False else _redondear(disponible),
+            "proyectado": None if p.controla_stock is False else _redondear(proyectado),
+            "controla_stock": p.controla_stock is not False,
+        })
+    return filas
+
+
+def pedidos_colgados(db: Session, dias: int = 7) -> list:
+    """Pedidos confirmados/preparados con más de `dias` sin entregar."""
+    corte = datetime.now(timezone.utc) - timedelta(days=dias)
+    return (
+        db.query(Pedido)
+        .filter(
+            Pedido.estado.in_(("CONFIRMADO", "PREPARADO")),
+            Pedido.fecha_pedido < corte,
+        )
+        .order_by(Pedido.fecha_pedido)
+        .all()
+    )

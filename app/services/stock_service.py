@@ -9,10 +9,76 @@ que crean/consumen stock de manera FEFO.
 """
 
 from typing import Optional, List, Tuple
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, or_, func, case
 from sqlalchemy.orm import Session
 from app.models.producto import Producto
 from app.models.movimiento_stock import MovimientoStock
+from app.models.pedido import Pedido, PedidoItem
+
+
+# Estados de pedido que reservan stock (ATP): confirmados y todavía no entregados.
+ESTADOS_COMPROMETIDOS = ("CONFIRMADO", "PREPARADO", "EN_RUTA")
+
+
+def _query_comprometido(db: Session, producto_ids=None):
+    factor = func.coalesce(Producto.unidades_por_bulto, 1)
+    pendiente = PedidoItem.cantidad - func.coalesce(PedidoItem.cantidad_entregada, 0)
+    en_base = case(
+        (PedidoItem.unidad_pedido == "bulto", pendiente * factor),
+        else_=pendiente,
+    )
+    query = (
+        db.query(PedidoItem.producto_id, func.sum(en_base).label("comprometido"))
+        .join(Pedido, Pedido.id == PedidoItem.pedido_id)
+        .join(Producto, Producto.id == PedidoItem.producto_id)
+        .filter(Pedido.estado.in_(ESTADOS_COMPROMETIDOS))
+    )
+    if producto_ids:
+        query = query.filter(PedidoItem.producto_id.in_(producto_ids))
+    return query.group_by(PedidoItem.producto_id)
+
+
+def comprometido(db: Session, producto_id: int) -> float:
+    """Unidades base comprometidas en pedidos confirmados y no entregados."""
+    valor = _query_comprometido(db, [producto_id]).first()
+    return float(valor[1]) if valor else 0.0
+
+
+def disponible(db: Session, producto_id: int) -> float:
+    """Stock en mano menos lo comprometido en pedidos."""
+    producto = db.query(Producto).filter(Producto.id == producto_id).first()
+    if producto is None:
+        return 0.0
+    return float(producto.stock_actual or 0) - comprometido(db, producto_id)
+
+
+def proyectado(db: Session, producto_id: int) -> float:
+    """Disponible más el stock en tránsito (mercadería comprada, no recibida)."""
+    producto = db.query(Producto).filter(Producto.id == producto_id).first()
+    if producto is None:
+        return 0.0
+    return disponible(db, producto_id) + float(producto.stock_transito or 0)
+
+
+def disponible_bulk(db: Session, producto_ids) -> dict:
+    """Mapa producto_id -> (disponible, proyectado) en dos queries, sin N+1."""
+    ids = [pid for pid in (producto_ids or []) if pid is not None]
+    if not ids:
+        return {}
+    comprometidos = {
+        pid: float(total or 0)
+        for pid, total in _query_comprometido(db, ids).all()
+    }
+    filas = (
+        db.query(Producto.id, Producto.stock_actual, Producto.stock_transito)
+        .filter(Producto.id.in_(ids))
+        .all()
+    )
+    resultado = {}
+    for pid, stock_actual, stock_transito in filas:
+        disp = float(stock_actual or 0) - comprometidos.get(pid, 0.0)
+        resultado[pid] = (disp, disp + float(stock_transito or 0))
+    return resultado
 
 
 def ajustar_stock(
