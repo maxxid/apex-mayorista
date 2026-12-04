@@ -22,6 +22,42 @@
       </div>
     </div>
 
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+      <div class="flex gap-2 lg:col-span-2">
+        <BaseInput
+          v-model="filtros.search"
+          type="text"
+          placeholder="Buscar por nombre o documento"
+          class="flex-1"
+          @keyup.enter="loadClients"
+        />
+        <BaseButton variant="secondary" size="sm" @click="loadClients">
+          <i class="fa-solid fa-magnifying-glass"></i>
+        </BaseButton>
+      </div>
+      <BaseSelect
+        v-model="filtros.zona_id"
+        :options="filtroZonaOptions"
+        option-value="value"
+        option-label="label"
+      />
+      <div class="grid grid-cols-2 gap-2">
+        <BaseSelect
+          v-model="filtros.dia_visita"
+          :options="filtroDiaOptions"
+          option-value="value"
+          option-label="label"
+        />
+        <BaseSelect
+          v-if="mostrarSelectorLista"
+          v-model="filtros.lista_precio_id"
+          :options="filtroListaOptions"
+          option-value="value"
+          option-label="label"
+        />
+      </div>
+    </div>
+
     <BaseCard padding="none">
       <BaseTable
         :columns="[
@@ -29,6 +65,8 @@
           { key: 'docType', label: 'Doc. Tipo' },
           { key: 'docNumber', label: 'Doc. Número' },
           { key: 'phone', label: 'Teléfono' },
+          { key: 'zona', label: 'Zona' },
+          { key: 'geo', label: 'Geo', align: 'center' },
           { key: 'creditLimit', label: 'Límite crédito', align: 'right' },
           { key: 'balance', label: 'Saldo', align: 'right' },
           { key: 'actions', label: 'Acciones', align: 'right' },
@@ -49,6 +87,17 @@
         </template>
         <template #phone="{ row }">
           <span class="text-xs text-slate-600 dark:text-slate-300">{{ row.phone }}</span>
+        </template>
+        <template #zona="{ row }">
+          <span class="text-xs text-slate-600 dark:text-slate-300">{{ row.zonaNombre || '—' }}</span>
+        </template>
+        <template #geo="{ row }">
+          <i
+            v-if="row.tieneGeo"
+            class="fa-solid fa-location-dot text-emerald-500"
+            :title="`${row.lat}, ${row.lng} (${row.geoPrecision || 'pin'})`"
+          ></i>
+          <i v-else class="fa-regular fa-circle text-slate-300" title="Sin coordenadas"></i>
         </template>
         <template #creditLimit="{ row }">
           <span class="font-mono-data text-slate-700 dark:text-slate-300">{{ formatCurrency(row.creditLimit) }}</span>
@@ -166,6 +215,93 @@
           required
           input-class="font-mono-data text-right"
         />
+
+        <div class="border-t border-slate-100 dark:border-slate-800 pt-3 space-y-3">
+          <p class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Distribución</p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <BaseSelect
+              v-model="form.zona_id"
+              label="Zona"
+              :options="zonaFormOptions"
+              option-value="value"
+              option-label="label"
+            />
+            <BaseSelect
+              v-if="mostrarSelectorLista"
+              v-model="form.lista_precio_id"
+              label="Lista de precio"
+              :options="listaFormOptions"
+              option-value="value"
+              option-label="label"
+            />
+            <div v-else class="flex items-end text-xs text-slate-500 dark:text-slate-400 pb-2">
+              Lista: <strong class="ml-1 text-slate-700 dark:text-slate-200">{{ listaDefaultNombre }}</strong>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <BaseSelect
+              v-model="form.dia_visita"
+              label="Día de visita"
+              :options="diaFormOptions"
+              option-value="value"
+              option-label="label"
+            />
+            <BaseSelect
+              v-model="form.frecuencia"
+              label="Frecuencia"
+              :options="frecuenciaOptions"
+              option-value="value"
+              option-label="label"
+            />
+            <BaseSelect
+              v-model="form.categoria_comercio"
+              label="Categoría de comercio"
+              :options="categoriaOptions"
+              option-value="value"
+              option-label="label"
+            />
+          </div>
+        </div>
+
+        <div class="border-t border-slate-100 dark:border-slate-800 pt-3 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Ubicación</p>
+            <button
+              type="button"
+              class="text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-brand-600 text-white hover:bg-brand-700 transition disabled:opacity-50"
+              :disabled="ubicando"
+              @click="usarUbicacion"
+            >
+              <i :class="ubicando ? 'fa-solid fa-circle-notch animate-spin mr-1' : 'fa-solid fa-location-crosshairs mr-1'"></i>
+              {{ ubicando ? 'Ubicando…' : 'Usar mi ubicación actual' }}
+            </button>
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <BaseInput
+              v-model.number="form.lat"
+              label="Latitud"
+              type="number"
+              step="any"
+              placeholder="-24.185"
+              input-class="font-mono-data text-right"
+              @input="marcarPin"
+            />
+            <BaseInput
+              v-model.number="form.lng"
+              label="Longitud"
+              type="number"
+              step="any"
+              placeholder="-65.299"
+              input-class="font-mono-data text-right"
+              @input="marcarPin"
+            />
+          </div>
+          <p v-if="form.geo_precision" class="text-[10px] text-slate-400">
+            Precisión guardada: <strong>{{ form.geo_precision }}</strong>
+          </p>
+          <p v-else class="text-[10px] text-slate-400">Las coordenadas son opcionales.</p>
+        </div>
+
         <div class="flex justify-end gap-3 pt-2">
           <BaseButton type="button" variant="secondary" @click="showModal = false">
             Cancelar
@@ -324,7 +460,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { formatCurrency } from '@/composables/useUtils'
 import api from '@/services/api'
 import { useToastStore } from '@/stores/toasts'
@@ -343,6 +479,66 @@ const syncing = ref(false)
 const saving = ref(false)
 
 const clients = ref([])
+const zonas = ref([])
+const listas = ref([])
+const ubicando = ref(false)
+
+const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
+const FRECUENCIAS = [
+  { value: '', label: 'Sin definir' },
+  { value: 'semanal', label: 'Semanal' },
+  { value: 'quincenal', label: 'Quincenal' },
+  { value: 'mensual', label: 'Mensual' },
+  { value: 'a_pedido', label: 'A pedido' },
+]
+const CATEGORIAS = [
+  { value: '', label: 'Sin definir' },
+  { value: 'kiosco', label: 'Kiosco' },
+  { value: 'almacen', label: 'Almacén' },
+  { value: 'supermercado', label: 'Supermercado' },
+  { value: 'bar', label: 'Bar' },
+  { value: 'otros', label: 'Otros' },
+]
+
+const filtros = reactive({
+  search: '',
+  zona_id: '',
+  dia_visita: '',
+  lista_precio_id: '',
+})
+
+const listasActivas = computed(() => listas.value.filter(l => l.activo !== false))
+const mostrarSelectorLista = computed(() => listasActivas.value.length > 1)
+const listaDefault = computed(() => listasActivas.value.find(l => l.es_default) || listasActivas.value[0] || null)
+const listaDefaultNombre = computed(() => listaDefault.value?.nombre || 'Lista general')
+
+const zonaFormOptions = computed(() => [
+  { value: '', label: 'Sin zona' },
+  ...zonas.value.map(z => ({ value: z.id, label: z.nombre })),
+])
+const listaFormOptions = computed(() => [
+  { value: '', label: 'Sin lista' },
+  ...listasActivas.value.map(l => ({ value: l.id, label: l.nombre })),
+])
+const diaFormOptions = computed(() => [
+  { value: '', label: 'Sin día fijo' },
+  ...DIAS.map((label, i) => ({ value: i, label })),
+])
+const frecuenciaOptions = FRECUENCIAS
+const categoriaOptions = CATEGORIAS
+
+const filtroZonaOptions = computed(() => [
+  { value: '', label: 'Todas las zonas' },
+  ...zonas.value.map(z => ({ value: z.id, label: z.nombre })),
+])
+const filtroDiaOptions = computed(() => [
+  { value: '', label: 'Todos los días' },
+  ...DIAS.map((label, i) => ({ value: i, label })),
+])
+const filtroListaOptions = computed(() => [
+  { value: '', label: 'Todas las listas' },
+  ...listasActivas.value.map(l => ({ value: l.id, label: l.nombre })),
+])
 
 function apiToClient(item) {
   return {
@@ -357,7 +553,24 @@ function apiToClient(item) {
     notas: item.notas || '',
     direccion: item.direccion || '',
     activo: item.activo !== false,
+    zonaId: item.zona_id ?? '',
+    zonaNombre: item.zona_nombre || '',
+    listaId: item.lista_precio_id ?? '',
+    categoria: item.categoria_comercio || '',
+    diaVisita: item.dia_visita ?? '',
+    frecuencia: item.frecuencia || '',
+    lat: item.lat ?? null,
+    lng: item.lng ?? null,
+    geoPrecision: item.geo_precision || '',
+    tieneGeo: item.tiene_geo === true,
   }
+}
+
+function _numOrNull(valor) {
+  return valor === '' || valor === null || valor === undefined ? null : Number(valor)
+}
+function _strOrNull(valor) {
+  return valor === '' || valor === null || valor === undefined ? null : valor
 }
 
 function formToPayload() {
@@ -367,6 +580,14 @@ function formToPayload() {
     numero_documento: form.docNumber,
     telefono: form.phone,
     limite_credito: form.creditLimit,
+    zona_id: _numOrNull(form.zona_id),
+    lista_precio_id: _numOrNull(form.lista_precio_id),
+    categoria_comercio: _strOrNull(form.categoria_comercio),
+    dia_visita: _numOrNull(form.dia_visita),
+    frecuencia: _strOrNull(form.frecuencia),
+    lat: _numOrNull(form.lat),
+    lng: _numOrNull(form.lng),
+    geo_precision: form.lat != null && form.lng != null ? (form.geo_precision || 'pin') : null,
   }
 }
 
@@ -390,6 +611,14 @@ const form = reactive({
   docNumber: '',
   phone: '',
   creditLimit: 0,
+  zona_id: '',
+  lista_precio_id: '',
+  categoria_comercio: '',
+  dia_visita: '',
+  frecuencia: '',
+  lat: null,
+  lng: null,
+  geo_precision: '',
 })
 
 const totalDebt = computed(() => {
@@ -418,22 +647,50 @@ function toggleTicket(id) {
   expandedTickets.value = next
 }
 
-onMounted(async () => {
+function _filas(resp) {
+  const items = resp?.data || resp || []
+  return Array.isArray(items) ? items : []
+}
+
+async function loadCatalogs() {
   try {
-    const resp = await api.get('/api/clientes')
-    const items = resp?.data || resp || []
-    if (Array.isArray(items)) clients.value = items.map(apiToClient)
+    const [zs, ls] = await Promise.all([
+      api.get('/api/zonas', { solo_activas: true }).catch(() => []),
+      api.get('/api/listas-precios').catch(() => []),
+    ])
+    zonas.value = _filas(zs)
+    listas.value = _filas(ls)
+  } catch { /* sin catálogos */ }
+}
+
+async function loadClients() {
+  const params = {}
+  if (filtros.search?.trim()) params.search = filtros.search.trim()
+  if (filtros.zona_id !== '' && filtros.zona_id != null) params.zona_id = Number(filtros.zona_id)
+  if (filtros.dia_visita !== '' && filtros.dia_visita != null) params.dia_visita = Number(filtros.dia_visita)
+  if (filtros.lista_precio_id !== '' && filtros.lista_precio_id != null) params.lista_precio_id = Number(filtros.lista_precio_id)
+  try {
+    const resp = await api.get('/api/clientes', params)
+    clients.value = _filas(resp).map(apiToClient)
   } catch { /* sin datos */ }
+}
+
+onMounted(async () => {
+  await Promise.all([loadCatalogs(), loadClients()])
 })
+
+watch(
+  () => [filtros.zona_id, filtros.dia_visita, filtros.lista_precio_id],
+  () => { loadClients() },
+)
 
 async function syncClients() {
   syncing.value = true
   try {
-    const resp = await api.get('/api/clientes')
-    const items = resp?.data || resp || []
-    if (Array.isArray(items)) clients.value = items.map(apiToClient)
-  } catch { /* sin datos */ }
-  syncing.value = false
+    await Promise.all([loadCatalogs(), loadClients()])
+  } finally {
+    syncing.value = false
+  }
 }
 
 function openCreateModal() {
@@ -443,6 +700,14 @@ function openCreateModal() {
   form.docNumber = ''
   form.phone = ''
   form.creditLimit = 0
+  form.zona_id = ''
+  form.lista_precio_id = !mostrarSelectorLista.value && listaDefault.value ? listaDefault.value.id : ''
+  form.categoria_comercio = ''
+  form.dia_visita = ''
+  form.frecuencia = ''
+  form.lat = null
+  form.lng = null
+  form.geo_precision = ''
   showModal.value = true
 }
 
@@ -453,7 +718,42 @@ function openEditModal(client) {
   form.docNumber = client.docNumber
   form.phone = client.phone
   form.creditLimit = client.creditLimit
+  form.zona_id = client.zonaId
+  form.lista_precio_id = client.listaId || (!mostrarSelectorLista.value && listaDefault.value ? listaDefault.value.id : '')
+  form.categoria_comercio = client.categoria
+  form.dia_visita = client.diaVisita
+  form.frecuencia = client.frecuencia
+  form.lat = client.lat
+  form.lng = client.lng
+  form.geo_precision = client.geoPrecision
   showModal.value = true
+}
+
+function usarUbicacion() {
+  if (!navigator.geolocation) {
+    toast.warning('Este dispositivo no soporta geolocalización. Cargá las coordenadas a mano.')
+    return
+  }
+  ubicando.value = true
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      form.lat = Number(pos.coords.latitude.toFixed(6))
+      form.lng = Number(pos.coords.longitude.toFixed(6))
+      form.geo_precision = 'gps'
+      ubicando.value = false
+      toast.success('Ubicación capturada')
+    },
+    () => {
+      ubicando.value = false
+      toast.warning('No pudimos obtener tu ubicación. Podés pegar latitud y longitud a mano.')
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+  )
+}
+
+function marcarPin() {
+  const tiene = form.lat != null && form.lng != null && form.lat !== '' && form.lng !== ''
+  form.geo_precision = tiene ? 'pin' : ''
 }
 
 function waUrl(client) {

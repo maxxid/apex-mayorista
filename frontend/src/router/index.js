@@ -14,6 +14,7 @@ const routes = [
   { path: '/products', name: 'products', component: () => import('@/views/ProductsView.vue') },
   { path: '/etiquetas-precios', name: 'etiquetas-precios', component: () => import('@/views/EtiquetasPreciosView.vue') },
   { path: '/listas-precios', name: 'listas-precios', component: () => import('@/views/ListasPreciosView.vue'), meta: { roles: ['admin'] } },
+  { path: '/zonas', name: 'zonas', component: () => import('@/views/ZonasView.vue'), meta: { roles: ['admin'] } },
   { path: '/recategorizar', name: 'recategorizar', component: () => import('@/views/RecategorizarView.vue'), meta: { roles: ['admin', 'encargado'] } },
   { path: '/caja', name: 'caja', component: () => import('@/views/CajaView.vue'), meta: { roles: ['admin', 'cajero'] } },
   { path: '/ventas', name: 'ventas', component: () => import('@/views/VentasView.vue') },

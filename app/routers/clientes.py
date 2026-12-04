@@ -22,10 +22,36 @@ def _cli_to_dict(c):
         "email": c.email, "direccion": c.direccion,
         "saldo_cta_corriente": c.saldo_cta_corriente or 0,
         "limite_credito": c.limite_credito or 0,
+        "zona_id": c.zona_id, "zona_nombre": c.zona.nombre if c.zona else None,
+        "lista_precio_id": c.lista_precio_id,
+        "lista_precio_nombre": c.lista_precio.nombre if c.lista_precio else None,
+        "categoria_comercio": c.categoria_comercio,
+        "dia_visita": c.dia_visita,
+        "frecuencia": c.frecuencia,
+        "lat": c.lat, "lng": c.lng, "geo_precision": c.geo_precision,
+        "ultima_visita": c.ultima_visita.isoformat() if c.ultima_visita else None,
+        "tiene_geo": c.lat is not None and c.lng is not None,
         "notas": c.notas, "activo": c.activo,
         "created_at": c.created_at.isoformat() if c.created_at else None,
         "updated_at": c.updated_at.isoformat() if c.updated_at else None,
     }
+
+
+FRECUENCIAS = {"semanal", "quincenal", "mensual", "a_pedido"}
+CATEGORIAS = {"kiosco", "almacen", "supermercado", "bar", "otros"}
+
+
+def _validar_distribucion(dia_visita, frecuencia, categoria_comercio, lat, lng):
+    if dia_visita is not None and (dia_visita < 0 or dia_visita > 6):
+        raise HTTPException(status_code=400, detail="El día de visita debe estar entre 0 y 6")
+    if frecuencia is not None and frecuencia not in FRECUENCIAS:
+        raise HTTPException(status_code=400, detail="Frecuencia inválida")
+    if categoria_comercio is not None and categoria_comercio not in CATEGORIAS:
+        raise HTTPException(status_code=400, detail="Categoría de comercio inválida")
+    if lat is not None and (lat < -90 or lat > 90):
+        raise HTTPException(status_code=400, detail="Latitud inválida")
+    if lng is not None and (lng < -180 or lng > 180):
+        raise HTTPException(status_code=400, detail="Longitud inválida")
 
 
 class ClienteCreate(BaseModel):
@@ -37,6 +63,14 @@ class ClienteCreate(BaseModel):
     direccion: Optional[str] = None
     limite_credito: float = 0.0
     notas: Optional[str] = None
+    zona_id: Optional[int] = None
+    lista_precio_id: Optional[int] = None
+    categoria_comercio: Optional[str] = None
+    dia_visita: Optional[int] = None
+    frecuencia: Optional[str] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    geo_precision: Optional[str] = None
 
 
 class ClienteUpdate(BaseModel):
@@ -49,6 +83,14 @@ class ClienteUpdate(BaseModel):
     limite_credito: Optional[float] = None
     notas: Optional[str] = None
     activo: Optional[bool] = None
+    zona_id: Optional[int] = None
+    lista_precio_id: Optional[int] = None
+    categoria_comercio: Optional[str] = None
+    dia_visita: Optional[int] = None
+    frecuencia: Optional[str] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    geo_precision: Optional[str] = None
 
 
 class AbonoCreate(BaseModel):
@@ -59,12 +101,15 @@ class AbonoCreate(BaseModel):
 @router.get("", response_model=RespuestaLista)
 def listar(
     search: Optional[str] = Query(None),
+    zona_id: Optional[int] = Query(None),
+    dia_visita: Optional[int] = Query(None),
+    lista_precio_id: Optional[int] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
     user: Usuario = Depends(get_current_user),
 ):
-    """Lista clientes con búsqueda y paginación."""
+    """Lista clientes con búsqueda, filtros de distribución y paginación."""
     query = db.query(Cliente).filter(Cliente.activo == True)
 
     if search:
@@ -72,6 +117,12 @@ def listar(
         query = query.filter(
             Cliente.nombre.ilike(like) | Cliente.numero_documento.ilike(like)
         )
+    if zona_id is not None:
+        query = query.filter(Cliente.zona_id == zona_id)
+    if dia_visita is not None:
+        query = query.filter(Cliente.dia_visita == dia_visita)
+    if lista_precio_id is not None:
+        query = query.filter(Cliente.lista_precio_id == lista_precio_id)
 
     total = query.count()
     clientes = (
@@ -106,6 +157,9 @@ def crear(
     user: Usuario = Depends(require_role("admin", "encargado", permiso="gestionar_clientes")),
 ):
     """Crea un cliente nuevo."""
+    _validar_distribucion(
+        data.dia_visita, data.frecuencia, data.categoria_comercio, data.lat, data.lng
+    )
     cliente = Cliente(**data.model_dump())
     db.add(cliente)
     db.commit()
@@ -132,6 +186,13 @@ def actualizar(
     if not cliente:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
     update = data.model_dump(exclude_unset=True)
+    _validar_distribucion(
+        update.get("dia_visita", cliente.dia_visita),
+        update.get("frecuencia", cliente.frecuencia),
+        update.get("categoria_comercio", cliente.categoria_comercio),
+        update.get("lat", cliente.lat),
+        update.get("lng", cliente.lng),
+    )
 
     telefono_anterior = cliente.telefono
     cambios = {}

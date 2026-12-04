@@ -44,6 +44,8 @@ class Cliente(Base):
                         onupdate=lambda: datetime.now(timezone.utc))
 
     ventas = relationship("Venta", back_populates="cliente")
+    zona = relationship("Zona")
+    lista_precio = relationship("ListaPrecio")
 
     def __repr__(self):
         return f"<Cliente(id={self.id}, nombre='{self.nombre}')>"
