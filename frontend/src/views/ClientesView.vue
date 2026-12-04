@@ -116,6 +116,17 @@
         </template>
         <template #actions="{ row }">
           <div class="flex items-center justify-end gap-2">
+            <BaseButton
+              v-if="row.phone"
+              variant="ghost"
+              size="sm"
+              icon-only
+              title="Agregar a contactos"
+              aria-label="Agregar a contactos"
+              @click="agregarContacto(row)"
+            >
+              <i class="fa-solid fa-address-card"></i>
+            </BaseButton>
             <a
               v-if="row.phone"
               :href="waUrl(row)"
@@ -201,12 +212,19 @@
             input-class="font-mono-data"
           />
         </div>
-        <BaseInput
-          v-model="form.phone"
-          label="Teléfono"
-          type="text"
-          placeholder="+54 11 1234-5678"
-        />
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Teléfono</label>
+          <div class="flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden focus-within:border-brand-500">
+            <span class="px-2.5 py-2 text-sm font-mono-data text-slate-400 bg-slate-50 dark:bg-slate-700/40 border-r border-slate-200 dark:border-slate-700">+549</span>
+            <input
+              v-model="form.phone"
+              type="tel"
+              placeholder="11 2345-6789"
+              class="flex-1 px-2.5 py-2 text-sm bg-transparent text-slate-800 dark:text-slate-100 outline-none font-mono-data"
+            />
+          </div>
+          <p class="text-[10px] text-slate-400 mt-1">Ingresá solo código de área y número (sin 0 ni 15).</p>
+        </div>
         <BaseInput
           v-model.number="form.creditLimit"
           label="Límite de crédito"
@@ -660,13 +678,24 @@ function _numOrNull(valor) {
 function _strOrNull(valor) {
   return valor === '' || valor === null || valor === undefined ? null : valor
 }
+function _telefonoLocal(valor) {
+  let digitos = String(valor || '').replace(/\D/g, '')
+  if (digitos.startsWith('549')) digitos = digitos.slice(3)
+  else if (digitos.startsWith('54')) digitos = digitos.slice(2)
+  return digitos
+}
+function _telefonoCompleto(local) {
+  const digitos = String(local || '').replace(/\D/g, '')
+  if (!digitos) return null
+  return `+549${digitos}`
+}
 
 function formToPayload() {
   return {
     nombre: form.name,
     tipo_documento: form.docType,
     numero_documento: form.docNumber,
-    telefono: form.phone,
+    telefono: _telefonoCompleto(form.phone),
     limite_credito: form.creditLimit,
     zona_id: _numOrNull(form.zona_id),
     subzona_id: _numOrNull(form.subzona_id),
@@ -812,7 +841,7 @@ function openEditModal(client) {
   form.name = client.name
   form.docType = client.docType
   form.docNumber = client.docNumber
-  form.phone = client.phone
+  form.phone = _telefonoLocal(client.phone)
   form.creditLimit = client.creditLimit
   form.zona_id = client.zonaId
   form.subzona_id = client.subzonaId
@@ -921,6 +950,60 @@ function usarUbicacion() {
 function marcarPin() {
   const tiene = form.lat != null && form.lng != null && form.lat !== '' && form.lng !== ''
   form.geo_precision = tiene ? 'pin' : ''
+}
+
+function _telefonoConMas(telefono) {
+  const digitos = String(telefono || '').replace(/\D/g, '')
+  if (!digitos) return ''
+  return digitos.startsWith('549') ? `+${digitos}` : `+549${digitos}`
+}
+
+function _vcardCliente(cliente) {
+  const nombre = String(cliente.name || 'Cliente').replace(/[\r\n]/g, ' ')
+  const tel = _telefonoConMas(cliente.phone)
+  const lineas = [
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    `FN:${nombre}`,
+    `N:;${nombre};;;`,
+    `TEL;TYPE=CELL:${tel}`,
+  ]
+  if (cliente.zonaNombre) lineas.push(`ORG:${cliente.zonaNombre}`)
+  if (cliente.direccion) lineas.push(`ADR;TYPE=WORK:;;${cliente.direccion};;;;`)
+  if (cliente.codigoCliente) lineas.push(`NOTE:Código ${cliente.codigoCliente}`)
+  lineas.push('END:VCARD')
+  return lineas.join('\r\n')
+}
+
+function _descargarVcard(blob, cliente) {
+  const url = URL.createObjectURL(blob)
+  const nombreArchivo = `${cliente.codigoCliente || 'cliente'}-${String(cliente.name || 'contacto').replace(/[^\w]+/g, '_').slice(0, 30)}.vcf`
+  const enlace = document.createElement('a')
+  enlace.href = url
+  enlace.download = nombreArchivo
+  document.body.appendChild(enlace)
+  enlace.click()
+  enlace.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 3000)
+  toast.success('Contacto descargado; abrilo para agregarlo a la agenda')
+}
+
+async function agregarContacto(cliente) {
+  if (!cliente.phone) {
+    toast.warning('Cargá un teléfono para agendar el contacto')
+    return
+  }
+  const vcard = _vcardCliente(cliente)
+  const blob = new Blob([vcard], { type: 'text/vcard;charset=utf-8' })
+  try {
+    const archivo = new File([blob], `${cliente.codigoCliente || 'cliente'}.vcf`, { type: 'text/vcard' })
+    if (navigator.canShare && navigator.canShare({ files: [archivo] })) {
+      await navigator.share({ files: [archivo], title: cliente.name })
+      toast.success('Contacto listo para agendar')
+      return
+    }
+  } catch { /* si el usuario cancela o no soporta, se descarga */ }
+  _descargarVcard(blob, cliente)
 }
 
 function waUrl(client) {
