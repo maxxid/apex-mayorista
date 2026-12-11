@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse
 from app.config import settings
 from app.database import engine, Base
 from app.models import *  # noqa: F401, F403 — Registrar todos los modelos
-from app.routers import auth, productos, categorias, dashboard, caja, clientes, ventas, proveedores, compras, calendario, backups, usuarios, auditoria, licencia, catalogo, ofertas, facturacion, configuracion as config_router, pagos, lotes, denominaciones, reportes, recargas, etiquetas, ia as ia_router, sectores, recategorizar, notificaciones, avisos, permisos, listas_precios, zonas, pedidos, repartos, entregas, comprobantes, caja_reparto, subzonas, autoventa
+from app.routers import auth, productos, categorias, dashboard, caja, clientes, ventas, proveedores, compras, calendario, backups, usuarios, auditoria, licencia, catalogo, ofertas, facturacion, configuracion as config_router, pagos, lotes, denominaciones, reportes, recargas, etiquetas, ia as ia_router, sectores, recategorizar, notificaciones, avisos, permisos, listas_precios, zonas, pedidos, repartos, entregas, comprobantes, caja_reparto, subzonas, autoventa, grupos_bulto
 
 
 def crear_app() -> FastAPI:
@@ -56,6 +56,7 @@ def crear_app() -> FastAPI:
     app.include_router(comprobantes.router)
     app.include_router(caja_reparto.router)
     app.include_router(autoventa.router)
+    app.include_router(grupos_bulto.router)
     # Antes que cualquier `/{producto_id}` suelto: así `/sugerencias/*` y
     # `/aplicar-sugerencias` nunca caen en la captura genérica de productos.
     app.include_router(recategorizar.router)
@@ -383,6 +384,9 @@ def _migrate_new_columns():
         if "modificada_en" not in existentes_ventas:
             conn.execute(sa.text("ALTER TABLE ventas ADD COLUMN modificada_en DATETIME"))
             conn.commit()
+        if "descuento_detalle" not in existentes_ventas:
+            conn.execute(sa.text("ALTER TABLE ventas ADD COLUMN descuento_detalle JSON"))
+            conn.commit()
         # recargas: genera_egreso (si la recarga generó egreso real en caja)
         existentes_rc = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(recargas)"))]
         if "genera_egreso" not in existentes_rc:
@@ -525,6 +529,13 @@ def _migrate_new_columns():
         if "unidades_por_bulto" not in existentes_prod:
             conn.execute(sa.text("ALTER TABLE productos ADD COLUMN unidades_por_bulto INTEGER NOT NULL DEFAULT 1"))
             conn.commit()
+        if "grupo_bulto_id" not in existentes_prod:
+            conn.execute(sa.text("ALTER TABLE productos ADD COLUMN grupo_bulto_id INTEGER"))
+            conn.execute(sa.text(
+                "CREATE INDEX IF NOT EXISTS ix_productos_grupo_bulto_id "
+                "ON productos (grupo_bulto_id)"
+            ))
+            conn.commit()
         existentes_rep = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(repartos)"))]
         if "origen" not in existentes_rep:
             conn.execute(sa.text("ALTER TABLE repartos ADD COLUMN origen VARCHAR(20) NOT NULL DEFAULT 'REPARTO'"))
@@ -540,6 +551,9 @@ def _migrate_new_columns():
                 "CREATE UNIQUE INDEX IF NOT EXISTS ix_pedidos_idempotency_key "
                 "ON pedidos (idempotency_key)"
             ))
+            conn.commit()
+        if "descuento_detalle" not in existentes_ped:
+            conn.execute(sa.text("ALTER TABLE pedidos ADD COLUMN descuento_detalle JSON"))
             conn.commit()
         existentes_cli_idem = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(clientes)"))]
         if "idempotency_key" not in existentes_cli_idem:

@@ -41,6 +41,8 @@ class AutoventaRequest(BaseModel):
     forzar_stock: bool = False
     reparto_id: Optional[int] = None
     offline_sync: bool = False
+    descuento_bulto: Optional[float] = None
+    descuento_detalle: Optional[List[dict]] = None
 
 
 class IniciarRutaRequest(BaseModel):
@@ -125,6 +127,8 @@ def crear(
             idempotency_key=body.idempotency_key,
             forzar_stock=body.forzar_stock,
             offline_sync=body.offline_sync,
+            descuento_bulto=body.descuento_bulto,
+            descuento_detalle=body.descuento_detalle,
         )
     except autoventa_service.RequiereConfirmacionStock as e:
         raise HTTPException(

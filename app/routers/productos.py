@@ -37,6 +37,7 @@ router = APIRouter(prefix="/api/productos", tags=["Productos"])
 def listar(
     search: Optional[str] = Query(None),
     categoria_id: Optional[int] = Query(None),
+    grupo_bulto_id: Optional[int] = None,
     solo_activos: bool = Query(True),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100000),
@@ -46,6 +47,7 @@ def listar(
     """Lista productos con filtros y paginación."""
     productos, total = producto_service.listar_productos(
         db, search=search, categoria_id=categoria_id,
+        grupo_bulto_id=grupo_bulto_id,
         solo_activos=solo_activos, page=page, page_size=page_size,
     )
     return RespuestaLista(

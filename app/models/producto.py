@@ -60,6 +60,9 @@ class Producto(Base):
     fuente = Column(String(20), default="manual")
     categoria_id = Column(Integer, ForeignKey("categorias.id"), nullable=True, index=True)
     sector_id = Column(Integer, ForeignKey("sectores.id"), nullable=True, index=True)
+    grupo_bulto_id = Column(
+        Integer, ForeignKey("grupos_bulto.id"), nullable=True, index=True
+    )
 
     stock_actual = Column(Float, default=0.0)
     stock_transito = Column(Float, default=0.0)    # Mercadería comprada, aún no recibida
@@ -103,6 +106,7 @@ class Producto(Base):
     # Relaciones
     categoria = relationship("Categoria", back_populates="productos")
     sector = relationship("Sector", back_populates="productos")
+    grupo_bulto = relationship("GrupoBulto", back_populates="productos")
     venta_items = relationship("VentaItem", back_populates="producto")
     compra_items = relationship("CompraItem", back_populates="producto")
     movimientos_stock = relationship("MovimientoStock", back_populates="producto")
@@ -120,6 +124,14 @@ class Producto(Base):
             return valor
         from app.services.texto_service import title_case_es
         return title_case_es(valor)
+
+    @property
+    def grupo_bulto_nombre(self):
+        return self.grupo_bulto.nombre if self.grupo_bulto else None
+
+    @property
+    def grupo_bulto_unidades(self):
+        return int(self.grupo_bulto.unidades_por_bulto) if self.grupo_bulto else None
 
     def __repr__(self):
         return f"<Producto(id={self.id}, nombre='{self.nombre[:30]}', stock={self.stock_actual})>"

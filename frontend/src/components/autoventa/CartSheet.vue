@@ -44,7 +44,7 @@ const esEfectivo = computed(() => medioSel.value === 'efectivo')
 const esMixto = computed(() => medioSel.value === 'mixto')
 const esCta = computed(() => medioSel.value === 'cta')
 
-const total = computed(() => store.subtotal)
+const total = computed(() => store.total)
 const esLocal = computed(() => String(store.cliente?.id || '').startsWith('local-'))
 const guardarOffline = computed(() => !props.online || esLocal.value)
 
@@ -212,6 +212,40 @@ function confirmar() {
                 >
                   <i class="fa-solid fa-trash-can"></i> Quitar
                 </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Totales / bultos -->
+          <div class="px-3 pb-2">
+            <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 space-y-1.5">
+              <div
+                v-for="g in store.detalleBulto"
+                :key="g.grupo_id"
+                class="rounded-xl bg-slate-50 dark:bg-slate-950 px-2.5 py-2"
+              >
+                <p class="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                  Bulto {{ g.grupo_nombre }}: {{ g.unidades }} u.
+                  <span v-if="g.bultos" class="text-emerald-600 dark:text-emerald-400">· {{ g.bultos }} completo(s)</span>
+                </p>
+                <p v-if="g.faltan" class="text-[10px] text-slate-400">
+                  Faltan {{ g.faltan }} u. para el próximo precio bulto.
+                </p>
+                <p v-if="g.monto > 0" class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                  Descuento aplicado: -{{ fc(g.monto) }}
+                </p>
+              </div>
+              <div class="flex justify-between text-xs text-slate-500 dark:text-slate-400">
+                <span>Subtotal</span>
+                <span class="font-mono-data">{{ fc(store.subtotal) }}</span>
+              </div>
+              <div v-if="store.descuentoBulto > 0" class="flex justify-between text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                <span>Descuento bulto mixto</span>
+                <span class="font-mono-data">-{{ fc(store.descuentoBulto) }}</span>
+              </div>
+              <div class="flex justify-between text-sm font-bold text-slate-900 dark:text-white border-t border-slate-200 dark:border-slate-700 pt-1.5">
+                <span>Total</span>
+                <span class="font-mono-data">{{ fc(total) }}</span>
               </div>
             </div>
           </div>

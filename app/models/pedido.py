@@ -15,7 +15,7 @@ entrega aunque cambie la lista en el medio.
 """
 
 from sqlalchemy import (
-    Column, Integer, String, Float, Boolean, DateTime, ForeignKey, Text, Index,
+    Column, Integer, String, Float, Boolean, DateTime, ForeignKey, Text, Index, JSON,
 )
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
@@ -42,6 +42,7 @@ class Pedido(Base):
 
     subtotal = Column(Float, nullable=False, default=0.0)
     descuento = Column(Float, nullable=False, default=0.0)
+    descuento_detalle = Column(JSON, nullable=True)
     total = Column(Float, nullable=False, default=0.0)
 
     observaciones = Column(Text, nullable=True)

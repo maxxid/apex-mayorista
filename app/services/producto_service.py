@@ -23,6 +23,7 @@ def listar_productos(
     db: Session,
     search: Optional[str] = None,
     categoria_id: Optional[int] = None,
+    grupo_bulto_id: Optional[int] = None,
     solo_activos: bool = True,
     page: int = 1,
     page_size: int = 50,
@@ -45,6 +46,9 @@ def listar_productos(
 
     if categoria_id:
         query = query.filter(Producto.categoria_id == categoria_id)
+
+    if grupo_bulto_id is not None:
+        query = query.filter(Producto.grupo_bulto_id == grupo_bulto_id)
 
     total = query.count()
     productos = (
@@ -273,6 +277,10 @@ def actualizar_producto(db: Session, producto: Producto, data: dict) -> Producto
     for field in updatable:
         if field in data and data[field] is not None:
             setattr(producto, field, data[field])
+
+    # El grupo de bulto sí se puede desasignar con NULL.
+    if "grupo_bulto_id" in data:
+        producto.grupo_bulto_id = data["grupo_bulto_id"] or None
 
     if "grupo_etiqueta" in data:
         producto.grupo_etiqueta = resolver_grupo_etiqueta(db, data["grupo_etiqueta"])

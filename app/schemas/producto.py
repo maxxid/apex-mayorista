@@ -21,6 +21,7 @@ class ProductoBase(BaseModel):
     fuente: Optional[str] = "manual"
     categoria_id: Optional[int] = None
     sector_id: Optional[int] = None
+    grupo_bulto_id: Optional[int] = None
     stock_minimo: Optional[float] = 0.0
     stock_actual: Optional[float] = 0.0
     fecha_vencimiento: Optional[datetime] = None
@@ -55,6 +56,7 @@ class ProductoUpdate(BaseModel):
     fuente: Optional[str] = None
     categoria_id: Optional[int] = None
     sector_id: Optional[int] = None
+    grupo_bulto_id: Optional[int] = None
     stock_minimo: Optional[float] = None
     stock_actual: Optional[float] = None
     observaciones: Optional[str] = None
@@ -84,6 +86,8 @@ class ProductoOut(ProductoBase):
     observaciones: Optional[str] = None
     fecha_vencimiento: Optional[datetime] = None
     categoria_nombre: Optional[str] = None
+    grupo_bulto_nombre: Optional[str] = None
+    grupo_bulto_unidades: Optional[int] = None
     flag_revision_stock: Optional[bool] = False
     deficit_stock: Optional[float] = 0.0
     es_recarga: bool = False

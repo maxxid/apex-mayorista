@@ -23,6 +23,7 @@ from app.models.producto import Producto
 from app.models.reparto import Reparto
 from app.models.venta import Venta
 from app.services import (
+    bulto_service,
     caja_reparto_service,
     comprobante_service,
     numero_service,
@@ -174,6 +175,8 @@ def crear_autoventa(
     idempotency_key: Optional[str] = None,
     forzar_stock: bool = False,
     offline_sync: bool = False,
+    descuento_bulto: Optional[float] = None,
+    descuento_detalle: Optional[list] = None,
 ) -> dict:
     """Crea pedido + venta + descuento de stock + cobro.
 
@@ -221,33 +224,82 @@ def crear_autoventa(
     lista_precio_id = getattr(cliente, "lista_precio_id", None)
     warnings = []
     resueltos = []
-    total = 0.0
+    lineas_bulto = []
+    subtotal = 0.0
 
-    # Resolver precios y stock antes de tocar la base.
-    for it in items:
+    # Resolver precios, grupos y stock antes de tocar la base.
+    for idx, it in enumerate(items):
         producto = db.query(Producto).filter(Producto.id == it["producto_id"]).first()
         if producto is None:
             raise ValueError(f"Producto {it['producto_id']} no encontrado")
 
-        unidad = "bulto" if (it.get("unidad_pedido") or "unidad").lower() == "bulto" else "unidad"
+        unidad_solicitada = "bulto" if (it.get("unidad_pedido") or "unidad").lower() == "bulto" else "unidad"
         cantidad = float(it["cantidad"])
         if cantidad <= 0:
             raise ValueError("La cantidad debe ser mayor a 0")
 
+        factor = float(producto.unidades_por_bulto or 1) or 1.0
+        cantidad_base = cantidad * factor if unidad_solicitada == "bulto" else cantidad
+        grupo = producto.grupo_bulto if (
+            producto.grupo_bulto and producto.grupo_bulto.activo
+        ) else None
+        es_grupo = grupo is not None
         precio_congelado = it.get("precio_unitario") if offline_sync else None
-        if precio_congelado is not None:
-            precio = float(precio_congelado)
-            if precio < 0:
-                raise ValueError("El precio congelado no puede ser negativo")
-        else:
-            precio = float(
-                precio_service.resolver_precio(
-                    db, producto, unidad, cliente=cliente, lista_precio_id=lista_precio_id
+
+        if es_grupo:
+            # Los productos agrupados se venden por unidad; el bulto es una
+            # regla de precio sobre la suma de unidades del grupo.
+            unidad = "unidad"
+            cantidad_linea = cantidad_base
+            if precio_congelado is not None:
+                precio = float(precio_congelado)
+            else:
+                precio = float(
+                    precio_service.resolver_precio(
+                        db, producto, "unidad", cliente=cliente,
+                        lista_precio_id=lista_precio_id,
+                    ) or 0
                 )
-                or 0
+            precio_bulto_ref = float(
+                precio_service.resolver_precio(
+                    db, producto, "bulto", cliente=cliente,
+                    lista_precio_id=lista_precio_id,
+                ) or precio * factor
             )
-        factor = float(producto.unidades_por_bulto or 1)
-        cantidad_base = cantidad * factor if unidad == "bulto" else cantidad
+            precio_unidad_ref = precio
+            precio_bulto_unidad = precio_bulto_ref / factor if factor else precio
+        else:
+            unidad = unidad_solicitada
+            cantidad_linea = cantidad
+            if precio_congelado is not None:
+                precio = float(precio_congelado)
+            else:
+                precio = float(
+                    precio_service.resolver_precio(
+                        db, producto, unidad, cliente=cliente,
+                        lista_precio_id=lista_precio_id,
+                    ) or 0
+                )
+            precio_unidad_ref = float(
+                precio_service.resolver_precio(
+                    db, producto, "unidad", cliente=cliente,
+                    lista_precio_id=lista_precio_id,
+                ) or 0
+            )
+            precio_bulto_ref = float(
+                precio_service.resolver_precio(
+                    db, producto, "bulto", cliente=cliente,
+                    lista_precio_id=lista_precio_id,
+                ) or precio_unidad_ref * factor
+            )
+            precio_bulto_unidad = precio_bulto_ref / factor if factor else precio_unidad_ref
+
+        if precio < 0:
+            raise ValueError("El precio no puede ser negativo")
+        precio = round(float(precio), 2)
+        precio_unidad_ref = round(float(precio_unidad_ref), 2)
+        precio_bulto_unidad = round(float(precio_bulto_unidad), 2)
+
         disp = stock_service.disponible(db, producto.id)
         if disp is not None and (disp - cantidad_base) < 0:
             warnings.append(
@@ -255,15 +307,36 @@ def crear_autoventa(
                 f"se venden {cantidad_base:g} u."
             )
 
-        subtotal_item = round(cantidad * precio, 2)
-        total = round(total + subtotal_item, 2)
+        subtotal_item = round(cantidad_linea * precio, 2)
+        subtotal = round(subtotal + subtotal_item, 2)
+        grupo_nombre = grupo.nombre if grupo else None
+        grupo_unidades = int(grupo.unidades_por_bulto) if grupo else None
         resueltos.append({
             "producto": producto,
             "unidad": unidad,
-            "cantidad": cantidad,
+            "cantidad": cantidad_linea,
             "precio": precio,
             "subtotal": subtotal_item,
         })
+        lineas_bulto.append({
+            "linea_id": idx,
+            "producto_id": producto.id,
+            "grupo_bulto_id": producto.grupo_bulto_id,
+            "grupo_bulto_nombre": grupo_nombre,
+            "grupo_unidades": grupo_unidades,
+            "cantidad_base": cantidad_base,
+            "precio_unidad": precio_unidad_ref,
+            "precio_bulto_unidad": precio_bulto_unidad,
+        })
+
+    calculo = bulto_service.calcular(lineas_bulto)
+    if offline_sync and descuento_bulto is not None:
+        descuento = round(max(0.0, min(float(descuento_bulto), subtotal)), 2)
+        detalle_descuento = descuento_detalle or calculo["detalle"]
+    else:
+        descuento = calculo["descuento"]
+        detalle_descuento = calculo["detalle"]
+    total = round(subtotal - descuento, 2)
 
     condicion = (condicion_pago or "CONTRA_ENTREGA").strip().upper()
     if condicion in CONDICIONES_CTA_CORRIENTE:
@@ -330,8 +403,9 @@ def crear_autoventa(
             cantidad_entregada=r["cantidad"],
         ))
 
-    pedido.subtotal = total
-    pedido.descuento = 0.0
+    pedido.subtotal = subtotal
+    pedido.descuento = descuento
+    pedido.descuento_detalle = detalle_descuento
     pedido.total = total
 
     # crear_venta comitea -> commitea también el pedido y sus items.
@@ -358,6 +432,8 @@ def crear_autoventa(
         registrar_caja=False,
         emitir_afip=False,
         verificar_credito=False,
+        descuento=descuento,
+        descuento_detalle=detalle_descuento,
     )
 
     pedido.venta_id = venta.id
@@ -439,6 +515,7 @@ def _datos_ticket(db: Session, venta: Venta, pedido: Optional[Pedido]) -> dict:
         "items": items_ticket,
         "subtotal": float(venta.subtotal),
         "descuento": float(venta.descuento or 0),
+        "descuento_detalle": venta.descuento_detalle or [],
         "total": float(venta.total),
         "medio_pago": venta.medio_pago or "efectivo",
     }

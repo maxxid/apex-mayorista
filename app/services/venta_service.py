@@ -214,6 +214,7 @@ def confirmar_venta(
     registrar_caja: bool = True,
     emitir_afip: bool = True,
     verificar_credito: bool = True,
+    descuento_detalle: Optional[list] = None,
 ) -> Venta:
     """Confirma una venta pendiente.
 
@@ -305,6 +306,7 @@ def confirmar_venta(
 
     # Aplicar descuento y actualizar total
     venta.descuento = descuento
+    venta.descuento_detalle = descuento_detalle
     venta.total = venta.subtotal - descuento
     venta.medio_pago = medio_pago
     venta.estado = "confirmada"

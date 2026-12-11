@@ -33,7 +33,7 @@ const EMOJIS = [
 ]
 
 const factor = computed(() => Number(props.producto.unidades_por_bulto) || 1)
-const hayBulto = computed(() => factor.value > 1)
+const hayBulto = computed(() => factor.value > 1 && !props.producto.grupo_bulto_id)
 
 const unidadSel = ref('unidad')
 const imgError = ref(false)
@@ -101,6 +101,10 @@ function set(unidad, cantidad) {
         v-if="totalEnCarrito > 0"
         class="absolute top-1.5 right-1.5 min-w-[1.4rem] h-5 px-1 flex items-center justify-center rounded-full bg-brand-600 text-white text-[10px] font-bold font-mono-data shadow"
       >{{ totalEnCarrito }}</span>
+      <span
+        v-if="producto.grupo_bulto_id"
+        class="absolute bottom-1.5 left-1.5 text-[8px] font-bold px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-900/80 text-brand-700 dark:text-brand-300 backdrop-blur"
+      >MIXTO</span>
     </div>
 
     <div class="p-2 flex flex-col flex-1 gap-1">
@@ -115,6 +119,9 @@ function set(unidad, cantidad) {
         </p>
         <p v-if="hayBulto" class="text-[10px] leading-none mt-0.5">
           b×{{ factor }} <strong class="font-mono-data text-[11px]">{{ fc(producto.precio_bulto) }}</strong>
+        </p>
+        <p v-else-if="producto.grupo_bulto_id" class="text-[10px] leading-tight mt-0.5 text-brand-600 dark:text-brand-400 font-semibold">
+          Bulto mixto {{ producto.grupo_bulto_nombre || '' }} · {{ producto.grupo_bulto_unidades || factor }} u.
         </p>
       </div>
 

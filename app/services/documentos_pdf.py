@@ -66,7 +66,7 @@ def _items_boleta(pedido):
     return filas
 
 
-def _documento(titulo_doc, numero, entidad, filas, total, firma=True, extra=None) -> bytes:
+def _documento(titulo_doc, numero, entidad, filas, total, firma=True, extra=None, descuento=0.0) -> bytes:
     _asegurar_reportlab()
     estilos = _estilos()
     buffer = BytesIO()
@@ -117,7 +117,21 @@ def _documento(titulo_doc, numero, entidad, filas, total, firma=True, extra=None
     ]))
     elementos.append(tabla)
     elementos.append(Spacer(1, 4 * mm))
-    total_tabla = Table([["TOTAL", _money(total)]], colWidths=[155 * mm, 20 * mm])
+    descuento = max(0.0, float(descuento or 0))
+    if descuento > 0:
+        desc_tabla = Table(
+            [["Descuento", "-" + _money(descuento)]],
+            colWidths=[155 * mm, 20 * mm],
+        )
+        desc_tabla.setStyle(TableStyle([
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("ALIGN", (1, 0), (1, 0), "RIGHT"),
+            ("TEXTCOLOR", (0, 0), (-1, -1), colors.HexColor("#555555")),
+        ]))
+        elementos.append(desc_tabla)
+        elementos.append(Spacer(1, 2 * mm))
+    total_final = max(0.0, float(total) - descuento)
+    total_tabla = Table([["TOTAL", _money(total_final)]], colWidths=[155 * mm, 20 * mm])
     total_tabla.setStyle(TableStyle([
         ("FONTSIZE", (0, 0), (-1, -1), 12),
         ("FONTNAME", (0, 0), (-1, -1), "Helvetica-Bold"),
@@ -147,6 +161,7 @@ def boleta_venta_pdf(pedido, numero, filas=None) -> bytes:
     return _documento(
         "BOLETA DE VENTA", numero, pedido, filas, total,
         extra=[["Pedido", pedido.numero or "—"]],
+        descuento=float(getattr(pedido, "descuento", 0) or 0),
     )
 
 

@@ -13,6 +13,7 @@ const routes = [
   { path: '/autoventa', name: 'autoventa', component: () => import('@/views/AutoventaView.vue'), meta: { bare: true, mobile: true, roles: ['admin', 'preventista'] } },
   { path: '/cobrar', name: 'cobrar', component: () => import('@/views/CobroMovilView.vue'), meta: { bare: true, mobile: true } },
   { path: '/products', name: 'products', component: () => import('@/views/ProductsView.vue') },
+  { path: '/grupos-bulto', name: 'grupos-bulto', component: () => import('@/views/GruposBultoView.vue'), meta: { roles: ['admin', 'encargado'] } },
   { path: '/etiquetas-precios', name: 'etiquetas-precios', component: () => import('@/views/EtiquetasPreciosView.vue') },
   { path: '/listas-precios', name: 'listas-precios', component: () => import('@/views/ListasPreciosView.vue'), meta: { roles: ['admin'] } },
   { path: '/zonas', name: 'zonas', component: () => import('@/views/ZonasView.vue'), meta: { roles: ['admin', 'encargado'] } },

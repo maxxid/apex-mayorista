@@ -478,6 +478,7 @@ def _catalogo_filas(db: Session, cliente: Cliente, productos) -> list:
     filas = []
     for p in productos:
         factor = float(p.unidades_por_bulto or 1) or 1.0
+        grupo = p.grupo_bulto if (p.grupo_bulto and p.grupo_bulto.activo) else None
         precio_unidad, precio_bulto = precios.get(p.id, (None, None))
         if precio_unidad is None:
             precio_unidad = float(p.precio_venta or 0)
@@ -494,10 +495,16 @@ def _catalogo_filas(db: Session, cliente: Cliente, productos) -> list:
             "categoria_id": p.categoria_id,
             "categoria_nombre": p.categoria.nombre if p.categoria else None,
             "categoria_color": p.categoria.color if p.categoria else None,
+            "grupo_bulto_id": grupo.id if grupo else None,
+            "grupo_bulto_nombre": grupo.nombre if grupo else None,
+            "grupo_bulto_unidades": (
+                int(grupo.unidades_por_bulto) if grupo else None
+            ),
             "tipo_venta": p.tipo_venta,
             "unidades_por_bulto": factor,
             "precio_unidad": _redondear(precio_unidad),
             "precio_bulto": _redondear(precio_bulto),
+            "precio_bulto_unidad": _redondear(float(precio_bulto or 0) / factor),
             "disponible": None if p.controla_stock is False else _redondear(disponible),
             "proyectado": None if p.controla_stock is False else _redondear(proyectado),
             "controla_stock": p.controla_stock is not False,
@@ -531,7 +538,7 @@ def catalogo_para_cliente(
 
     query = _filtros_catalogo(
         db.query(Producto)
-        .options(joinedload(Producto.categoria))
+        .options(joinedload(Producto.categoria), joinedload(Producto.grupo_bulto))
         .filter(Producto.activo == True),
         search=search,
         categoria_id=categoria_id,
@@ -576,7 +583,7 @@ def catalogo_por_ids(db: Session, cliente: Cliente, producto_ids: List[int]) -> 
         return []
     productos = (
         db.query(Producto)
-        .options(joinedload(Producto.categoria))
+        .options(joinedload(Producto.categoria), joinedload(Producto.grupo_bulto))
         .filter(Producto.id.in_(producto_ids), Producto.activo == True)
         .all()
     )

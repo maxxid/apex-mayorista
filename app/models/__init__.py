@@ -6,6 +6,7 @@ en Base.metadata antes de crear las tablas.
 """
 
 from app.models.categoria import Categoria
+from app.models.grupo_bulto import GrupoBulto
 from app.models.producto import Producto
 from app.models.sector import Sector
 from app.models.cliente import Cliente
@@ -37,6 +38,7 @@ from app.models.subzona import Subzona
 
 __all__ = [
     "Categoria",
+    "GrupoBulto",
     "Producto",
     "Sector",
     "Cliente",

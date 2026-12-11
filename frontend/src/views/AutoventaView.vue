@@ -101,6 +101,10 @@ const lista = computed(() => {
     unidades_por_bulto: h.unidades_por_bulto,
     precio_unidad: h.precio_unidad,
     precio_bulto: h.precio_bulto,
+    precio_bulto_unidad: h.precio_bulto_unidad,
+    grupo_bulto_id: h.grupo_bulto_id,
+    grupo_bulto_nombre: h.grupo_bulto_nombre,
+    grupo_bulto_unidades: h.grupo_bulto_unidades,
     disponible: h.disponible,
     controla_stock: h.disponible != null,
   }))
@@ -717,8 +721,9 @@ function cerrarSesionMenu() {
         >
           <span class="block text-[10px] font-bold uppercase tracking-wide text-slate-400">
             <i class="fa-solid fa-cart-shopping mr-1"></i>{{ store.itemsCount }} ítem(s)
+            <span v-if="store.descuentoBulto > 0" class="text-emerald-600 dark:text-emerald-400 normal-case">· dto. bulto -{{ fc(store.descuentoBulto) }}</span>
           </span>
-          <span class="block text-lg font-mono-data font-bold text-slate-900 dark:text-white leading-tight">{{ fc(store.subtotal) }}</span>
+          <span class="block text-lg font-mono-data font-bold text-slate-900 dark:text-white leading-tight">{{ fc(store.total) }}</span>
         </button>
         <button
           type="button"

@@ -237,6 +237,11 @@ def _habitual_data(db: Session, cliente: Cliente, dias: int = 90) -> list:
             precio_bulto = float(precio_unidad or 0) * factor
         disp, proy = disponible.get(producto_id, (0.0, 0.0))
         ultimo = dato["ultimo"]
+        grupo = (
+            producto.grupo_bulto
+            if (producto.grupo_bulto and producto.grupo_bulto.activo)
+            else None
+        )
         filas_salida.append({
             "producto_id": producto_id,
             "producto_nombre": producto.nombre,
@@ -245,6 +250,12 @@ def _habitual_data(db: Session, cliente: Cliente, dias: int = 90) -> list:
             "unidades_por_bulto": factor,
             "precio_unidad": round(float(precio_unidad), 2),
             "precio_bulto": round(float(precio_bulto), 2),
+            "precio_bulto_unidad": round(float(precio_bulto or 0) / factor, 2),
+            "grupo_bulto_id": grupo.id if grupo else None,
+            "grupo_bulto_nombre": grupo.nombre if grupo else None,
+            "grupo_bulto_unidades": (
+                int(grupo.unidades_por_bulto) if grupo else None
+            ),
             "veces_pedido": len(dato["pedidos"]),
             "ultima_cantidad": float(ultimo.cantidad or 0),
             "ultima_unidad": ultimo.unidad_pedido or "unidad",

@@ -7,7 +7,7 @@ Guarda el precio al momento de la venta para integridad histórica.
 """
 
 from sqlalchemy import (
-    Column, Integer, String, Float, DateTime, ForeignKey, Text, Boolean,
+    Column, Integer, String, Float, DateTime, ForeignKey, Text, Boolean, JSON,
 )
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
@@ -26,6 +26,7 @@ class Venta(Base):
     fecha = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     subtotal = Column(Float, nullable=False, default=0.0)
     descuento = Column(Float, nullable=False, default=0.0)
+    descuento_detalle = Column(JSON, nullable=True)
     total = Column(Float, nullable=False, default=0.0)
 
     medio_pago = Column(String(30), nullable=True, default="efectivo")
