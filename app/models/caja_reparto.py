@@ -8,7 +8,7 @@ la caja de sucursal en uno o más `MovimientoCaja`.
 cobro de entrega.
 """
 
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, JSON
+from sqlalchemy import Column, Integer, String, Float, DateTime, ForeignKey, JSON
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
 from app.database import Base
@@ -22,6 +22,7 @@ class CajaReparto(Base):
     repartidor_id = Column(Integer, ForeignKey("usuarios.id"), nullable=True)
 
     estado = Column(String(20), nullable=False, default="ABIERTA")
+    monto_inicial = Column(Float, nullable=False, default=0.0)
     totales_por_medio = Column(JSON, nullable=True)
     rendicion_movimiento_caja_id = Column(Integer, ForeignKey("movimientos_caja.id"), nullable=True)
 

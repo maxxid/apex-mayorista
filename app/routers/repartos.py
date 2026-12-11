@@ -5,6 +5,7 @@ from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.auth.dependencies import require_role
@@ -176,7 +177,9 @@ def listar(
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role(*ROLES_LECTURA)),
 ):
-    query = db.query(Reparto)
+    query = db.query(Reparto).filter(
+        or_(Reparto.origen.is_(None), Reparto.origen != "AUTOVENTA")
+    )
     if fecha:
         desde = _fecha(fecha)
         query = query.filter(Reparto.fecha >= desde, Reparto.fecha < desde + timedelta(days=1))

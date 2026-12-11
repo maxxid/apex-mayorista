@@ -25,6 +25,7 @@ class Reparto(Base):
     zona_id = Column(Integer, ForeignKey("zonas.id"), nullable=True)
     repartidor_id = Column(Integer, ForeignKey("usuarios.id"), nullable=True)
 
+    origen = Column(String(20), nullable=False, default="REPARTO")
     estado = Column(String(20), nullable=False, default="PLANIFICADO")
     vehiculo = Column(String(100), nullable=True)
     notas = Column(Text, nullable=True)

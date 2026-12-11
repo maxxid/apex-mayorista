@@ -1,0 +1,449 @@
+import pytest
+from datetime import datetime, timedelta, timezone
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+import app.models  # noqa: F401
+from app.database import Base
+from app.auth.security import hash_password
+from app.models.caja_reparto import CajaReparto
+from app.models.cliente import Cliente
+from app.models.comprobante import Comprobante
+from app.models.movimiento_caja import MovimientoCaja
+from app.models.movimiento_stock import MovimientoStock
+from app.models.producto import Producto
+from app.models.pedido import Pedido
+from app.models.reparto import Reparto
+from app.models.usuario import Sucursal, Usuario
+from app.models.venta import Venta
+from app.services import autoventa_service, config_service, lote_service
+
+
+@pytest.fixture
+def db():
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=engine)
+    session = sessionmaker(bind=engine)()
+    try:
+        session.add(Sucursal(id=1, nombre="Principal"))
+        session.commit()
+        yield session
+    finally:
+        session.close()
+
+
+def _admin(db) -> Usuario:
+    u = Usuario(
+        username="admin_autoventa",
+        password_hash=hash_password("admin"),
+        nombre="Admin",
+        rol="admin",
+        activo=True,
+    )
+    db.add(u)
+    db.commit()
+    db.refresh(u)
+    return u
+
+
+def _cliente(db) -> Cliente:
+    c = Cliente(
+        nombre="Kiosco Nuevo",
+        tipo_documento="DNI",
+        numero_documento="30111222",
+        limite_credito=50000,
+        saldo_cta_corriente=0,
+        activo=True,
+    )
+    db.add(c)
+    db.commit()
+    db.refresh(c)
+    return c
+
+
+def _producto(db, nombre="Coca 500ml", stock=100, precio=1000.0, unidades_por_bulto=12, codigo="779000000001") -> Producto:
+    p = Producto(
+        codigo_barras=codigo,
+        nombre=nombre,
+        precio_venta=precio,
+        precio_costo=600.0,
+        stock_actual=0,
+        controla_stock=True,
+        unidades_por_bulto=unidades_por_bulto,
+        activo=True,
+    )
+    db.add(p)
+    db.commit()
+    db.refresh(p)
+    lote_service.crear_lote(db, producto_id=p.id, codigo_lote="L1", cantidad=stock)
+    db.refresh(p)
+    return p
+
+
+def _abrir_caja_sucursal(db, usuario_id=1, monto_inicial=0):
+    from app.services import caja_service
+    caja_service.abrir_caja(
+        db, monto_inicial=monto_inicial, usuario_id=usuario_id, sucursal_id=1
+    )
+
+
+def _venta_basica(db, admin, cliente, prod, *, condicion="CONTRA_ENTREGA", cobros=None, cantidad=1, unidad="unidad", clave=None):
+    ruta = autoventa_service.iniciar_ruta(db, admin.id, monto_inicial=0)
+    if cobros is None and condicion != "CUENTA_CORRIENTE":
+        cobros = [{"medio_pago": "efectivo", "monto": cantidad * 1000.0}]
+    return autoventa_service.crear_autoventa(
+        db,
+        cliente_id=cliente.id,
+        items=[{"producto_id": prod.id, "cantidad": cantidad, "unidad_pedido": unidad}],
+        condicion_pago=condicion,
+        cobros=cobros,
+        preventista_id=admin.id,
+        reparto_id=ruta["reparto_id"],
+        idempotency_key=clave,
+    )
+
+
+def test_iniciar_ruta_crea_reparto_y_caja(db):
+    admin = _admin(db)
+    ruta = autoventa_service.iniciar_ruta(db, admin.id, monto_inicial=5000)
+
+    assert ruta["reparto_id"]
+    assert ruta["estado"] == "EN_RUTA"
+    assert ruta["caja"]["estado"] == "ABIERTA"
+    assert ruta["caja"]["monto_inicial"] == 5000.0
+    assert ruta["caja"]["total"] == 0
+
+    reparto = db.query(Reparto).filter(Reparto.id == ruta["reparto_id"]).first()
+    assert reparto.origen == "AUTOVENTA"
+    assert reparto.estado == "EN_RUTA"
+
+
+def test_autoventa_crea_pedido_venta_y_descuenta_stock(db):
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=50)
+
+    ruta = autoventa_service.iniciar_ruta(db, admin.id)
+    resultado = autoventa_service.crear_autoventa(
+        db,
+        cliente_id=cliente.id,
+        items=[{"producto_id": prod.id, "cantidad": 2, "unidad_pedido": "unidad"}],
+        condicion_pago="CONTRA_ENTREGA",
+        cobros=[{"medio_pago": "efectivo", "monto": 2000}],
+        preventista_id=admin.id,
+        reparto_id=ruta["reparto_id"],
+    )
+
+    venta = db.query(Venta).filter(Venta.id == resultado["venta"]["id"]).first()
+    pedido = db.query(Pedido).filter(Pedido.id == resultado["pedido"]["id"]).first()
+    prod_db = db.query(Producto).filter(Producto.id == prod.id).first()
+
+    assert venta is not None
+    assert venta.estado == "confirmada"
+    assert venta.total == 2000.0
+    assert venta.medio_pago == "efectivo"
+    assert pedido is not None
+    assert pedido.origen == "AUTOVENTA"
+    assert pedido.estado == "ENTREGADO"
+    assert pedido.venta_id == venta.id
+    assert prod_db.stock_actual == 48.0
+
+    movimiento = db.query(MovimientoStock).filter(
+        MovimientoStock.referencia_tipo == "venta",
+        MovimientoStock.referencia_id == venta.id,
+    ).first()
+    assert movimiento.stock_anterior == 50.0
+    assert movimiento.stock_resultante == 48.0
+
+    # No generó movimientos de caja de sucursal
+    movs = db.query(MovimientoCaja).filter(MovimientoCaja.referencia_id == venta.id).all()
+    assert movs == []
+
+    # Sí registró cobro en caja de reparto
+    caja = db.query(CajaReparto).filter(CajaReparto.reparto_id == ruta["reparto_id"]).first()
+    assert caja.totales_por_medio["efectivo"] == 2000.0
+
+
+def test_autoventa_bulto_descuenta_unidades_base(db):
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=100, precio=100.0, unidades_por_bulto=12)
+
+    ruta = autoventa_service.iniciar_ruta(db, admin.id)
+    autoventa_service.crear_autoventa(
+        db,
+        cliente_id=cliente.id,
+        items=[{"producto_id": prod.id, "cantidad": 2, "unidad_pedido": "bulto"}],
+        condicion_pago="CONTRA_ENTREGA",
+        cobros=[{"medio_pago": "efectivo", "monto": 2400}],
+        preventista_id=admin.id,
+        reparto_id=ruta["reparto_id"],
+    )
+
+    prod_db = db.query(Producto).filter(Producto.id == prod.id).first()
+    # 2 bultos * 12 unidades = 24
+    assert prod_db.stock_actual == 76.0
+
+
+def test_autoventa_cta_corriente_no_cobra_en_caja(db):
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=50)
+
+    ruta = autoventa_service.iniciar_ruta(db, admin.id)
+    autoventa_service.crear_autoventa(
+        db,
+        cliente_id=cliente.id,
+        items=[{"producto_id": prod.id, "cantidad": 1, "unidad_pedido": "unidad"}],
+        condicion_pago="CUENTA_CORRIENTE",
+        cobros=None,
+        preventista_id=admin.id,
+        reparto_id=ruta["reparto_id"],
+    )
+
+    cliente_db = db.query(Cliente).filter(Cliente.id == cliente.id).first()
+    venta = db.query(Venta).first()
+    caja = db.query(CajaReparto).filter(CajaReparto.reparto_id == ruta["reparto_id"]).first()
+    assert cliente_db.saldo_cta_corriente == 1000.0
+    assert venta.medio_pago == "cta_corriente"
+    assert caja.totales_por_medio == {}
+
+
+def test_autoventa_cuenta_corriente_con_cobros_falla(db):
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=50)
+
+    ruta = autoventa_service.iniciar_ruta(db, admin.id)
+    with pytest.raises(ValueError, match="cuenta corriente"):
+        autoventa_service.crear_autoventa(
+            db,
+            cliente_id=cliente.id,
+            items=[{"producto_id": prod.id, "cantidad": 1, "unidad_pedido": "unidad"}],
+            condicion_pago="CUENTA_CORRIENTE",
+            cobros=[{"medio_pago": "efectivo", "monto": 1000}],
+            preventista_id=admin.id,
+            reparto_id=ruta["reparto_id"],
+        )
+    assert db.query(Venta).count() == 0
+
+
+def test_autoventa_sin_cobros_falla(db):
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=50)
+
+    ruta = autoventa_service.iniciar_ruta(db, admin.id)
+    with pytest.raises(ValueError, match="al menos un cobro"):
+        autoventa_service.crear_autoventa(
+            db,
+            cliente_id=cliente.id,
+            items=[{"producto_id": prod.id, "cantidad": 1, "unidad_pedido": "unidad"}],
+            condicion_pago="CONTRA_ENTREGA",
+            cobros=None,
+            preventista_id=admin.id,
+            reparto_id=ruta["reparto_id"],
+        )
+    assert db.query(Venta).count() == 0
+    assert db.query(Pedido).count() == 0
+
+
+def test_autoventa_cobros_que_no_coinciden_falla(db):
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=50)
+
+    ruta = autoventa_service.iniciar_ruta(db, admin.id)
+    with pytest.raises(ValueError, match="cobros suman"):
+        autoventa_service.crear_autoventa(
+            db,
+            cliente_id=cliente.id,
+            items=[{"producto_id": prod.id, "cantidad": 1, "unidad_pedido": "unidad"}],
+            condicion_pago="CONTRA_ENTREGA",
+            cobros=[{"medio_pago": "efectivo", "monto": 900}],
+            preventista_id=admin.id,
+            reparto_id=ruta["reparto_id"],
+        )
+    assert db.query(Venta).count() == 0
+    assert db.query(Pedido).count() == 0
+
+
+def test_autoventa_pide_confirmacion_si_falta_stock(db):
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=1)
+
+    ruta = autoventa_service.iniciar_ruta(db, admin.id)
+    datos = dict(
+        cliente_id=cliente.id,
+        items=[{"producto_id": prod.id, "cantidad": 2, "unidad_pedido": "unidad"}],
+        condicion_pago="CONTRA_ENTREGA",
+        cobros=[{"medio_pago": "efectivo", "monto": 2000}],
+        preventista_id=admin.id,
+        reparto_id=ruta["reparto_id"],
+    )
+
+    with pytest.raises(autoventa_service.RequiereConfirmacionStock) as exc:
+        autoventa_service.crear_autoventa(db, **datos)
+    assert "insuficiente" in exc.value.warnings[0].lower()
+    assert db.query(Venta).count() == 0
+
+    resultado = autoventa_service.crear_autoventa(db, **datos, forzar_stock=True)
+    assert resultado["venta"]["id"]
+    assert db.query(Venta).count() == 1
+    assert db.query(Producto).filter(Producto.id == prod.id).first().stock_actual == -1.0
+
+
+def test_autoventa_transferencia_usa_el_medio_del_cobro(db):
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=50)
+
+    ruta = autoventa_service.iniciar_ruta(db, admin.id)
+    autoventa_service.crear_autoventa(
+        db,
+        cliente_id=cliente.id,
+        items=[{"producto_id": prod.id, "cantidad": 1, "unidad_pedido": "unidad"}],
+        condicion_pago="TRANSFERENCIA",
+        cobros=[{"monto": 1000}],
+        preventista_id=admin.id,
+        reparto_id=ruta["reparto_id"],
+    )
+
+    venta = db.query(Venta).first()
+    caja = db.query(CajaReparto).filter(CajaReparto.reparto_id == ruta["reparto_id"]).first()
+    assert venta.medio_pago == "transferencia"
+    assert caja.totales_por_medio == {"transferencia": 1000.0}
+
+
+def test_autoventa_pago_mixto(db):
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=50)
+
+    ruta = autoventa_service.iniciar_ruta(db, admin.id)
+    autoventa_service.crear_autoventa(
+        db,
+        cliente_id=cliente.id,
+        items=[{"producto_id": prod.id, "cantidad": 1, "unidad_pedido": "unidad"}],
+        condicion_pago="CONTRA_ENTREGA",
+        cobros=[
+            {"medio_pago": "efectivo", "monto": 600},
+            {"medio_pago": "transferencia", "monto": 400},
+        ],
+        preventista_id=admin.id,
+        reparto_id=ruta["reparto_id"],
+    )
+
+    venta = db.query(Venta).first()
+    caja = db.query(CajaReparto).filter(CajaReparto.reparto_id == ruta["reparto_id"]).first()
+    assert venta.medio_pago == "mixto"
+    assert caja.totales_por_medio == {"efectivo": 600.0, "transferencia": 400.0}
+
+
+def test_autoventa_idempotente_no_duplica(db):
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=50)
+
+    primero = _venta_basica(db, admin, cliente, prod, cantidad=2, clave="tap-123")
+    segundo = _venta_basica(db, admin, cliente, prod, cantidad=2, clave="tap-123")
+
+    assert primero["venta"]["id"] == segundo["venta"]["id"]
+    assert segundo["idempotente"] is True
+    assert db.query(Venta).count() == 1
+    assert db.query(Pedido).count() == 1
+    prop = db.query(Producto).filter(Producto.id == prod.id).first()
+    assert prop.stock_actual == 48.0
+
+
+def test_ticket_usa_datos_del_negocio_y_fecha_local(db):
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=50)
+    config_service.set_config(db, "empresa_nombre", "Distribuidora Apex")
+    config_service.set_config(db, "empresa_domicilio", "Av. Siempre Viva 123")
+    config_service.set_config(db, "empresa_telefono", "3884000000")
+
+    resultado = _venta_basica(db, admin, cliente, prod)
+    ticket = resultado["ticket"]
+
+    assert ticket["negocio_nombre"] == "Distribuidora Apex"
+    assert ticket["negocio_direccion"] == "Av. Siempre Viva 123"
+    assert ticket["negocio_telefono"] == "3884000000"
+    assert ticket["fecha"].endswith("-03:00")
+    assert ticket["cliente_nombre"] == "Kiosco Nuevo"
+    assert ticket["total"] == 1000.0
+    assert db.query(Comprobante).count() == 1
+
+    venta = db.query(Venta).first()
+    fecha_local = venta.fecha.replace(tzinfo=timezone.utc).astimezone(
+        timezone(timedelta(hours=-3))
+    )
+    assert ticket["fecha"].startswith(fecha_local.date().isoformat())
+
+
+def test_ruta_de_ayer_no_esta_activa(db):
+    admin = _admin(db)
+    viejo = Reparto(
+        fecha=datetime.now(timezone.utc) - timedelta(days=1),
+        sucursal_id=1,
+        repartidor_id=admin.id,
+        origen="AUTOVENTA",
+        estado="EN_RUTA",
+    )
+    db.add(viejo)
+    db.commit()
+
+    assert autoventa_service.obtener_ruta_activa(db, admin.id) is None
+
+    hoy = autoventa_service.iniciar_ruta(db, admin.id)
+    assert autoventa_service.obtener_ruta_activa(db, admin.id)["reparto_id"] == hoy["reparto_id"]
+
+
+def test_cerrar_ruta_rinde_a_caja_sucursal(db):
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=50)
+
+    _abrir_caja_sucursal(db, usuario_id=admin.id)
+
+    ruta = autoventa_service.iniciar_ruta(db, admin.id)
+    autoventa_service.crear_autoventa(
+        db,
+        cliente_id=cliente.id,
+        items=[{"producto_id": prod.id, "cantidad": 1, "unidad_pedido": "unidad"}],
+        condicion_pago="CONTRA_ENTREGA",
+        cobros=[{"medio_pago": "efectivo", "monto": 1000}],
+        preventista_id=admin.id,
+        reparto_id=ruta["reparto_id"],
+    )
+
+    resumen = autoventa_service.cerrar_ruta(db, ruta["reparto_id"], admin.id)
+    assert resumen["estado"] == "CERRADA"
+    assert resumen["total"] == 1000.0
+
+    ingresos = db.query(MovimientoCaja).filter(
+        MovimientoCaja.tipo == "ingreso",
+        MovimientoCaja.medio_pago == "efectivo",
+        MovimientoCaja.referencia_tipo == "rendicion_reparto",
+    ).all()
+    assert len(ingresos) == 1
+    assert ingresos[0].monto == 1000.0
+
+
+def test_autoventa_sin_ruta_falla(db):
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=50)
+
+    with pytest.raises(ValueError, match="ruta"):
+        autoventa_service.crear_autoventa(
+            db,
+            cliente_id=cliente.id,
+            items=[{"producto_id": prod.id, "cantidad": 1, "unidad_pedido": "unidad"}],
+            condicion_pago="CONTRA_ENTREGA",
+            cobros=[{"medio_pago": "efectivo", "monto": 1000}],
+            preventista_id=admin.id,
+            reparto_id=99999,
+        )

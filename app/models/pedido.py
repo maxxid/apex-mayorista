@@ -27,6 +27,7 @@ class Pedido(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     numero = Column(String(20), unique=True, nullable=False, index=True)
+    idempotency_key = Column(String(64), unique=True, index=True, nullable=True)
     cliente_id = Column(Integer, ForeignKey("clientes.id"), nullable=True, index=True)
     sucursal_id = Column(Integer, ForeignKey("sucursales.id"), nullable=False, default=1)
     preventista_id = Column(Integer, ForeignKey("usuarios.id"), nullable=True)

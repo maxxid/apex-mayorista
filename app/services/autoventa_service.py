@@ -1,0 +1,439 @@
+"""Autoventa: venta directa desde la calle con entrega inmediata.
+
+El dueño llega con la camioneta cargada, hace la venta en el momento, entrega
+la mercadería y deja un ticket. Esto comprime el flujo pedido → entrega en una
+sola operación: crea el Pedido(AUTOVENTA), lo confirma, genera la Venta con
+precio congelado, descuenta stock FEFO, cobra en la caja de reparto y genera la
+boleta.
+
+La caja flotante del día es un Reparto(origen=AUTOVENTA) con su CajaReparto.
+Al cerrar la ruta, se rinde contra la caja de sucursal.
+"""
+
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.models.cliente import Cliente
+from app.models.pedido import Pedido, PedidoItem
+from app.models.producto import Producto
+from app.models.reparto import Reparto
+from app.models.venta import Venta
+from app.services import (
+    caja_reparto_service,
+    comprobante_service,
+    numero_service,
+    precio_service,
+    stock_service,
+    venta_service,
+)
+
+logger = logging.getLogger(__name__)
+
+TZ_AR = timezone(timedelta(hours=-3))
+
+MEDIOS_PAGO = {
+    "efectivo",
+    "transferencia",
+    "debito",
+    "credito",
+    "mercadopago_qr",
+    "mercadopago_pos",
+    "cta_corriente",
+}
+
+CONDICION_MEDIO = {
+    "CONTRA_ENTREGA": "efectivo",
+    "EFECTIVO": "efectivo",
+    "CONTADO": "efectivo",
+    "TRANSFERENCIA": "transferencia",
+    "DEBITO": "debito",
+    "TARJETA_DEBITO": "debito",
+    "CREDITO": "credito",
+    "TARJETA_CREDITO": "credito",
+    "MERCADOPAGO_QR": "mercadopago_qr",
+    "MERCADOPAGO_POS": "mercadopago_pos",
+}
+
+CONDICIONES_CTA_CORRIENTE = {"CUENTA_CORRIENTE", "CTA_CORRIENTE"}
+
+
+class RequiereConfirmacionStock(Exception):
+    """La venta tiene faltantes de stock y el cliente debe confirmarla."""
+
+    def __init__(self, warnings: List[str]):
+        super().__init__("Hay productos con stock insuficiente")
+        self.warnings = warnings
+
+
+def _inicio_dia_local_utc() -> datetime:
+    """Medianoche local argentina expresada en UTC naive (como se guarda `fecha`)."""
+    inicio_local = datetime.now(TZ_AR).replace(hour=0, minute=0, second=0, microsecond=0)
+    return inicio_local.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _iso_local(fecha: Optional[datetime]) -> str:
+    if fecha is None:
+        return ""
+    if fecha.tzinfo is None:
+        fecha = fecha.replace(tzinfo=timezone.utc)
+    return fecha.astimezone(TZ_AR).isoformat()
+
+
+def _resultado_existente(db: Session, pedido: Pedido, venta: Venta) -> dict:
+    return {
+        "venta": {"id": venta.id, "numero": venta.numero, "total": float(venta.total)},
+        "pedido": {"id": pedido.id, "numero": pedido.numero},
+        "ticket": _datos_ticket(db, venta, pedido),
+        "warnings": [],
+        "idempotente": True,
+    }
+
+
+def iniciar_ruta(db: Session, repartidor_id: int, monto_inicial: float = 0) -> dict:
+    """Crea un Reparto(AUTOVENTA, EN_RUTA) + su CajaReparto abierta."""
+    notas = "Autoventa del día"
+    if monto_inicial and float(monto_inicial) > 0:
+        notas = f"Autoventa del día — cambio inicial ${float(monto_inicial):,.2f}"
+
+    reparto = Reparto(
+        fecha=datetime.now(timezone.utc),
+        sucursal_id=1,
+        zona_id=None,
+        repartidor_id=repartidor_id,
+        origen="AUTOVENTA",
+        estado="EN_RUTA",
+        vehiculo=None,
+        notas=notas,
+    )
+    db.add(reparto)
+    db.commit()
+    db.refresh(reparto)
+
+    caja_reparto_service.asegurar_abierta(db, reparto, monto_inicial=monto_inicial or 0)
+    return _ruta_dict(db, reparto)
+
+
+def obtener_ruta_activa(db: Session, repartidor_id: int) -> Optional[dict]:
+    """Busca el reparto AUTOVENTA de hoy con estado EN_RUTA."""
+    reparto = (
+        db.query(Reparto)
+        .filter(
+            Reparto.origen == "AUTOVENTA",
+            Reparto.repartidor_id == repartidor_id,
+            Reparto.estado == "EN_RUTA",
+            Reparto.fecha >= _inicio_dia_local_utc(),
+        )
+        .order_by(Reparto.id.desc())
+        .first()
+    )
+    if reparto is None:
+        return None
+    return _ruta_dict(db, reparto)
+
+
+def cerrar_ruta(db: Session, reparto_id: int, usuario_id: int) -> dict:
+    """Rinde la caja de reparto contra la caja de sucursal."""
+    reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
+    if reparto is None:
+        raise ValueError("No se encontró el reparto")
+    if reparto.origen != "AUTOVENTA":
+        raise ValueError("Este reparto no es de autoventa")
+    return caja_reparto_service.cerrar(db, reparto, usuario_id)
+
+
+def _normalizar_cobros(cobros: Optional[List[dict]], medio_default: str) -> List[dict]:
+    normalizados = []
+    for cobro in cobros or []:
+        medio = (cobro.get("medio_pago") or medio_default or "efectivo").strip().lower()
+        if medio == "cta_corriente":
+            raise ValueError("Una venta cobrada no puede llevar un cobro a cuenta corriente")
+        if medio not in MEDIOS_PAGO:
+            raise ValueError(f"Medio de pago inválido: {medio}")
+        monto = round(float(cobro.get("monto") or 0), 2)
+        if monto <= 0:
+            raise ValueError("El monto de cada cobro debe ser mayor a 0")
+        normalizados.append({"medio_pago": medio, "monto": monto})
+    return normalizados
+
+
+def crear_autoventa(
+    db: Session,
+    *,
+    cliente_id: int,
+    items: List[dict],
+    condicion_pago: str = "CONTRA_ENTREGA",
+    cobros: Optional[List[dict]] = None,
+    preventista_id: Optional[int] = None,
+    reparto_id: Optional[int] = None,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+    idempotency_key: Optional[str] = None,
+    forzar_stock: bool = False,
+) -> dict:
+    """Crea pedido + venta + descuento de stock + cobro.
+
+    Todo lo que puede fallar (productos, precios, caja de la ruta y cobros) se
+    valida antes de confirmar. La venta confirmada es el punto de no-retorno;
+    después solo se registran los cobros y la boleta.
+
+    Args:
+        items: [{producto_id, cantidad, unidad_pedido}]
+        cobros: [{medio_pago, monto}] — obligatorio salvo cuenta corriente.
+        forzar_stock: confirma la venta aunque falte stock (el frontend lo
+            manda después de mostrar los warnings).
+
+    Returns:
+        {venta, pedido, ticket, warnings}
+    """
+    if not items:
+        raise ValueError("Agregá al menos un producto")
+
+    clave = (idempotency_key or "").strip() or None
+    if clave:
+        existente = db.query(Pedido).filter(Pedido.idempotency_key == clave).first()
+        if existente is not None:
+            if not existente.venta_id:
+                raise ValueError("Ya existe una autoventa con esa clave pero no tiene venta asociada")
+            venta_existente = db.query(Venta).filter(Venta.id == existente.venta_id).first()
+            if venta_existente is None:
+                raise ValueError("La venta asociada a esa clave no existe")
+            return _resultado_existente(db, existente, venta_existente)
+
+    cliente = db.query(Cliente).filter(Cliente.id == cliente_id).first()
+    if cliente is None:
+        raise ValueError("Cliente no encontrado")
+
+    reparto = None
+    if reparto_id:
+        reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
+    if reparto is None or reparto.origen != "AUTOVENTA" or reparto.estado != "EN_RUTA":
+        raise ValueError("No hay una ruta de autoventa activa. Iniciá una ruta primero.")
+
+    caja = caja_reparto_service.asegurar_abierta(db, reparto)
+    if caja.estado != "ABIERTA":
+        raise ValueError("La caja de la ruta ya está cerrada. Iniciá una nueva ruta.")
+
+    lista_precio_id = getattr(cliente, "lista_precio_id", None)
+    warnings = []
+    resueltos = []
+    total = 0.0
+
+    # Resolver precios y stock antes de tocar la base.
+    for it in items:
+        producto = db.query(Producto).filter(Producto.id == it["producto_id"]).first()
+        if producto is None:
+            raise ValueError(f"Producto {it['producto_id']} no encontrado")
+
+        unidad = "bulto" if (it.get("unidad_pedido") or "unidad").lower() == "bulto" else "unidad"
+        cantidad = float(it["cantidad"])
+        if cantidad <= 0:
+            raise ValueError("La cantidad debe ser mayor a 0")
+
+        precio = float(
+            precio_service.resolver_precio(
+                db, producto, unidad, cliente=cliente, lista_precio_id=lista_precio_id
+            )
+            or 0
+        )
+        factor = float(producto.unidades_por_bulto or 1)
+        cantidad_base = cantidad * factor if unidad == "bulto" else cantidad
+        disp = stock_service.disponible(db, producto.id)
+        if disp is not None and (disp - cantidad_base) < 0:
+            warnings.append(
+                f"Stock de {producto.nombre} insuficiente: disponible {disp:g}, "
+                f"se venden {cantidad_base:g} u."
+            )
+
+        subtotal_item = round(cantidad * precio, 2)
+        total = round(total + subtotal_item, 2)
+        resueltos.append({
+            "producto": producto,
+            "unidad": unidad,
+            "cantidad": cantidad,
+            "precio": precio,
+            "subtotal": subtotal_item,
+        })
+
+    condicion = (condicion_pago or "CONTRA_ENTREGA").strip().upper()
+    if condicion in CONDICIONES_CTA_CORRIENTE:
+        if cobros:
+            raise ValueError("Una venta a cuenta corriente no lleva cobros")
+        medio_venta = "cta_corriente"
+        cobros_norm = []
+    else:
+        medio_default = CONDICION_MEDIO.get(condicion)
+        if medio_default is None:
+            medio_default = condicion.lower()
+            if medio_default not in MEDIOS_PAGO:
+                medio_default = "efectivo"
+        cobros_norm = _normalizar_cobros(cobros, medio_default)
+        if not cobros_norm:
+            raise ValueError("Registrá al menos un cobro para la venta")
+        suma_cobros = round(sum(c["monto"] for c in cobros_norm), 2)
+        if abs(suma_cobros - total) > 0.01:
+            raise ValueError(
+                f"Los cobros suman ${suma_cobros:,.2f} y el total es ${total:,.2f}"
+            )
+        medios = {c["medio_pago"] for c in cobros_norm}
+        medio_venta = next(iter(medios)) if len(medios) == 1 else "mixto"
+
+    if warnings and not forzar_stock:
+        raise RequiereConfirmacionStock(warnings)
+
+    pedido = Pedido(
+        numero=numero_service.siguiente_numero(db, Pedido, prefijo="P"),
+        cliente_id=cliente.id,
+        sucursal_id=reparto.sucursal_id,
+        preventista_id=preventista_id,
+        lista_precio_id=lista_precio_id,
+        origen="AUTOVENTA",
+        estado="CONFIRMADO",
+        condicion_pago=condicion,
+        fecha_pedido=datetime.now(timezone.utc),
+        lat_captura=lat,
+        lng_captura=lng,
+        idempotency_key=clave,
+    )
+    db.add(pedido)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        existente = db.query(Pedido).filter(Pedido.idempotency_key == clave).first() if clave else None
+        if existente is not None and existente.venta_id:
+            venta_existente = db.query(Venta).filter(Venta.id == existente.venta_id).first()
+            if venta_existente is not None:
+                return _resultado_existente(db, existente, venta_existente)
+        raise ValueError("No se pudo registrar la venta; reintentá")
+
+    for r in resueltos:
+        db.add(PedidoItem(
+            pedido_id=pedido.id,
+            producto_id=r["producto"].id,
+            unidad_pedido=r["unidad"],
+            cantidad=r["cantidad"],
+            precio_unitario=r["precio"],
+            descuento=0.0,
+            subtotal=r["subtotal"],
+            es_bonificacion=False,
+            cantidad_entregada=r["cantidad"],
+        ))
+
+    pedido.subtotal = total
+    pedido.descuento = 0.0
+    pedido.total = total
+
+    # crear_venta comitea -> commitea también el pedido y sus items.
+    venta = venta_service.crear_venta(
+        db,
+        usuario_id=preventista_id or 1,
+        cliente_id=cliente.id,
+        sucursal_id=reparto.sucursal_id,
+        notas=f"Autoventa - Pedido {pedido.numero}",
+    )
+
+    for r in resueltos:
+        venta_service.agregar_item(
+            db, venta, r["producto"].id, r["cantidad"],
+            precio_unitario=r["precio"],
+            unidad_pedido=r["unidad"],
+        )
+
+    venta = venta_service.confirmar_venta(
+        db, venta,
+        medio_pago=medio_venta,
+        usuario_id=preventista_id or 1,
+        verificar_caja=False,
+        registrar_caja=False,
+        emitir_afip=False,
+        verificar_credito=False,
+    )
+
+    pedido.venta_id = venta.id
+    pedido.estado = "ENTREGADO"
+    pedido.fecha_entrega = datetime.now(timezone.utc)
+    db.commit()
+
+    for cobro in cobros_norm:
+        caja_reparto_service.registrar_cobro(
+            db, reparto, cobro["medio_pago"], cobro["monto"]
+        )
+
+    try:
+        comprobante_service.generar_boleta(db, pedido)
+    except Exception as e:
+        logger.warning(f"No se pudo generar la boleta del pedido {pedido.numero}: {e}")
+
+    db.refresh(pedido)
+    db.refresh(venta)
+
+    return {
+        "venta": {"id": venta.id, "numero": venta.numero, "total": float(venta.total)},
+        "pedido": {"id": pedido.id, "numero": pedido.numero},
+        "ticket": _datos_ticket(db, venta, pedido),
+        "warnings": warnings,
+    }
+
+
+def datos_ticket(db: Session, venta_id: int) -> dict:
+    """Devuelve la data estructurada del ticket para impresión ESC/POS."""
+    venta = db.query(Venta).filter(Venta.id == venta_id).first()
+    if venta is None:
+        raise ValueError("Venta no encontrada")
+    pedido = db.query(Pedido).filter(Pedido.venta_id == venta.id).first()
+    return _datos_ticket(db, venta, pedido)
+
+
+def _datos_ticket(db: Session, venta: Venta, pedido: Optional[Pedido]) -> dict:
+    cliente = db.query(Cliente).filter(Cliente.id == venta.cliente_id).first() if venta.cliente_id else None
+
+    items_ticket = []
+    for vi in venta.items:
+        producto = db.query(Producto).filter(Producto.id == vi.producto_id).first()
+        items_ticket.append({
+            "nombre": producto.nombre if producto else "Producto",
+            "cantidad": float(vi.cantidad),
+            "unidad": vi.unidad_pedido or "unidad",
+            "unidades_por_bulto": float(vi.unidades_por_bulto) if vi.unidades_por_bulto else None,
+            "precio_unitario": float(vi.precio_unitario),
+            "subtotal": float(vi.subtotal),
+        })
+
+    from app.config import settings
+    from app.services import config_service
+
+    return {
+        "negocio_nombre": (
+            config_service.get_config(db, "empresa_nombre") or settings.APP_TITLE
+        ),
+        "negocio_direccion": config_service.get_config(db, "empresa_domicilio") or "",
+        "negocio_telefono": (
+            config_service.get_config(db, "empresa_telefono")
+            or config_service.get_config(db, "telefono")
+            or ""
+        ),
+        "fecha": _iso_local(venta.fecha),
+        "venta_numero": venta.numero,
+        "pedido_numero": pedido.numero if pedido else "",
+        "cliente_nombre": cliente.nombre if cliente else "Consumidor Final",
+        "cliente_codigo": getattr(cliente, "codigo_cliente", None) if cliente else None,
+        "items": items_ticket,
+        "subtotal": float(venta.subtotal),
+        "descuento": float(venta.descuento or 0),
+        "total": float(venta.total),
+        "medio_pago": venta.medio_pago or "efectivo",
+    }
+
+
+def _ruta_dict(db: Session, reparto: Reparto) -> dict:
+    caja = caja_reparto_service.resumen(db, reparto)
+    return {
+        "reparto_id": reparto.id,
+        "estado": reparto.estado,
+        "fecha": reparto.fecha.isoformat() if reparto.fecha else None,
+        "caja": caja,
+    }

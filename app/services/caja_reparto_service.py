@@ -15,13 +15,14 @@ from app.services import caja_service
 ESTADOS_ENTREGA_FINALES = ("ENTREGADO", "PARCIAL", "RECHAZADO", "REPROGRAMADO")
 
 
-def asegurar_abierta(db: Session, reparto: Reparto) -> CajaReparto:
+def asegurar_abierta(db: Session, reparto: Reparto, monto_inicial: float = 0.0) -> CajaReparto:
     caja = db.query(CajaReparto).filter(CajaReparto.reparto_id == reparto.id).first()
     if caja is None:
         caja = CajaReparto(
             reparto_id=reparto.id,
             repartidor_id=reparto.repartidor_id,
             estado="ABIERTA",
+            monto_inicial=round(float(monto_inicial or 0), 2),
             totales_por_medio={},
         )
         db.add(caja)
@@ -52,6 +53,7 @@ def resumen(db: Session, reparto: Reparto) -> dict:
     return {
         "reparto_id": reparto.id,
         "estado": caja.estado if caja else "SIN_CAJA",
+        "monto_inicial": float(caja.monto_inicial or 0) if caja else 0.0,
         "totales_por_medio": totales,
         "total": round(sum(float(v or 0) for v in totales.values()), 2),
         "cerrado_at": caja.cerrado_at.isoformat() if caja and caja.cerrado_at else None,
