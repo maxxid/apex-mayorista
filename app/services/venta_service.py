@@ -13,10 +13,11 @@ from typing import Optional, List, Tuple
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 from app.models.venta import Venta, VentaItem, VentaItemLote
+from app.models.movimiento_stock import MovimientoStock
 from app.models.producto import Producto
 from app.models.cliente import Cliente
 from app.models.movimiento_caja import MovimientoCaja
-from app.services import stock_service, caja_service, oferta_service, lote_service, recarga_service
+from app.services import caja_service, oferta_service, lote_service, recarga_service
 
 
 def generar_numero(db: Session, prefijo: str = "V") -> str:
@@ -48,6 +49,35 @@ def _cantidad_base(item: VentaItem, producto: Optional[Producto] = None) -> floa
             factor = producto.unidades_por_bulto
         cantidad *= float(factor or 1)
     return cantidad
+
+
+def _registrar_movimiento_stock(
+    db: Session,
+    *,
+    producto_id: int,
+    lote_id: Optional[int],
+    tipo: str,
+    cantidad: float,
+    stock_anterior: float,
+    stock_resultante: float,
+    usuario_id: int,
+    referencia_tipo: str,
+    referencia_id: int,
+    notas: Optional[str] = None,
+):
+    """Asienta el movimiento sin tocar el stock: el llamador ya lo actualizó."""
+    db.add(MovimientoStock(
+        producto_id=producto_id,
+        lote_id=lote_id,
+        tipo=tipo,
+        cantidad=cantidad,
+        stock_anterior=stock_anterior,
+        stock_resultante=stock_resultante,
+        usuario_id=usuario_id,
+        referencia_tipo=referencia_tipo,
+        referencia_id=referencia_id,
+        notas=notas,
+    ))
 
 
 def crear_venta(
@@ -235,6 +265,7 @@ def confirmar_venta(
         if producto is not None and producto.controla_stock is False:
             continue
 
+        stock_anterior = float(producto.stock_actual or 0) if producto is not None else 0.0
         cantidad_a_descontar = _cantidad_base(item, producto)
         consumos, deficit = lote_service.descontar_fefo_detallado(
             db, item.producto_id, cantidad_a_descontar
@@ -250,15 +281,21 @@ def confirmar_venta(
             producto.flag_revision_stock = True
             producto.deficit_stock = (producto.deficit_stock or 0) + deficit
 
-        stock_service.ajustar_stock(
+        # descontar_fefo_detallado ya recalculó el stock desde los lotes; volver
+        # a descontar acá duplicaba la salida. Se usa el maestro como referencia.
+        if producto is not None:
+            producto.stock_actual = round(stock_anterior - cantidad_a_descontar, 6)
+        _registrar_movimiento_stock(
             db,
             producto_id=item.producto_id,
-            cantidad=-cantidad_a_descontar,
+            lote_id=consumos[0][0] if consumos else None,
             tipo="salida",
+            cantidad=cantidad_a_descontar,
+            stock_anterior=stock_anterior,
+            stock_resultante=float(producto.stock_actual or 0) if producto is not None else 0.0,
             usuario_id=uid,
             referencia_tipo="venta",
             referencia_id=venta.id,
-            permitir_negativo=True,
             notas=f"Déficit de lote: {deficit}" if deficit > 0 else None,
         )
 
@@ -357,17 +394,25 @@ def anular_venta(
             continue
 
         cantidad_vendida = _cantidad_base(item, producto)
+        stock_anterior = float(producto.stock_actual or 0) if producto is not None else 0.0
         reingresado = 0.0
         for consumo in item.lote_consumos:
             lote_service.reingresar_en_lote(
                 db, item.producto_id, consumo.lote_id, consumo.cantidad
             )
             reingresado += consumo.cantidad or 0
-        stock_service.ajustar_stock(
+        # reingresar_en_lote ya recalculó el stock desde los lotes; no se suma
+        # otra vez para no duplicar la entrada.
+        if producto is not None:
+            producto.stock_actual = round(stock_anterior + cantidad_vendida, 6)
+        _registrar_movimiento_stock(
             db,
             producto_id=item.producto_id,
-            cantidad=cantidad_vendida,
+            lote_id=item.lote_consumos[0].lote_id if item.lote_consumos else None,
             tipo="entrada",
+            cantidad=cantidad_vendida,
+            stock_anterior=stock_anterior,
+            stock_resultante=float(producto.stock_actual or 0) if producto is not None else 0.0,
             usuario_id=uid,
             referencia_tipo="venta_anulada",
             referencia_id=venta.id,
