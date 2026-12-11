@@ -1,0 +1,778 @@
+<script setup>
+import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { useRouter } from 'vue-router'
+import { useAutoventaStore } from '@/stores/autoventa'
+import { useToastStore } from '@/stores/toasts'
+import { useBluetoothPrinter, medioLabel } from '@/composables/useBluetoothPrinter'
+import { formatCurrency as fc, formatCurrencyShort } from '@/composables/useUtils'
+import ClientBar from '@/components/autoventa/ClientBar.vue'
+import ClientPickerSheet from '@/components/autoventa/ClientPickerSheet.vue'
+import ProductCard from '@/components/autoventa/ProductCard.vue'
+import CartSheet from '@/components/autoventa/CartSheet.vue'
+import PrinterSheet from '@/components/autoventa/PrinterSheet.vue'
+import TicketPreview from '@/components/autoventa/TicketPreview.vue'
+import SaleSuccessSheet from '@/components/autoventa/SaleSuccessSheet.vue'
+import CajaSheet from '@/components/autoventa/CajaSheet.vue'
+import RouteModal from '@/components/autoventa/RouteModal.vue'
+import FilterSortSheet from '@/components/autoventa/FilterSortSheet.vue'
+
+const router = useRouter()
+const store = useAutoventaStore()
+const toast = useToastStore()
+const printer = useBluetoothPrinter()
+
+// ── Conectividad ──────────────────────────────────────────────────────────
+const online = ref(navigator.onLine)
+const onOnline = () => { online.value = true }
+const onOffline = () => { online.value = false }
+onMounted(() => {
+  window.addEventListener('online', onOnline)
+  window.addEventListener('offline', onOffline)
+})
+onUnmounted(() => {
+  window.removeEventListener('online', onOnline)
+  window.removeEventListener('offline', onOffline)
+})
+
+// ── Sheets / modales ─────────────────────────────────────────────────────
+const showCliente = ref(false)
+const showCarrito = ref(false)
+const showImpresora = ref(false)
+const showTicket = ref(false)
+const showFiltros = ref(false)
+const showCaja = ref(false)
+const showExito = ref(false)
+const showStockConfirm = ref(false)
+const showReintentar = ref(false)
+const menuAbierto = ref(false)
+
+const warningsStock = ref([])
+const errorVentaMsg = ref('')
+const imprimiendo = ref(false)
+const iniciandoRuta = ref(false)
+
+// Último pago confirmado, para el reintento tras 409 o timeout.
+const ultimoPago = ref(null)
+
+// Datos de la pantalla de éxito.
+const exito = computed(() => {
+  const res = store.resultadoVenta
+  if (!res) return null
+  const total = Number(res.venta?.total) || 0
+  const pagaCon = ultimoPago.value?.pagaCon
+  const vuelto = pagaCon != null && pagaCon > total
+    ? Math.round((pagaCon - total) * 100) / 100
+    : null
+  return {
+    res,
+    medio: medioLabel(res.ticket?.medio_pago),
+    pagaCon: pagaCon != null && pagaCon > total ? pagaCon : null,
+    vuelto,
+  }
+})
+
+const impresoraUI = computed(() => ({
+  enabled: printer.enabled.value,
+  connected: printer.connected.value,
+  connecting: printer.connecting.value,
+}))
+
+const pendientesCount = computed(() => printer.pendientes.value.length)
+
+// ── Catálogo: rail + lista ───────────────────────────────────────────────
+const categorias = computed(() => {
+  const counts = new Map()
+  for (const p of store.catalogo) {
+    const key = (p.categoria_nombre || 'Otros').trim()
+    counts.set(key, (counts.get(key) || 0) + 1)
+  }
+  return [...counts.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([nombre, n]) => ({ nombre, n }))
+})
+
+const rail = computed(() => {
+  const items = [{ key: 'todo', label: 'Todo' }]
+  if (store.habituales.length) items.push({ key: 'habituales', label: 'Habituales' })
+  for (const c of categorias.value) items.push({ key: c.nombre, label: c.nombre, n: c.n })
+  return items
+})
+
+const lista = computed(() => {
+  let base
+  if (store.categoriaActiva === 'habituales') {
+    base = store.habituales.map(h => ({
+      id: h.producto_id,
+      nombre: h.producto_nombre,
+      marca: h.marca,
+      categoria_nombre: h.rubro,
+      unidades_por_bulto: h.unidades_por_bulto,
+      precio_unidad: h.precio_unidad,
+      precio_bulto: h.precio_bulto,
+      disponible: h.disponible,
+      controla_stock: h.disponible != null,
+    }))
+  } else if (store.categoriaActiva === 'todo') {
+    base = store.catalogo
+  } else {
+    base = store.catalogo.filter(p => (p.categoria_nombre || 'Otros') === store.categoriaActiva)
+  }
+
+  if (store.filtros.soloStock) {
+    base = base.filter(p => p.controla_stock === false || (Number(p.disponible) || 0) > 0)
+  }
+  if (store.filtros.stockBajo) {
+    base = base.filter(p => p.controla_stock !== false && (Number(p.disponible) || 0) > 0 && (Number(p.disponible) || 0) <= 10)
+  }
+  if (store.filtros.marca) {
+    base = base.filter(p => (p.marca || '') === store.filtros.marca)
+  }
+
+  const q = store.busqueda.trim().toLowerCase()
+  if (q) {
+    base = base.filter(p =>
+      [p.nombre, p.marca, p.codigo_barras, p.sku].some(v => String(v || '').toLowerCase().includes(q))
+    )
+  }
+
+  const orden = store.orden
+  if (orden === 'nombre_desc') base = [...base].sort((a, b) => String(b.nombre).localeCompare(String(a.nombre)))
+  else if (orden === 'precio_asc') base = [...base].sort((a, b) => (a.precio_unidad || 0) - (b.precio_unidad || 0))
+  else if (orden === 'precio_desc') base = [...base].sort((a, b) => (b.precio_unidad || 0) - (a.precio_unidad || 0))
+  else if (orden === 'stock_desc') base = [...base].sort((a, b) => (Number(b.disponible) ?? -1) - (Number(a.disponible) ?? -1))
+  else base = [...base].sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)))
+
+  return base
+})
+
+function dotColor(nombre) {
+  const colores = ['bg-brand-500', 'bg-emerald-500', 'bg-amber-500', 'bg-sky-500', 'bg-rose-500', 'bg-violet-500', 'bg-teal-500', 'bg-orange-500']
+  let hash = 0
+  for (const ch of String(nombre)) hash = (hash * 31 + ch.codePointAt(0)) % 997
+  return colores[hash % colores.length]
+}
+
+// ── Acciones ─────────────────────────────────────────────────────────────
+onMounted(async () => {
+  await store.cargarRuta()
+})
+
+function volver() {
+  router.push('/dashboard')
+}
+
+async function onIniciarRuta(monto) {
+  iniciandoRuta.value = true
+  try {
+    await store.iniciarRuta(monto)
+    toast.success('Ruta iniciada')
+  } catch (e) {
+    toast.error(e?.message || 'No se pudo iniciar la ruta')
+  } finally {
+    iniciandoRuta.value = false
+  }
+}
+
+async function onSeleccionarCliente(c) {
+  await store.seleccionarCliente(c)
+}
+
+function onSet(prod, { unidad, cantidad }) {
+  store.setCantidad(prod, unidad, cantidad)
+}
+
+function limpiarBusqueda() {
+  store.busqueda = ''
+}
+
+function irAlCarrito() {
+  if (!store.cliente || !store.carrito.length) return
+  showCarrito.value = true
+}
+
+function capturarCoords() {
+  return new Promise(resolve => {
+    if (!navigator.geolocation) return resolve({ lat: null, lng: null })
+    const timeout = setTimeout(() => resolve({ lat: null, lng: null }), 5000)
+    navigator.geolocation.getCurrentPosition(
+      pos => { clearTimeout(timeout); resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }) },
+      () => { clearTimeout(timeout); resolve({ lat: null, lng: null }) },
+      { timeout: 4500, maximumAge: 60000 }
+    )
+  })
+}
+
+async function onConfirmarVenta({ condicion_pago, cobros, pagaCon }) {
+  ultimoPago.value = { condicion_pago, cobros, pagaCon }
+  store.ventaEnCurso = true
+  const coords = await capturarCoords()
+  try {
+    await store.confirmarVenta({ condicion_pago, cobros, lat: coords.lat, lng: coords.lng })
+    showCarrito.value = false
+    showExito.value = true
+    autoImprimir()
+  } catch (e) {
+    if (e?.status === 409 && e.data?.detail?.requiere_confirmacion) {
+      warningsStock.value = e.data.detail.warnings || []
+      showStockConfirm.value = true
+    } else if (e?.status === 0 || e?.red) {
+      errorVentaMsg.value = 'No sabemos si la venta se registró: se perdió la conexión con el servidor.'
+      showReintentar.value = true
+    } else {
+      toast.error(e?.message || 'No se pudo registrar la venta')
+    }
+  } finally {
+    store.ventaEnCurso = false
+  }
+}
+
+async function confirmarIgual() {
+  showStockConfirm.value = false
+  if (!ultimoPago.value) return
+  store.ventaEnCurso = true
+  try {
+    await store.confirmarVenta({
+      condicion_pago: ultimoPago.value.condicion_pago,
+      cobros: ultimoPago.value.cobros,
+      forzar_stock: true,
+    })
+    showCarrito.value = false
+    showExito.value = true
+    autoImprimir()
+  } catch (e) {
+    if (e?.status === 0 || e?.red) {
+      errorVentaMsg.value = 'No sabemos si la venta se registró: se perdió la conexión con el servidor.'
+      showReintentar.value = true
+    } else {
+      toast.error(e?.message || 'No se pudo registrar la venta')
+    }
+  } finally {
+    store.ventaEnCurso = false
+  }
+}
+
+function volverDelStock() {
+  showStockConfirm.value = false
+  store.cancelarIntento()
+  showCarrito.value = true
+}
+
+async function reintentarVenta() {
+  showReintentar.value = false
+  if (!ultimoPago.value) return
+  store.ventaEnCurso = true
+  try {
+    await store.confirmarVenta({
+      condicion_pago: ultimoPago.value.condicion_pago,
+      cobros: ultimoPago.value.cobros,
+    })
+    showCarrito.value = false
+    showExito.value = true
+    autoImprimir()
+  } catch (e) {
+    if (e?.status === 409 && e.data?.detail?.requiere_confirmacion) {
+      warningsStock.value = e.data.detail.warnings || []
+      showStockConfirm.value = true
+    } else if (e?.status === 0 || e?.red) {
+      errorVentaMsg.value = 'Sigue sin haber conexión. La venta podría estar registrada; probá de nuevo más tarde.'
+      showReintentar.value = true
+    } else {
+      toast.error(e?.message || 'No se pudo registrar la venta')
+    }
+  } finally {
+    store.ventaEnCurso = false
+  }
+}
+
+function cancelarReintento() {
+  showReintentar.value = false
+  store.cancelarIntento()
+}
+
+function nuevaVenta() {
+  showExito.value = false
+  showTicket.value = false
+  store.limpiarResultado()
+  store.limpiarCliente()
+  ultimoPago.value = null
+  window.scrollTo({ top: 0 })
+}
+
+// ── Impresión ────────────────────────────────────────────────────────────
+function ticketParaImprimir() {
+  const ticket = store.resultadoVenta?.ticket
+  const ventaId = store.resultadoVenta?.venta?.id
+  if (!ticket || !ventaId) return null
+  const pagaCon = exito.value?.pagaCon
+  return { data: { ...ticket, ...(pagaCon != null ? { paga_con: pagaCon } : {}) }, ventaId }
+}
+
+async function _enviarImpresion(t, ventaId) {
+  await printer.printTicket(t)
+  printer.dequeue(ventaId)
+  toast.success('Ticket enviado a la impresora')
+}
+
+async function autoImprimir() {
+  if (!printer.enabled.value) return
+  const t = ticketParaImprimir()
+  if (!t) return
+  imprimiendo.value = true
+  try {
+    if (printer.connected.value) {
+      await _enviarImpresion(t.data, t.ventaId)
+    } else {
+      const ok = await printer.reconectar()
+      if (ok) {
+        await _enviarImpresion(t.data, t.ventaId)
+      } else {
+        printer.enqueue(t.ventaId, t.data)
+        toast.info('Impresora no conectada: el ticket quedó en cola')
+      }
+    }
+  } catch (e) {
+    printer.enqueue(t.ventaId, t.data)
+    toast.error(`No se pudo imprimir: ${e?.message || 'error'}. Quedó en cola.`)
+  } finally {
+    imprimiendo.value = false
+  }
+}
+
+async function imprimirManual() {
+  const t = ticketParaImprimir()
+  if (!t) return
+  imprimiendo.value = true
+  try {
+    if (!printer.connected.value) await printer.connect()
+    await _enviarImpresion(t.data, t.ventaId)
+    return true
+  } catch (e) {
+    printer.enqueue(t.ventaId, t.data)
+    toast.error(`No se pudo imprimir: ${e?.message || 'error'}. Quedó en cola.`)
+    return false
+  } finally {
+    imprimiendo.value = false
+  }
+}
+
+async function imprimirDespues() {
+  const t = ticketParaImprimir()
+  if (t) {
+    printer.enqueue(t.ventaId, t.data)
+    toast.info(`Ticket en cola (${pendientesCount.value} pendiente(s))`)
+  }
+}
+
+async function onImprimirPendientes() {
+  const resultados = await printer.printPending()
+  const ok = resultados.filter(r => r.ok).length
+  const fail = resultados.filter(r => !r.ok).length
+  if (ok) toast.success(`${ok} ticket(s) impreso(s)`)
+  if (fail) toast.warning(`${fail} quedó sin imprimir`)
+}
+
+function cerrarSesionMenu() {
+  menuAbierto.value = false
+}
+</script>
+
+<template>
+  <div class="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
+    <!-- ═══ HEADER ═══ -->
+    <header class="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 pt-[env(safe-area-inset-top)] shadow-sm">
+      <div class="max-w-3xl mx-auto w-full px-3">
+        <div class="h-14 flex items-center gap-2">
+          <button
+            type="button"
+            aria-label="Volver al panel"
+            class="w-9 h-9 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 shrink-0"
+            @click="volver"
+          >
+            <i class="fa-solid fa-arrow-left"></i>
+          </button>
+          <h1 class="font-display font-bold text-base truncate">Autoventa</h1>
+
+          <!-- Caja -->
+          <button
+            v-if="store.ruta"
+            type="button"
+            class="shrink-0 flex items-center gap-1 px-2 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+            title="Caja de la ruta"
+            @click="showCaja = true"
+          >
+            <i class="fa-solid fa-vault text-[11px]"></i>
+            <span class="text-[11px] font-mono-data font-bold">{{ formatCurrencyShort(store.ruta.caja?.total || 0) }}</span>
+          </button>
+
+          <div class="ml-auto flex items-center gap-1 shrink-0">
+            <!-- Impresora -->
+            <button
+              type="button"
+              aria-label="Impresora Bluetooth"
+              class="relative w-9 h-9 rounded-lg flex items-center justify-center transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+              :class="printer.connected.value
+                ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/30'
+                : printer.enabled.value ? 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/30' : 'text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'"
+              @click="showImpresora = true"
+            >
+              <i class="fa-solid fa-print"></i>
+              <span
+                v-if="pendientesCount > 0"
+                class="absolute -top-0.5 -right-0.5 min-w-[1rem] h-4 px-0.5 flex items-center justify-center rounded-full bg-amber-500 text-white text-[9px] font-bold"
+              >{{ pendientesCount }}</span>
+            </button>
+
+            <!-- Carrito -->
+            <button
+              type="button"
+              aria-label="Abrir carrito"
+              class="relative w-9 h-9 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 disabled:opacity-40"
+              :disabled="!store.cliente"
+              @click="showCarrito = true"
+            >
+              <i class="fa-solid fa-cart-shopping"></i>
+              <span
+                v-if="store.itemsCount > 0"
+                class="absolute -top-0.5 -right-0.5 min-w-[1rem] h-4 px-0.5 flex items-center justify-center rounded-full bg-brand-600 text-white text-[9px] font-bold"
+              >{{ store.itemsCount }}</span>
+            </button>
+
+            <!-- Menú -->
+            <div class="relative">
+              <button
+                type="button"
+                aria-label="Más opciones"
+                class="w-9 h-9 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+                @click="menuAbierto = !menuAbierto"
+              >
+                <i class="fa-solid fa-ellipsis-vertical"></i>
+              </button>
+              <div
+                v-if="menuAbierto"
+                class="fixed inset-0 z-30"
+                @click="cerrarSesionMenu"
+              ></div>
+              <div
+                v-if="menuAbierto"
+                class="absolute right-0 top-10 z-40 w-56 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl py-1 overflow-hidden"
+              >
+                <button
+                  type="button"
+                  class="w-full text-left px-3 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5"
+                  @click="showCaja = true; cerrarSesionMenu()"
+                >
+                  <i class="fa-solid fa-vault text-slate-400 w-4"></i> Caja de la ruta
+                </button>
+                <button
+                  type="button"
+                  class="w-full text-left px-3 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5"
+                  @click="showCliente = true; cerrarSesionMenu()"
+                >
+                  <i class="fa-solid fa-user text-slate-400 w-4"></i> Cambiar cliente
+                </button>
+                <button
+                  type="button"
+                  class="w-full text-left px-3 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 disabled:opacity-40"
+                  :disabled="!pendientesCount"
+                  @click="onImprimirPendientes(); cerrarSesionMenu()"
+                >
+                  <i class="fa-solid fa-clock-rotate-left text-slate-400 w-4"></i>
+                  Imprimir pendientes
+                  <span v-if="pendientesCount" class="ml-auto text-[10px] font-mono-data bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 rounded px-1">{{ pendientesCount }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="w-full text-left px-3 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5"
+                  @click="showImpresora = true; cerrarSesionMenu()"
+                >
+                  <i class="fa-solid fa-bluetooth text-slate-400 w-4"></i> Impresora
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Buscador -->
+        <div class="pb-2">
+          <div class="relative">
+            <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
+            <input
+              v-model="store.busqueda"
+              type="text"
+              enterkeyhint="search"
+              autocomplete="off"
+              placeholder="Buscar producto, marca o código"
+              class="w-full pl-10 pr-10 py-3 text-sm rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:border-brand-500 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-brand-500/30 transition-colors"
+            />
+            <button
+              v-if="store.busqueda"
+              type="button"
+              aria-label="Limpiar búsqueda"
+              class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-700 transition-colors"
+              @click="limpiarBusqueda"
+            ><i class="fa-solid fa-xmark"></i></button>
+          </div>
+        </div>
+
+        <!-- Cliente (siempre visible) -->
+        <div class="pb-2">
+          <ClientBar :cliente="store.cliente" @elegir="showCliente = true" />
+        </div>
+
+        <!-- Offline -->
+        <p v-if="!online" class="pb-2">
+          <span class="block text-[10px] font-bold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-xl px-2 py-1.5 text-center">
+            <i class="fa-solid fa-wifi-slash mr-1"></i> Sin conexión: no se pueden registrar ventas
+          </span>
+        </p>
+      </div>
+    </header>
+
+    <!-- ═══ CONTENIDO ═══ -->
+    <main class="flex-1 max-w-3xl mx-auto w-full px-3 pt-3 pb-36">
+      <!-- Sin ruta: estado bloqueado -->
+      <div v-if="!store.ruta && !store.cargandoRuta" class="text-center py-16 space-y-3">
+        <span class="w-16 h-16 mx-auto rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-2xl">🚐</span>
+        <p class="text-sm font-bold text-slate-700 dark:text-slate-200">No hay ruta activa</p>
+        <p class="text-xs text-slate-400">Iniciá la ruta del día para poder vender.</p>
+      </div>
+
+      <template v-else>
+        <!-- Rail de categorías -->
+        <div class="-mx-3 px-3 mb-2">
+          <div class="flex gap-1.5 overflow-x-auto pb-1 snap-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <button
+              v-for="item in rail"
+              :key="item.key"
+              type="button"
+              class="shrink-0 snap-start flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs font-bold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+              :class="store.categoriaActiva === item.key
+                ? 'bg-brand-600 border-brand-600 text-white shadow-sm'
+                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-brand-300 dark:hover:border-brand-700'"
+              @click="store.categoriaActiva = item.key"
+            >
+              <span
+                v-if="item.key !== 'todo' && item.key !== 'habituales'"
+                class="w-2 h-2 rounded-full"
+                :class="store.categoriaActiva === item.key ? 'bg-white/70' : dotColor(item.key)"
+              ></span>
+              <i v-else-if="item.key === 'habituales'" class="fa-solid fa-fire text-[10px]"></i>
+              {{ item.label }}
+              <span v-if="item.n" class="text-[9px] font-mono-data opacity-70">{{ item.n }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Barra de filtros -->
+        <div class="flex items-center gap-2 mb-3">
+          <button
+            type="button"
+            class="flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+            :class="store.hayFiltros
+              ? 'border-brand-500 bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300'
+              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-brand-300'"
+            @click="showFiltros = true"
+          >
+            <i class="fa-solid fa-sliders text-[11px]"></i>
+            Filtrar y ordenar
+            <span v-if="store.hayFiltros" class="w-1.5 h-1.5 rounded-full bg-brand-500"></span>
+          </button>
+          <span class="text-[11px] text-slate-400 ml-auto font-mono-data">{{ lista.length }} prod.</span>
+        </div>
+
+        <!-- Estados -->
+        <div v-if="!store.cliente" class="text-center py-16 space-y-3">
+          <span class="w-16 h-16 mx-auto rounded-full bg-brand-50 dark:bg-brand-900/30 text-brand-500 flex items-center justify-center text-2xl">👤</span>
+          <p class="text-sm font-bold text-slate-700 dark:text-slate-200">Elegí un cliente</p>
+          <p class="text-xs text-slate-400 max-w-xs mx-auto">Los precios y el stock se muestran según la lista del cliente.</p>
+          <button
+            type="button"
+            class="mt-1 px-5 py-2.5 rounded-xl bg-brand-600 text-white text-xs font-bold hover:bg-brand-700 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
+            @click="showCliente = true"
+          >Elegir cliente</button>
+        </div>
+
+        <div v-else-if="store.cargandoCatalogo" class="grid grid-cols-2 gap-2">
+          <div v-for="i in 6" :key="i" class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <div class="aspect-square bg-slate-200/70 dark:bg-slate-800 animate-pulse"></div>
+            <div class="p-2 space-y-1.5">
+              <div class="h-3 rounded bg-slate-200/70 dark:bg-slate-800 animate-pulse"></div>
+              <div class="h-3 w-2/3 rounded bg-slate-200/70 dark:bg-slate-800 animate-pulse"></div>
+            </div>
+          </div>
+        </div>
+
+        <template v-else>
+          <div v-if="lista.length" class="grid grid-cols-2 gap-2">
+            <ProductCard
+              v-for="p in lista"
+              :key="p.id"
+              :producto="p"
+              :cantidad-unidad="store.cantidadDe(p.id, 'unidad')"
+              :cantidad-bulto="store.cantidadDe(p.id, 'bulto')"
+              @set="onSet(p, $event)"
+            />
+          </div>
+          <div v-else class="text-center py-16 space-y-3">
+            <span class="w-16 h-16 mx-auto rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-2xl">🔍</span>
+            <p class="text-sm font-bold text-slate-700 dark:text-slate-200">Sin resultados</p>
+            <p class="text-xs text-slate-400">Probá con otro término o limpiá los filtros.</p>
+            <button
+              type="button"
+              class="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+              @click="limpiarBusqueda(); store.categoriaActiva = 'todo'; store.filtros.soloStock = false; store.filtros.stockBajo = false; store.filtros.marca = ''"
+            >Limpiar</button>
+          </div>
+        </template>
+      </template>
+    </main>
+
+    <!-- ═══ BARRA INFERIOR ═══ -->
+    <div
+      v-if="store.cliente && store.ruta"
+      class="fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-t border-slate-200 dark:border-slate-800 px-3 py-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))]"
+    >
+      <div class="max-w-3xl mx-auto w-full flex items-center gap-3">
+        <button
+          type="button"
+          class="min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 rounded-lg"
+          @click="irAlCarrito"
+        >
+          <span class="block text-[10px] font-bold uppercase tracking-wide text-slate-400">
+            <i class="fa-solid fa-cart-shopping mr-1"></i>{{ store.itemsCount }} ítem(s)
+          </span>
+          <span class="block text-lg font-mono-data font-bold text-slate-900 dark:text-white leading-tight">{{ fc(store.subtotal) }}</span>
+        </button>
+        <button
+          type="button"
+          class="shrink-0 px-5 py-3 rounded-2xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 active:bg-emerald-800 transition-colors disabled:opacity-40 outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 flex items-center gap-2"
+          :disabled="!store.carrito.length"
+          @click="irAlCarrito"
+        >
+          Continuar
+          <i class="fa-solid fa-arrow-right text-xs"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- ═══ MODALES ═══ -->
+    <RouteModal
+      :open="!store.ruta && !store.cargandoRuta"
+      :cargando="iniciandoRuta"
+      @iniciar="onIniciarRuta"
+    />
+
+    <ClientPickerSheet
+      :open="showCliente"
+      @close="showCliente = false"
+      @seleccionar="onSeleccionarCliente"
+    />
+
+    <FilterSortSheet :open="showFiltros" @close="showFiltros = false" />
+
+    <CartSheet
+      :open="showCarrito"
+      :online="online"
+      @close="showCarrito = false"
+      @confirmar="onConfirmarVenta"
+      @elegir-cliente="showCliente = true"
+    />
+
+    <PrinterSheet :open="showImpresora" @close="showImpresora = false" />
+
+    <CajaSheet :open="showCaja" @close="showCaja = false" @cerrada="showCaja = false" />
+
+    <TicketPreview
+      :open="showTicket"
+      :ticket="store.resultadoVenta?.ticket || null"
+      @close="showTicket = false"
+      @imprimir="imprimirManual"
+    />
+
+    <SaleSuccessSheet
+      :open="showExito"
+      :resultado="store.resultadoVenta"
+      :medio-label="exito?.medio || ''"
+      :paga-con="exito?.pagaCon ?? null"
+      :vuelto="exito?.vuelto ?? null"
+      :imprimiendo="imprimiendo"
+      :impresora="impresoraUI"
+      :pendientes="pendientesCount"
+      @nueva="nuevaVenta"
+      @imprimir="imprimirManual"
+      @ver-ticket="showTicket = true"
+      @despues="imprimirDespues"
+      @imprimir-pendientes="onImprimirPendientes"
+    />
+
+    <!-- 409: confirmar venta con faltante -->
+    <Teleport to="body">
+      <Transition
+        enter-active-class="transition duration-200 ease-out"
+        enter-from-class="opacity-0"
+        leave-active-class="transition duration-150 ease-in"
+        leave-to-class="opacity-0"
+      >
+        <div v-if="showStockConfirm" class="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div class="w-full max-w-sm bg-white dark:bg-slate-900 rounded-3xl shadow-2xl p-5 space-y-3">
+            <div class="flex items-center gap-2.5">
+              <span class="w-10 h-10 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+              </span>
+              <h2 class="font-display font-bold text-base">Stock insuficiente</h2>
+            </div>
+            <ul class="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-2xl p-3 space-y-1 list-disc list-inside">
+              <li v-for="(w, i) in warningsStock" :key="i">{{ w }}</li>
+            </ul>
+            <div class="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                class="py-3 rounded-2xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-sm font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                @click="volverDelStock"
+              >Volver</button>
+              <button
+                type="button"
+                class="py-3 rounded-2xl bg-amber-500 text-white text-sm font-bold hover:bg-amber-600 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-amber-500/50"
+                @click="confirmarIgual"
+              >Confirmar igual</button>
+            </div>
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
+
+    <!-- Timeout / sin red al confirmar -->
+    <Teleport to="body">
+      <Transition
+        enter-active-class="transition duration-200 ease-out"
+        enter-from-class="opacity-0"
+        leave-active-class="transition duration-150 ease-in"
+        leave-to-class="opacity-0"
+      >
+        <div v-if="showReintentar" class="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div class="w-full max-w-sm bg-white dark:bg-slate-900 rounded-3xl shadow-2xl p-5 space-y-3">
+            <div class="flex items-center gap-2.5">
+              <span class="w-10 h-10 rounded-full bg-sky-100 dark:bg-sky-900/40 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                <i class="fa-solid fa-wifi"></i>
+              </span>
+              <h2 class="font-display font-bold text-base">Conexión interrumpida</h2>
+            </div>
+            <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">{{ errorVentaMsg }}</p>
+            <div class="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                class="py-3 rounded-2xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-sm font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                @click="cancelarReintento"
+              >Cancelar</button>
+              <button
+                type="button"
+                class="py-3 rounded-2xl bg-brand-600 text-white text-sm font-bold hover:bg-brand-700 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
+                @click="reintentarVenta"
+              ><i class="fa-solid fa-rotate-right mr-1"></i> Reintentar</button>
+            </div>
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
+  </div>
+</template>

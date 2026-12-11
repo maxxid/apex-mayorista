@@ -32,6 +32,7 @@ const defasadosCount = ref(0)
 const LINK_META = {
   '/dashboard': { icon: 'fa-chart-pie', label: 'Dashboard' },
   '/pos': { icon: 'fa-cash-register', label: 'POS de Ventas' },
+  '/autoventa': { icon: 'fa-truck-fast', label: 'Autoventa', roles: ['admin', 'preventista'] },
   '/pedidos/nuevo': { icon: 'fa-clipboard-list', label: 'Nuevo Pedido', roles: ['admin', 'encargado', 'preventista', 'administrativo'] },
   '/products': { icon: 'fa-boxes-stacked', label: 'Productos' },
   '/listas-precios': { icon: 'fa-list', label: 'Listas de Precios', roles: ['admin'], muted: true },
@@ -62,6 +63,7 @@ const LINK_META = {
 const DEFAULT_BLOCKS = [
   { type: 'link', to: '/dashboard' },
   { type: 'link', to: '/pos' },
+  { type: 'link', to: '/autoventa' },
   { type: 'link', to: '/pedidos/nuevo' },
   { type: 'link', to: '/products' },
   { type: 'link', to: '/caja' },

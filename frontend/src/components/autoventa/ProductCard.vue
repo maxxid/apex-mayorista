@@ -1,0 +1,156 @@
+<script setup>
+import { computed, ref, watch } from 'vue'
+import { formatCurrency as fc } from '@/composables/useUtils'
+import QuantityStepper from '@/components/autoventa/QuantityStepper.vue'
+
+const props = defineProps({
+  producto: { type: Object, required: true },
+  cantidadUnidad: { type: Number, default: 0 },
+  cantidadBulto: { type: Number, default: 0 },
+})
+
+const emit = defineEmits(['set'])
+
+const TILE_COLORS = [
+  'bg-indigo-100 dark:bg-indigo-900/40 text-indigo-500 dark:text-indigo-300',
+  'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-500 dark:text-emerald-300',
+  'bg-amber-100 dark:bg-amber-900/40 text-amber-500 dark:text-amber-300',
+  'bg-sky-100 dark:bg-sky-900/40 text-sky-500 dark:text-sky-300',
+  'bg-rose-100 dark:bg-rose-900/40 text-rose-500 dark:text-rose-300',
+  'bg-violet-100 dark:bg-violet-900/40 text-violet-500 dark:text-violet-300',
+  'bg-teal-100 dark:bg-teal-900/40 text-teal-500 dark:text-teal-300',
+  'bg-orange-100 dark:bg-orange-900/40 text-orange-500 dark:text-orange-300',
+]
+
+const EMOJIS = [
+  ['gase', '🥤'], ['beb', '🥤'], ['agua', '💧'], ['cerve', '🍺'],
+  ['lact', '🥛'], ['ques', '🧀'], ['pan', '🥐'], ['galle', '🍪'],
+  ['dulc', '🍫'], ['golos', '🍬'], ['alfaj', '🍫'], ['snack', '🍿'],
+  ['fide', '🍝'], ['arroz', '🍚'], ['aceit', '🫒'], ['conserv', '🥫'],
+  ['congel', '🧊'], ['lamimp', '🧽'], ['limpi', '🧽'], ['deterg', '🧴'],
+  ['perfu', '🧴'], ['jabon', '🧼'], ['carn', '🥩'], ['verd', '🥬'],
+  ['fruta', '🍎'], ['anim', '🐾'], ['tabac', '🚬'], ['papel', '🧻'],
+]
+
+const factor = computed(() => Number(props.producto.unidades_por_bulto) || 1)
+const hayBulto = computed(() => factor.value > 1)
+
+const unidadSel = ref('unidad')
+watch(() => props.producto.id, () => { unidadSel.value = 'unidad' })
+
+const cantidadSel = computed(() =>
+  unidadSel.value === 'bulto' ? props.cantidadBulto : props.cantidadUnidad
+)
+
+const tileColor = computed(() => {
+  const clave = props.producto.categoria_nombre || props.producto.marca || props.producto.nombre || ''
+  let hash = 0
+  for (const ch of String(clave)) hash = (hash * 31 + ch.codePointAt(0)) % 997
+  return TILE_COLORS[hash % TILE_COLORS.length]
+})
+
+const emoji = computed(() => {
+  const n = `${props.producto.categoria_nombre || ''} ${props.producto.nombre || ''}`.toLowerCase()
+  for (const [k, e] of EMOJIS) if (n.includes(k)) return e
+  return '📦'
+})
+
+const controla = computed(() => props.producto.controla_stock !== false)
+const disponible = computed(() => Number(props.producto.disponible))
+
+const stockTexto = computed(() => {
+  if (!controla.value) return 'Stock ∞'
+  if (disponible.value <= 0) return 'Sin stock'
+  return `Stock ${disponible.value.toLocaleString('es-AR', { maximumFractionDigits: 2 })}`
+})
+
+const stockClass = computed(() => {
+  if (!controla.value) return 'text-slate-400'
+  if (disponible.value <= 0) return 'text-red-600 dark:text-red-400 font-bold'
+  if (disponible.value <= 10) return 'text-amber-600 dark:text-amber-400 font-bold'
+  return 'text-slate-500 dark:text-slate-400'
+})
+
+const totalEnCarrito = computed(() => props.cantidadUnidad + props.cantidadBulto)
+const tieneStock = computed(() => !controla.value || disponible.value > 0)
+
+function set(unidad, cantidad) {
+  emit('set', { unidad, cantidad })
+}
+</script>
+
+<template>
+  <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col shadow-sm transition-transform active:scale-[0.99]">
+    <!-- Visual -->
+    <div class="relative aspect-square" :class="tileColor">
+      <span class="absolute inset-0 flex items-center justify-center text-[2.5rem] leading-none select-none">{{ emoji }}</span>
+      <span
+        v-if="!tieneStock"
+        class="absolute top-1.5 left-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-red-500 text-white"
+      >SIN STOCK</span>
+      <span
+        v-if="totalEnCarrito > 0"
+        class="absolute top-1.5 right-1.5 min-w-[1.4rem] h-5 px-1 flex items-center justify-center rounded-full bg-brand-600 text-white text-[10px] font-bold font-mono-data shadow"
+      >{{ totalEnCarrito }}</span>
+    </div>
+
+    <div class="p-2 flex flex-col flex-1 gap-1">
+      <p class="text-[11px] font-semibold text-slate-800 dark:text-slate-100 leading-tight line-clamp-2 min-h-[2rem]">
+        {{ producto.nombre }}
+      </p>
+      <p class="text-[10px] text-slate-400 truncate">{{ producto.marca || producto.categoria_nombre || '\u00A0' }}</p>
+
+      <div class="text-slate-600 dark:text-slate-300">
+        <p class="text-[10px] leading-none">
+          u <strong class="font-mono-data text-[13px] text-slate-900 dark:text-white">{{ fc(producto.precio_unidad) }}</strong>
+        </p>
+        <p v-if="hayBulto" class="text-[10px] leading-none mt-0.5">
+          b×{{ factor }} <strong class="font-mono-data text-[11px]">{{ fc(producto.precio_bulto) }}</strong>
+        </p>
+      </div>
+
+      <p class="text-[10px]" :class="stockClass">{{ stockTexto }}</p>
+
+      <div class="mt-auto pt-1 space-y-1.5">
+        <!-- Selector de unidad -->
+        <div v-if="hayBulto" class="flex rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 text-[10px] font-bold">
+          <button
+            type="button"
+            class="flex-1 py-1 transition-colors"
+            :class="unidadSel === 'unidad' ? 'bg-brand-600 text-white' : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'"
+            @click="unidadSel = 'unidad'"
+          >U</button>
+          <button
+            type="button"
+            class="flex-1 py-1 transition-colors"
+            :class="unidadSel === 'bulto' ? 'bg-brand-600 text-white' : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'"
+            @click="unidadSel = 'bulto'"
+          >B×{{ factor }}</button>
+        </div>
+
+        <!-- Chips de ambas unidades -->
+        <div v-if="cantidadUnidad > 0 && cantidadBulto > 0" class="flex gap-1 text-[9px] font-mono-data">
+          <span v-if="cantidadUnidad > 0" class="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">u: {{ cantidadUnidad }}</span>
+          <span v-if="cantidadBulto > 0" class="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">b: {{ cantidadBulto }}</span>
+        </div>
+
+        <!-- Stepper o Agregar -->
+        <QuantityStepper
+          v-if="cantidadSel > 0"
+          :model-value="cantidadSel"
+          size="sm"
+          @update:model-value="set(unidadSel, $event)"
+        />
+        <button
+          v-else
+          type="button"
+          class="w-full h-8 rounded-xl bg-brand-600 text-white text-xs font-bold hover:bg-brand-700 active:bg-brand-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 flex items-center justify-center gap-1.5"
+          @click="set(unidadSel, 1)"
+        >
+          <i class="fa-solid fa-plus text-[10px]"></i>
+          Agregar{{ hayBulto && unidadSel === 'bulto' ? ' bulto' : '' }}
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
