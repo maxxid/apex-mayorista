@@ -23,6 +23,7 @@ const CATEGORIAS = [
 ]
 
 const busqueda = ref('')
+const filtroZona = ref('')
 const clientes = ref([])
 const cargando = ref(false)
 
@@ -37,20 +38,53 @@ const errorForm = ref('')
 // `gestionar_clientes`; el preventista sin permiso recibe 403.
 const puedeCrear = computed(() => auth.isEncargado)
 
+const zonasFiltro = computed(() => {
+  const counts = new Map()
+  const nombres = new Map()
+  let sinZona = 0
+  for (const z of zonas.value) nombres.set(z.id, z.nombre)
+  for (const c of clientes.value) {
+    if (c.zona_id == null) { sinZona++; continue }
+    counts.set(c.zona_id, (counts.get(c.zona_id) || 0) + 1)
+    if (!nombres.has(c.zona_id)) nombres.set(c.zona_id, c.zona_nombre || `Zona ${c.zona_id}`)
+  }
+  return {
+    zonas: [...nombres.entries()]
+      .map(([id, nombre]) => ({ id, nombre, n: counts.get(id) || 0 }))
+      .sort((a, b) => String(a.nombre).localeCompare(String(b.nombre))),
+    sinZona,
+  }
+})
+
 const filtrados = computed(() => {
+  let base = clientes.value
+  if (filtroZona.value === 'sin_zona') {
+    base = base.filter(c => c.zona_id == null)
+  } else if (filtroZona.value) {
+    base = base.filter(c => String(c.zona_id) === String(filtroZona.value))
+  }
   const q = busqueda.value.trim().toLowerCase()
-  if (!q) return clientes.value
-  return clientes.value.filter(c =>
+  if (!q) return base
+  return base.filter(c =>
     String(c.nombre || '').toLowerCase().includes(q) ||
     String(c.codigo_cliente || '').toLowerCase().includes(q) ||
     String(c.numero_documento || '').includes(q)
   )
 })
 
+async function cargarZonas() {
+  try {
+    const data = await api.get('/api/zonas', { solo_activas: true })
+    zonas.value = Array.isArray(data) ? data : data?.data || []
+  } catch { /* noop */ }
+}
+
 async function cargarClientes() {
   cargando.value = true
   try {
-    clientes.value = await api.get('/api/clientes', { order_by: 'codigo', page_size: 200 })
+    // La cartera completa, igual que la pantalla de Zonas: el filtro de zona
+    // se resuelve en el cliente sin volver a pegarle al backend.
+    clientes.value = await api.get('/api/clientes', { order_by: 'codigo', page_size: 1000 })
   } catch (e) {
     toast.error(e?.message || 'No se pudieron cargar los clientes')
   } finally {
@@ -61,9 +95,13 @@ async function cargarClientes() {
 watch(() => props.open, async (abierto) => {
   if (!abierto) return
   busqueda.value = ''
+  filtroZona.value = ''
   creando.value = false
   errorForm.value = ''
-  await cargarClientes()
+  await Promise.all([
+    cargarClientes(),
+    zonas.value.length ? Promise.resolve() : cargarZonas(),
+  ])
 })
 
 function elegir(c) {
@@ -74,11 +112,7 @@ function elegir(c) {
 function abrirForm() {
   creando.value = true
   errorForm.value = ''
-  if (!zonas.value.length) {
-    api.get('/api/zonas', { solo_activas: true })
-      .then(data => { zonas.value = Array.isArray(data) ? data : data?.data || [] })
-      .catch(() => {})
-  }
+  if (!zonas.value.length) cargarZonas()
 }
 
 async function onZonaChange() {
@@ -161,6 +195,23 @@ async function guardar() {
                   class="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800"
                   @click="busqueda = ''"
                 ><i class="fa-solid fa-xmark"></i></button>
+              </div>
+            </div>
+            <div class="pb-3">
+              <div class="relative">
+                <i class="fa-solid fa-map-location-dot absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
+                <select
+                  v-model="filtroZona"
+                  aria-label="Filtrar por zona"
+                  class="w-full appearance-none pl-9 pr-9 py-2.5 text-sm rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30"
+                >
+                  <option value="">Todas las zonas ({{ clientes.length }})</option>
+                  <option v-for="z in zonasFiltro.zonas" :key="z.id" :value="String(z.id)">
+                    {{ z.nombre }}{{ z.n ? ` (${z.n})` : '' }}
+                  </option>
+                  <option v-if="zonasFiltro.sinZona" value="sin_zona">Sin zona ({{ zonasFiltro.sinZona }})</option>
+                </select>
+                <i class="fa-solid fa-chevron-down absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-[10px] pointer-events-none"></i>
               </div>
             </div>
           </div>
