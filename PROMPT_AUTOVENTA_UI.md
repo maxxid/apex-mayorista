@@ -885,3 +885,17 @@ Entrega:
 - **Cierre de ruta:** bloqueado si hay ventas offline sin sincronizar o si no hay conexión.
 - **Limitaciones:** el cache se actualiza manualmente; si la ruta se cerró en otro dispositivo, la venta queda en revisión; no hay botón para descartar una venta (se reintenta o se corrige).
 
+---
+
+## 14. Bultos combinables (muchos-a-uno)
+
+- **Modelo:** `grupos_bulto` (`nombre`, `unidades_por_bulto`, `activo`) y `productos.grupo_bulto_id`. Cada producto pertenece a un solo grupo; el stock sigue siendo por producto.
+- **Gestión:** pantalla `/grupos-bulto` (admin/encargado): crear/editar/eliminar grupos y asignar productos en bloque con búsqueda. Endpoints `/api/grupos-bulto` y `/api/grupos-bulto/{id}/productos`.
+- **Precio:** `precio_bulto_unidad = precio_bulto / unidades_por_bulto` de cada producto/lista. Los productos del grupo suman unidades; los bultos completos se prorratean entre las líneas (método proporcional) y se cobran a `precio_bulto_unidad`; el resto queda a precio unidad.
+- **Regla:** bultos completos + resto a unidad.
+- **Venta:** el descuento se guarda a nivel pedido/venta (`descuento`) con detalle JSON (`descuento_detalle`: grupo, unidades, bultos, monto). El ticket y la boleta muestran el descuento; el stock se descuenta por producto.
+- **Catálogo:** las filas incluyen `grupo_bulto_id`, `grupo_bulto_nombre`, `grupo_bulto_unidades` y `precio_bulto_unidad`.
+- **Autoventa UI:** los productos agrupados muestran “MIXTO” y no ofrecen venta por bulto individual; el carrito muestra el progreso del grupo (“X/N”, cuántos faltan) y el descuento. Al confirmar se usa el total con descuento.
+- **Offline:** el cálculo se hace local con los precios cacheados; la venta encolada manda `descuento_bulto`/`descuento_detalle` y el backend los respeta con `offline_sync`.
+- **Alcance:** integrado en Autoventa. POS/PedidoNuevo todavía no combinan grupos; el `bulto_service` y los campos de catálogo quedan listos para reutilizarlo.
+
