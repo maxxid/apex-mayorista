@@ -2,7 +2,7 @@
 // así cada deploy cambia los bytes del SW y el browser lo instala solo
 // (limpia los caches viejos en activate y deja de servir un index.html
 // obsoleto que pedía chunks hasheados que ya no existen).
-const CACHE_VERSION = 'apex-erp-d8c23ba7'
+const CACHE_VERSION = 'apex-erp-29ee784d'
 const STATIC_CACHE = `${CACHE_VERSION}-static`
 const DATA_CACHE = `${CACHE_VERSION}-data`
 

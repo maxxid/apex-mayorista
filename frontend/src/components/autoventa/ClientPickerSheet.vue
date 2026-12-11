@@ -22,10 +22,16 @@ const CATEGORIAS = [
   { value: 'otros', label: 'Otros' },
 ]
 
+const PAGE_SIZE = 50
+
 const busqueda = ref('')
 const filtroZona = ref('')
 const clientes = ref([])
+const total = ref(0)
+const pagina = ref(1)
+const hayMas = ref(false)
 const cargando = ref(false)
+const cargandoMas = ref(false)
 
 const creando = ref(false)
 const enviando = ref(false)
@@ -34,72 +40,89 @@ const subzonas = ref([])
 const form = ref({ nombre: '', telefono: '', direccion: '', zona_id: '', subzona_id: '', categoria_comercio: '' })
 const errorForm = ref('')
 
+let buscaTimer = null
+
 // El alta de clientes exige admin/encargado o el permiso especial
 // `gestionar_clientes`; el preventista sin permiso recibe 403.
 const puedeCrear = computed(() => auth.isEncargado)
 
-const zonasFiltro = computed(() => {
-  const counts = new Map()
-  const nombres = new Map()
-  let sinZona = 0
-  for (const z of zonas.value) nombres.set(z.id, z.nombre)
-  for (const c of clientes.value) {
-    if (c.zona_id == null) { sinZona++; continue }
-    counts.set(c.zona_id, (counts.get(c.zona_id) || 0) + 1)
-    if (!nombres.has(c.zona_id)) nombres.set(c.zona_id, c.zona_nombre || `Zona ${c.zona_id}`)
-  }
-  return {
-    zonas: [...nombres.entries()]
-      .map(([id, nombre]) => ({ id, nombre, n: counts.get(id) || 0 }))
-      .sort((a, b) => String(a.nombre).localeCompare(String(b.nombre))),
-    sinZona,
-  }
-})
-
-const filtrados = computed(() => {
-  let base = clientes.value
-  if (filtroZona.value === 'sin_zona') {
-    base = base.filter(c => c.zona_id == null)
-  } else if (filtroZona.value) {
-    base = base.filter(c => String(c.zona_id) === String(filtroZona.value))
-  }
-  const q = busqueda.value.trim().toLowerCase()
-  if (!q) return base
-  return base.filter(c =>
-    String(c.nombre || '').toLowerCase().includes(q) ||
-    String(c.codigo_cliente || '').toLowerCase().includes(q) ||
-    String(c.numero_documento || '').includes(q)
-  )
-})
-
 async function cargarZonas() {
   try {
     const data = await api.get('/api/zonas', { solo_activas: true })
-    zonas.value = Array.isArray(data) ? data : data?.data || []
+    zonas.value = Array.isArray(data) ? data : []
   } catch { /* noop */ }
 }
 
-async function cargarClientes() {
-  cargando.value = true
+function _params(page) {
+  const params = { order_by: 'codigo', page, page_size: PAGE_SIZE }
+  if (busqueda.value.trim()) params.search = busqueda.value.trim()
+  if (filtroZona.value === 'sin_zona') params.sin_zona = true
+  else if (filtroZona.value) params.zona_id = Number(filtroZona.value)
+  return params
+}
+
+async function cargarClientes({ reset = true } = {}) {
+  if (reset) {
+    cargando.value = true
+    pagina.value = 1
+  } else {
+    if (!hayMas.value || cargandoMas.value) return
+    cargandoMas.value = true
+  }
+  const page = reset ? 1 : pagina.value + 1
   try {
-    // La cartera completa, igual que la pantalla de Zonas: el filtro de zona
-    // se resuelve en el cliente sin volver a pegarle al backend.
-    clientes.value = await api.get('/api/clientes', { order_by: 'codigo', page_size: 1000 })
+    const resp = await api.getFull('/api/clientes', _params(page))
+    const filas = Array.isArray(resp?.data) ? resp.data : []
+    clientes.value = reset ? filas : [...clientes.value, ...filas]
+    pagina.value = page
+    const totalResp = Number(resp?.total)
+    total.value = Number.isFinite(totalResp) ? totalResp : clientes.value.length
+    hayMas.value = clientes.value.length < total.value
   } catch (e) {
     toast.error(e?.message || 'No se pudieron cargar los clientes')
+    if (reset) {
+      clientes.value = []
+      total.value = 0
+      hayMas.value = false
+    }
   } finally {
     cargando.value = false
+    cargandoMas.value = false
+  }
+}
+
+function programarBusqueda() {
+  clearTimeout(buscaTimer)
+  buscaTimer = setTimeout(() => cargarClientes({ reset: true }), 300)
+}
+
+function limpiarBusqueda() {
+  busqueda.value = ''
+  clearTimeout(buscaTimer)
+  cargarClientes({ reset: true })
+}
+
+function onZonaChange() {
+  cargarClientes({ reset: true })
+}
+
+function onListaScroll(e) {
+  const el = e.target
+  if (!hayMas.value || cargando.value || cargandoMas.value) return
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 200) {
+    cargarClientes({ reset: false })
   }
 }
 
 watch(() => props.open, async (abierto) => {
   if (!abierto) return
+  clearTimeout(buscaTimer)
   busqueda.value = ''
   filtroZona.value = ''
   creando.value = false
   errorForm.value = ''
   await Promise.all([
-    cargarClientes(),
+    cargarClientes({ reset: true }),
     zonas.value.length ? Promise.resolve() : cargarZonas(),
   ])
 })
@@ -115,13 +138,13 @@ function abrirForm() {
   if (!zonas.value.length) cargarZonas()
 }
 
-async function onZonaChange() {
+async function onZonaFormChange() {
   form.value.subzona_id = ''
   subzonas.value = []
   if (!form.value.zona_id) return
   try {
     const data = await api.get('/api/subzonas', { zona_id: form.value.zona_id, solo_activas: true })
-    subzonas.value = Array.isArray(data) ? data : data?.data || []
+    subzonas.value = Array.isArray(data) ? data : []
   } catch { /* noop */ }
 }
 
@@ -176,8 +199,9 @@ async function guardar() {
                 <i class="fa-solid fa-arrow-left"></i>
               </button>
               <h2 class="font-display font-bold text-base">Elegir cliente</h2>
+              <span class="ml-auto text-[10px] font-mono-data text-slate-400">{{ total }} cliente(s)</span>
             </div>
-            <div class="pb-3">
+            <div class="pb-2">
               <div class="relative">
                 <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
                 <input
@@ -185,15 +209,16 @@ async function guardar() {
                   type="text"
                   enterkeyhint="search"
                   autocomplete="off"
-                  placeholder="Nombre, código o documento"
+                  placeholder="Nombre, código, documento o teléfono"
                   class="w-full pl-9 pr-9 py-2.5 text-sm rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30"
+                  @input="programarBusqueda"
                 />
                 <button
                   v-if="busqueda"
                   type="button"
                   aria-label="Limpiar"
                   class="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800"
-                  @click="busqueda = ''"
+                  @click="limpiarBusqueda"
                 ><i class="fa-solid fa-xmark"></i></button>
               </div>
             </div>
@@ -204,12 +229,11 @@ async function guardar() {
                   v-model="filtroZona"
                   aria-label="Filtrar por zona"
                   class="w-full appearance-none pl-9 pr-9 py-2.5 text-sm rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30"
+                  @change="onZonaChange"
                 >
-                  <option value="">Todas las zonas ({{ clientes.length }})</option>
-                  <option v-for="z in zonasFiltro.zonas" :key="z.id" :value="String(z.id)">
-                    {{ z.nombre }}{{ z.n ? ` (${z.n})` : '' }}
-                  </option>
-                  <option v-if="zonasFiltro.sinZona" value="sin_zona">Sin zona ({{ zonasFiltro.sinZona }})</option>
+                  <option value="">Todas las zonas</option>
+                  <option v-for="z in zonas" :key="z.id" :value="String(z.id)">{{ z.nombre }}</option>
+                  <option value="sin_zona">Sin zona</option>
                 </select>
                 <i class="fa-solid fa-chevron-down absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-[10px] pointer-events-none"></i>
               </div>
@@ -217,14 +241,14 @@ async function guardar() {
           </div>
 
           <!-- Lista -->
-          <div class="flex-1 overflow-y-auto px-3 pb-4 space-y-1.5">
+          <div class="flex-1 overflow-y-auto px-3 pb-4 space-y-1.5" @scroll.passive="onListaScroll">
             <div v-if="cargando" class="space-y-1.5">
               <div v-for="i in 6" :key="i" class="h-12 rounded-xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse"></div>
             </div>
 
             <template v-else>
               <button
-                v-for="c in filtrados"
+                v-for="c in clientes"
                 :key="c.id"
                 type="button"
                 class="w-full flex items-center gap-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 transition-colors hover:border-brand-300 dark:hover:border-brand-700 active:bg-slate-50 dark:active:bg-slate-800"
@@ -247,7 +271,19 @@ async function guardar() {
                 <i class="fa-solid fa-chevron-right text-[10px] text-slate-300"></i>
               </button>
 
-              <p v-if="!filtrados.length" class="text-center text-xs text-slate-400 py-8">
+              <div v-if="hayMas" class="pt-1">
+                <button
+                  type="button"
+                  class="w-full py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-500 dark:text-slate-400 hover:border-brand-300 dark:hover:border-brand-700 transition-colors disabled:opacity-50"
+                  :disabled="cargandoMas"
+                  @click="cargarClientes({ reset: false })"
+                >
+                  <i v-if="cargandoMas" class="fa-solid fa-circle-notch animate-spin mr-1"></i>
+                  {{ cargandoMas ? 'Cargando…' : `Cargar más (${clientes.length} de ${total})` }}
+                </button>
+              </div>
+
+              <p v-if="!clientes.length" class="text-center text-xs text-slate-400 py-8">
                 No hay clientes que coincidan.
               </p>
             </template>
@@ -296,7 +332,7 @@ async function guardar() {
                 <select
                   v-model="form.zona_id"
                   class="w-full px-2 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 outline-none focus:border-brand-500"
-                  @change="onZonaChange"
+                  @change="onZonaFormChange"
                 >
                   <option value="">Zona</option>
                   <option v-for="z in zonas" :key="z.id" :value="z.id">{{ z.nombre }}</option>

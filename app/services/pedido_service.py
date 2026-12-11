@@ -13,10 +13,12 @@ Reglas:
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.models.cliente import Cliente
+from app.models.lista_precio import PrecioProducto
 from app.models.pedido import Pedido, PedidoItem
 from app.models.producto import Producto
 from app.models.usuario import Usuario
@@ -430,19 +432,42 @@ def registrar_visita(
     return visita
 
 
-def catalogo_para_cliente(db: Session, cliente: Cliente, search: Optional[str] = None, limite: int = 200) -> list:
-    """Productos con el precio de la lista del cliente y su disponible/proyectado."""
-    query = db.query(Producto).filter(Producto.activo == True)
+def _filtros_catalogo(
+    query,
+    *,
+    search: Optional[str] = None,
+    categoria_id: Optional[int] = None,
+    marca: Optional[str] = None,
+    solo_stock: bool = False,
+    stock_bajo: bool = False,
+):
     if search:
         like = f"%{search}%"
-        from sqlalchemy import or_
         query = query.filter(or_(
             Producto.nombre.ilike(like),
             Producto.codigo_barras.ilike(like),
             Producto.sku.ilike(like),
             Producto.marca.ilike(like),
         ))
-    productos = query.order_by(Producto.nombre).limit(limite).all()
+    if categoria_id is not None:
+        query = query.filter(Producto.categoria_id == categoria_id)
+    if marca:
+        query = query.filter(Producto.marca == marca)
+    if solo_stock:
+        query = query.filter(or_(
+            Producto.controla_stock == False,
+            Producto.stock_actual > 0,
+        ))
+    elif stock_bajo:
+        query = query.filter(
+            Producto.controla_stock == True,
+            Producto.stock_actual > 0,
+            Producto.stock_actual <= 10,
+        )
+    return query
+
+
+def _catalogo_filas(db: Session, cliente: Cliente, productos) -> list:
     if not productos:
         return []
 
@@ -465,7 +490,10 @@ def catalogo_para_cliente(db: Session, cliente: Cliente, search: Optional[str] =
             "marca": p.marca,
             "sku": p.sku,
             "codigo_barras": p.codigo_barras,
+            "imagen_url": p.imagen_url,
+            "categoria_id": p.categoria_id,
             "categoria_nombre": p.categoria.nombre if p.categoria else None,
+            "categoria_color": p.categoria.color if p.categoria else None,
             "tipo_venta": p.tipo_venta,
             "unidades_por_bulto": factor,
             "precio_unidad": _redondear(precio_unidad),
@@ -475,6 +503,110 @@ def catalogo_para_cliente(db: Session, cliente: Cliente, search: Optional[str] =
             "controla_stock": p.controla_stock is not False,
         })
     return filas
+
+
+def catalogo_para_cliente(
+    db: Session,
+    cliente: Cliente,
+    search: Optional[str] = None,
+    limite: Optional[int] = None,
+    *,
+    categoria_id: Optional[int] = None,
+    marca: Optional[str] = None,
+    solo_stock: bool = False,
+    stock_bajo: bool = False,
+    orden: str = "nombre_asc",
+    page: int = 1,
+    page_size: int = 200,
+) -> Tuple[list, int]:
+    """Catálogo paginado con el precio de la lista del cliente y su stock.
+
+    Devuelve ``(filas, total)``. ``limite`` queda por compatibilidad con el
+    caller viejo y pisa ``page_size``.
+    """
+    if limite is not None:
+        page_size = limite
+    page = max(1, int(page or 1))
+    page_size = max(1, min(200, int(page_size or 60)))
+
+    query = _filtros_catalogo(
+        db.query(Producto)
+        .options(joinedload(Producto.categoria))
+        .filter(Producto.activo == True),
+        search=search,
+        categoria_id=categoria_id,
+        marca=marca,
+        solo_stock=solo_stock,
+        stock_bajo=stock_bajo,
+    )
+    total = query.count()
+
+    if orden in ("precio_asc", "precio_desc"):
+        lista_id = precio_service._resolver_lista_id(db, cliente, cliente.lista_precio_id)
+        precio_subq = (
+            db.query(PrecioProducto.precio_unidad)
+            .filter(
+                PrecioProducto.producto_id == Producto.id,
+                PrecioProducto.lista_precio_id == lista_id,
+                PrecioProducto.activo == True,
+            )
+            .limit(1)
+            .correlate(Producto)
+            .scalar_subquery()
+        )
+        precio_expr = func.coalesce(precio_subq, Producto.precio_venta)
+        query = query.order_by(
+            precio_expr.asc() if orden == "precio_asc" else precio_expr.desc(),
+            Producto.nombre.asc(),
+        )
+    elif orden == "stock_desc":
+        query = query.order_by(Producto.stock_actual.desc(), Producto.nombre.asc())
+    elif orden == "nombre_desc":
+        query = query.order_by(Producto.nombre.desc())
+    else:
+        query = query.order_by(Producto.nombre.asc())
+
+    productos = query.offset((page - 1) * page_size).limit(page_size).all()
+    return _catalogo_filas(db, cliente, productos), total
+
+
+def catalogo_por_ids(db: Session, cliente: Cliente, producto_ids: List[int]) -> list:
+    """Filas del catálogo para un conjunto puntual de productos (reprecio)."""
+    if not producto_ids:
+        return []
+    productos = (
+        db.query(Producto)
+        .options(joinedload(Producto.categoria))
+        .filter(Producto.id.in_(producto_ids), Producto.activo == True)
+        .all()
+    )
+    return _catalogo_filas(db, cliente, productos)
+
+
+def marcas_catalogo(
+    db: Session,
+    *,
+    search: Optional[str] = None,
+    categoria_id: Optional[int] = None,
+) -> list:
+    """Marcas distintas del catálogo para poblar el filtro."""
+    query = db.query(Producto.marca).filter(
+        Producto.activo == True,
+        Producto.marca.isnot(None),
+        Producto.marca != "",
+    )
+    if search:
+        like = f"%{search}%"
+        query = query.filter(or_(
+            Producto.nombre.ilike(like),
+            Producto.codigo_barras.ilike(like),
+            Producto.sku.ilike(like),
+            Producto.marca.ilike(like),
+        ))
+    if categoria_id is not None:
+        query = query.filter(Producto.categoria_id == categoria_id)
+    filas = query.distinct().order_by(Producto.marca.asc()).all()
+    return [f[0] for f in filas]
 
 
 def pedidos_colgados(db: Session, dias: int = 7) -> list:

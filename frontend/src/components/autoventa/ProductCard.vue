@@ -36,7 +36,8 @@ const factor = computed(() => Number(props.producto.unidades_por_bulto) || 1)
 const hayBulto = computed(() => factor.value > 1)
 
 const unidadSel = ref('unidad')
-watch(() => props.producto.id, () => { unidadSel.value = 'unidad' })
+const imgError = ref(false)
+watch(() => props.producto.id, () => { unidadSel.value = 'unidad'; imgError.value = false })
 
 const cantidadSel = computed(() =>
   unidadSel.value === 'bulto' ? props.cantidadBulto : props.cantidadUnidad
@@ -83,7 +84,15 @@ function set(unidad, cantidad) {
   <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col shadow-sm transition-transform active:scale-[0.99]">
     <!-- Visual -->
     <div class="relative aspect-square" :class="tileColor">
-      <span class="absolute inset-0 flex items-center justify-center text-[2.5rem] leading-none select-none">{{ emoji }}</span>
+      <img
+        v-if="producto.imagen_url && !imgError"
+        :src="producto.imagen_url"
+        :alt="producto.nombre"
+        loading="lazy"
+        class="absolute inset-0 w-full h-full object-cover"
+        @error="imgError = true"
+      />
+      <span v-else class="absolute inset-0 flex items-center justify-center text-[2.5rem] leading-none select-none">{{ emoji }}</span>
       <span
         v-if="!tieneStock"
         class="absolute top-1.5 left-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-red-500 text-white"

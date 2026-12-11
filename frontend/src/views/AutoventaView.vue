@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAutoventaStore } from '@/stores/autoventa'
 import { useToastStore } from '@/stores/toasts'
@@ -28,10 +28,12 @@ const onOffline = () => { online.value = false }
 onMounted(() => {
   window.addEventListener('online', onOnline)
   window.addEventListener('offline', onOffline)
+  window.addEventListener('scroll', onScrollVentana, { passive: true })
 })
 onUnmounted(() => {
   window.removeEventListener('online', onOnline)
   window.removeEventListener('offline', onOffline)
+  window.removeEventListener('scroll', onScrollVentana)
 })
 
 // ── Sheets / modales ─────────────────────────────────────────────────────
@@ -79,44 +81,34 @@ const impresoraUI = computed(() => ({
 
 const pendientesCount = computed(() => printer.pendientes.value.length)
 
-// ── Catálogo: rail + lista ───────────────────────────────────────────────
-const categorias = computed(() => {
-  const counts = new Map()
-  for (const p of store.catalogo) {
-    const key = (p.categoria_nombre || 'Otros').trim()
-    counts.set(key, (counts.get(key) || 0) + 1)
-  }
-  return [...counts.entries()]
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([nombre, n]) => ({ nombre, n }))
-})
-
+// ── Catálogo: rail + lista (server-side) ───────────────────────────────
 const rail = computed(() => {
   const items = [{ key: 'todo', label: 'Todo' }]
   if (store.habituales.length) items.push({ key: 'habituales', label: 'Habituales' })
-  for (const c of categorias.value) items.push({ key: c.nombre, label: c.nombre, n: c.n })
+  for (const c of store.categorias) {
+    items.push({ key: String(c.id), label: c.nombre, n: c.cantidad_productos, color: c.color })
+  }
   return items
 })
 
+const esHabituales = computed(() => store.categoriaActiva === 'habituales')
+
 const lista = computed(() => {
-  let base
-  if (store.categoriaActiva === 'habituales') {
-    base = store.habituales.map(h => ({
-      id: h.producto_id,
-      nombre: h.producto_nombre,
-      marca: h.marca,
-      categoria_nombre: h.rubro,
-      unidades_por_bulto: h.unidades_por_bulto,
-      precio_unidad: h.precio_unidad,
-      precio_bulto: h.precio_bulto,
-      disponible: h.disponible,
-      controla_stock: h.disponible != null,
-    }))
-  } else if (store.categoriaActiva === 'todo') {
-    base = store.catalogo
-  } else {
-    base = store.catalogo.filter(p => (p.categoria_nombre || 'Otros') === store.categoriaActiva)
-  }
+  if (!esHabituales.value) return store.catalogo
+
+  // Habituales es una lista acotada (productos que el cliente ya compró):
+  // se filtra localmente sin depender de la paginación del catálogo.
+  let base = store.habituales.map(h => ({
+    id: h.producto_id,
+    nombre: h.producto_nombre,
+    marca: h.marca,
+    categoria_nombre: h.rubro,
+    unidades_por_bulto: h.unidades_por_bulto,
+    precio_unidad: h.precio_unidad,
+    precio_bulto: h.precio_bulto,
+    disponible: h.disponible,
+    controla_stock: h.disponible != null,
+  }))
 
   if (store.filtros.soloStock) {
     base = base.filter(p => p.controla_stock === false || (Number(p.disponible) || 0) > 0)
@@ -145,11 +137,51 @@ const lista = computed(() => {
   return base
 })
 
+const resultadoCount = computed(() => esHabituales.value ? lista.value.length : store.catalogoTotal)
+
 function dotColor(nombre) {
   const colores = ['bg-brand-500', 'bg-emerald-500', 'bg-amber-500', 'bg-sky-500', 'bg-rose-500', 'bg-violet-500', 'bg-teal-500', 'bg-orange-500']
   let hash = 0
   for (const ch of String(nombre)) hash = (hash * 31 + ch.codePointAt(0)) % 997
   return colores[hash % colores.length]
+}
+
+function setCategoria(key) {
+  if (store.categoriaActiva === key) return
+  store.categoriaActiva = key
+  if (key !== 'habituales') store.cargarCatalogo({ reset: true })
+}
+
+function cerrarFiltros() {
+  showFiltros.value = false
+  if (!esHabituales.value) store.cargarCatalogo({ reset: true })
+}
+
+function limpiarTodo() {
+  store.busqueda = ''
+  store.categoriaActiva = 'todo'
+  store.filtros.soloStock = false
+  store.filtros.stockBajo = false
+  store.filtros.marca = ''
+  store.orden = 'nombre_asc'
+  store.cargarCatalogo({ reset: true })
+}
+
+// La búsqueda pega al backend con debounce: nunca filtra solo lo visible.
+let buscaTimer = null
+watch(() => store.busqueda, () => {
+  if (esHabituales.value) return
+  clearTimeout(buscaTimer)
+  buscaTimer = setTimeout(() => store.cargarCatalogo({ reset: true }), 300)
+})
+
+function onScrollVentana() {
+  if (!store.cliente || esHabituales.value) return
+  if (store.cargandoCatalogo || store.cargandoMasCatalogo || !store.catalogoHayMas) return
+  const doc = document.documentElement
+  if (window.innerHeight + window.scrollY >= doc.scrollHeight - 700) {
+    store.cargarMasCatalogo()
+  }
 }
 
 // ── Acciones ─────────────────────────────────────────────────────────────
@@ -549,12 +581,12 @@ function cerrarSesionMenu() {
               :class="store.categoriaActiva === item.key
                 ? 'bg-brand-600 border-brand-600 text-white shadow-sm'
                 : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-brand-300 dark:hover:border-brand-700'"
-              @click="store.categoriaActiva = item.key"
+              @click="setCategoria(item.key)"
             >
               <span
                 v-if="item.key !== 'todo' && item.key !== 'habituales'"
                 class="w-2 h-2 rounded-full"
-                :class="store.categoriaActiva === item.key ? 'bg-white/70' : dotColor(item.key)"
+                :class="store.categoriaActiva === item.key ? 'bg-white/70' : dotColor(item.label)"
               ></span>
               <i v-else-if="item.key === 'habituales'" class="fa-solid fa-fire text-[10px]"></i>
               {{ item.label }}
@@ -577,7 +609,12 @@ function cerrarSesionMenu() {
             Filtrar y ordenar
             <span v-if="store.hayFiltros" class="w-1.5 h-1.5 rounded-full bg-brand-500"></span>
           </button>
-          <span class="text-[11px] text-slate-400 ml-auto font-mono-data">{{ lista.length }} prod.</span>
+          <span class="text-[11px] text-slate-400 ml-auto font-mono-data">
+            <template v-if="esHabituales">{{ lista.length }} prod.</template>
+            <template v-else>
+              {{ store.catalogo.length }}<template v-if="store.catalogoTotal > store.catalogo.length"> de {{ store.catalogoTotal }}</template> prod.
+            </template>
+          </span>
         </div>
 
         <!-- Estados -->
@@ -620,9 +657,26 @@ function cerrarSesionMenu() {
             <button
               type="button"
               class="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-              @click="limpiarBusqueda(); store.categoriaActiva = 'todo'; store.filtros.soloStock = false; store.filtros.stockBajo = false; store.filtros.marca = ''"
+              @click="limpiarTodo"
             >Limpiar</button>
           </div>
+
+          <div v-if="!esHabituales && lista.length && store.catalogoHayMas" class="mt-3">
+            <button
+              type="button"
+              class="w-full py-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 text-xs font-bold hover:border-brand-300 dark:hover:border-brand-700 transition-colors disabled:opacity-50"
+              :disabled="store.cargandoMasCatalogo"
+              @click="store.cargarMasCatalogo()"
+            >
+              <i v-if="store.cargandoMasCatalogo" class="fa-solid fa-circle-notch animate-spin mr-1.5"></i>
+              <i v-else class="fa-solid fa-chevron-down mr-1.5"></i>
+              {{ store.cargandoMasCatalogo ? 'Cargando…' : 'Cargar más productos' }}
+            </button>
+          </div>
+          <p
+            v-else-if="!esHabituales && lista.length && !store.catalogoHayMas"
+            class="text-center text-[10px] text-slate-400 mt-3"
+          >{{ resultadoCount }} producto(s) en total</p>
         </template>
       </template>
     </main>
@@ -668,7 +722,7 @@ function cerrarSesionMenu() {
       @seleccionar="onSeleccionarCliente"
     />
 
-    <FilterSortSheet :open="showFiltros" @close="showFiltros = false" />
+    <FilterSortSheet :open="showFiltros" @close="cerrarFiltros" />
 
     <CartSheet
       :open="showCarrito"

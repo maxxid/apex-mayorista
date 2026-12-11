@@ -157,13 +157,64 @@ def _cliente_o_404(db: Session, cliente_id: int) -> Cliente:
 @router.get("/catalogo", response_model=RespuestaLista)
 def catalogo(
     cliente_id: int = Query(...),
-    search: Optional[str] = Query(None),
+    search: Optional[str] = None,
+    categoria_id: Optional[int] = None,
+    marca: Optional[str] = None,
+    solo_stock: bool = False,
+    stock_bajo: bool = False,
+    orden: str = "nombre_asc",
+    page: int = 1,
+    page_size: int = 200,
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
 ):
-    """Catálogo del cliente con precios de su lista y disponible/proyectado."""
+    """Catálogo paginado del cliente con precios de su lista y stock."""
     cliente = _cliente_o_404(db, cliente_id)
-    filas = pedido_service.catalogo_para_cliente(db, cliente, search=search)
+    filas, total = pedido_service.catalogo_para_cliente(
+        db,
+        cliente,
+        search=search,
+        categoria_id=categoria_id,
+        marca=marca,
+        solo_stock=solo_stock,
+        stock_bajo=stock_bajo,
+        orden=orden,
+        page=page,
+        page_size=page_size,
+    )
+    return RespuestaLista(
+        data=filas, total=total, page=page, page_size=page_size,
+        message=f"{total} producto(s)",
+    )
+
+
+@router.get("/catalogo/marcas", response_model=RespuestaLista)
+def catalogo_marcas(
+    cliente_id: int = Query(...),
+    search: Optional[str] = None,
+    categoria_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    """Marcas distintas para el filtro del catálogo."""
+    _cliente_o_404(db, cliente_id)
+    marcas = pedido_service.marcas_catalogo(
+        db, search=search, categoria_id=categoria_id
+    )
+    return RespuestaLista(data=marcas, total=len(marcas), message=f"{len(marcas)} marca(s)")
+
+
+@router.get("/catalogo/precios", response_model=RespuestaLista)
+def catalogo_precios(
+    cliente_id: int = Query(...),
+    producto_ids: str = Query(...),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    """Precios puntuales de un conjunto de productos (reprecio del carrito)."""
+    cliente = _cliente_o_404(db, cliente_id)
+    ids = [int(p.strip()) for p in producto_ids.split(",") if p.strip().isdigit()]
+    filas = pedido_service.catalogo_por_ids(db, cliente, ids)
     return RespuestaLista(data=filas, total=len(filas), message=f"{len(filas)} producto(s)")
 
 

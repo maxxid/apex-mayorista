@@ -76,7 +76,7 @@ function buildQuery(params) {
   return qs ? `?${qs}` : ''
 }
 
-async function request(method, path, body = null, params = null, fetchOptions = {}) {
+async function request(method, path, body = null, params = null, fetchOptions = {}, unwrap = true) {
   const headers = { 'Content-Type': 'application/json' }
   const token = getToken()
   if (token) headers['Authorization'] = `Bearer ${token}`
@@ -131,7 +131,7 @@ async function request(method, path, body = null, params = null, fetchOptions = 
 
   touchSync()
 
-  if (data && typeof data === 'object' && data.ok !== false && 'data' in data) {
+  if (unwrap && data && typeof data === 'object' && data.ok !== false && 'data' in data) {
     return data.data
   }
   return data
@@ -143,6 +143,8 @@ export default {
   setToken,
   clearToken,
   get(path, params) { return request('GET', path, null, params) },
+  // Igual que get(), pero devuelve el sobre completo (data + total + page).
+  getFull(path, params) { return request('GET', path, null, params, {}, false) },
   post(path, body) { return request('POST', path, body) },
   put(path, body) { return request('PUT', path, body) },
   patch(path, body) { return request('PATCH', path, body) },

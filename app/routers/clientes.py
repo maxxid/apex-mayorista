@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func
+from sqlalchemy import String, case, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
@@ -260,6 +260,7 @@ def listar(
     search: Optional[str] = Query(None),
     zona_id: Optional[int] = Query(None),
     subzona_id: Optional[int] = None,
+    sin_zona: bool = False,
     dia_visita: Optional[int] = Query(None),
     lista_precio_id: Optional[int] = Query(None),
     order_by: str = "codigo",
@@ -269,17 +270,41 @@ def listar(
     user: Usuario = Depends(get_current_user),
 ):
     """Lista clientes con búsqueda, filtros y orden por código de cliente."""
-    query = db.query(Cliente).filter(Cliente.activo == True)
+    query = (
+        db.query(Cliente)
+        .outerjoin(Zona, Cliente.zona_id == Zona.id)
+        .outerjoin(Subzona, Cliente.subzona_id == Subzona.id)
+        .filter(Cliente.activo == True)
+    )
 
     if search:
         like = f"%{search}%"
-        query = query.filter(
-            Cliente.nombre.ilike(like) | Cliente.numero_documento.ilike(like)
+        # El código de cliente se compone (zona + subzona + orden) y no es una
+        # columna: se arma en SQL para que la búsqueda del servidor lo cubra.
+        orden_txt = case(
+            (Cliente.orden.is_(None), ""),
+            else_=func.printf("%03d", Cliente.orden),
         )
+        codigo = (
+            func.coalesce(Zona.codigo, "")
+            + func.coalesce(Subzona.codigo, "")
+            + orden_txt
+        )
+        codigo_id = "ID" + func.cast(Cliente.id, String)
+        query = query.filter(or_(
+            Cliente.nombre.ilike(like),
+            Cliente.numero_documento.ilike(like),
+            Cliente.telefono.ilike(like),
+            Cliente.email.ilike(like),
+            codigo.ilike(like),
+            codigo_id.ilike(like),
+        ))
     if zona_id is not None:
         query = query.filter(Cliente.zona_id == zona_id)
     if subzona_id is not None:
         query = query.filter(Cliente.subzona_id == subzona_id)
+    if sin_zona:
+        query = query.filter(Cliente.zona_id.is_(None))
     if dia_visita is not None:
         query = query.filter(Cliente.dia_visita == dia_visita)
     if lista_precio_id is not None:
@@ -290,8 +315,6 @@ def listar(
     if order_by == "nombre":
         orden = (Cliente.nombre.asc(),)
     else:
-        query = query.outerjoin(Zona, Cliente.zona_id == Zona.id)
-        query = query.outerjoin(Subzona, Cliente.subzona_id == Subzona.id)
         orden = (
             Zona.codigo.asc().nulls_last(),
             Subzona.codigo.asc().nulls_first(),

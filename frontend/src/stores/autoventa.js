@@ -37,10 +37,16 @@ export const useAutoventaStore = defineStore('autoventa', () => {
   // ── Cliente / catálogo ─────────────────────────────────────────────────
   const cliente = ref(null)
   const catalogo = ref([])
+  const catalogoTotal = ref(0)
+  const catalogoPagina = ref(1)
+  const catalogoHayMas = ref(false)
   const cargandoCatalogo = ref(false)
+  const cargandoMasCatalogo = ref(false)
+  const categorias = ref([])
+  const marcas = ref([])
   const habituales = ref([])
 
-  // ── Navegación del catálogo ────────────────────────────────────────────
+  // ── Navegación del catálogo (server-side) ──────────────────────────────
   const busqueda = ref('')
   const categoriaActiva = ref('todo')
   const filtros = reactive({ soloStock: false, stockBajo: false, marca: '' })
@@ -110,67 +116,168 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     carrito.value = []
     cliente.value = null
     catalogo.value = []
+    catalogoTotal.value = 0
+    catalogoPagina.value = 1
+    catalogoHayMas.value = false
+    categorias.value = []
+    marcas.value = []
     habituales.value = []
     guardarCarrito(null)
     return data
   }
 
   // ── Cliente / catálogo ────────────────────────────────────────────────
+  function _catParams(page) {
+    const params = {
+      cliente_id: cliente.value.id,
+      page,
+      page_size: 40,
+      orden: orden.value,
+    }
+    if (busqueda.value.trim()) params.search = busqueda.value.trim()
+    if (categoriaActiva.value !== 'todo' && categoriaActiva.value !== 'habituales') {
+      params.categoria_id = Number(categoriaActiva.value)
+    }
+    if (filtros.marca) params.marca = filtros.marca
+    if (filtros.soloStock) params.solo_stock = true
+    if (filtros.stockBajo) params.stock_bajo = true
+    return params
+  }
+
+  async function cargarCatalogo({ reset = true } = {}) {
+    if (!cliente.value) return
+    if (reset) {
+      cargandoCatalogo.value = true
+      catalogoPagina.value = 1
+    } else {
+      if (!catalogoHayMas.value || cargandoMasCatalogo.value) return
+      cargandoMasCatalogo.value = true
+    }
+    const page = reset ? 1 : catalogoPagina.value + 1
+    try {
+      const resp = await api.getFull('/api/pedidos/catalogo', _catParams(page))
+      const filas = Array.isArray(resp?.data) ? resp.data : []
+      catalogo.value = reset ? filas : [...catalogo.value, ...filas]
+      catalogoPagina.value = page
+      catalogoTotal.value = Number(resp?.total) || catalogo.value.length
+      catalogoHayMas.value = catalogo.value.length < catalogoTotal.value
+    } catch (e) {
+      toast.error(e?.message || 'No se pudo cargar el catálogo')
+      if (reset) {
+        catalogo.value = []
+        catalogoTotal.value = 0
+        catalogoHayMas.value = false
+      }
+    } finally {
+      cargandoCatalogo.value = false
+      cargandoMasCatalogo.value = false
+    }
+  }
+
+  function cargarMasCatalogo() {
+    return cargarCatalogo({ reset: false })
+  }
+
+  async function cargarCategorias() {
+    try {
+      const data = await api.get('/api/categorias')
+      categorias.value = Array.isArray(data) ? data : []
+    } catch {
+      categorias.value = []
+    }
+  }
+
+  async function cargarMarcas() {
+    if (!cliente.value) { marcas.value = []; return }
+    try {
+      const data = await api.get('/api/pedidos/catalogo/marcas', { cliente_id: cliente.value.id })
+      marcas.value = Array.isArray(data) ? data : []
+    } catch {
+      marcas.value = []
+    }
+  }
+
+  async function cargarHabituales() {
+    if (!cliente.value) { habituales.value = []; return }
+    try {
+      const data = await api.get(`/api/clientes/${cliente.value.id}/habitual`, { dias: 90 })
+      habituales.value = Array.isArray(data) ? data : []
+    } catch {
+      habituales.value = []
+    }
+  }
+
   async function seleccionarCliente(c) {
     cliente.value = c
     busqueda.value = ''
     categoriaActiva.value = 'todo'
-    cargandoCatalogo.value = true
-    try {
-      const [cat, hab] = await Promise.all([
-        api.get('/api/pedidos/catalogo', { cliente_id: c.id }).catch(() => []),
-        api.get(`/api/clientes/${c.id}/habitual`, { dias: 90 }).catch(() => []),
-      ])
-      catalogo.value = _lista(cat)
-      habituales.value = _lista(hab)
-      repreciar()
-    } catch (e) {
-      toast.error(e?.message || 'No se pudo cargar el catálogo')
-    } finally {
-      cargandoCatalogo.value = false
-    }
+    orden.value = 'nombre_asc'
+    filtros.soloStock = false
+    filtros.stockBajo = false
+    filtros.marca = ''
+    await Promise.all([
+      cargarCategorias(),
+      cargarMarcas(),
+      cargarCatalogo({ reset: true }),
+      cargarHabituales(),
+    ])
+    await repreciar()
   }
 
   function limpiarCliente() {
     cliente.value = null
     catalogo.value = []
+    catalogoTotal.value = 0
+    catalogoPagina.value = 1
+    catalogoHayMas.value = false
+    categorias.value = []
+    marcas.value = []
     habituales.value = []
     carrito.value = []
     busqueda.value = ''
     categoriaActiva.value = 'todo'
+    orden.value = 'nombre_asc'
+    filtros.soloStock = false
+    filtros.stockBajo = false
+    filtros.marca = ''
     persistirCarrito()
   }
 
-  // Al cambiar de cliente: se recarga el catálogo y se reprecian las líneas.
-  function repreciar() {
-    if (!carrito.value.length) return
-    const porId = new Map(catalogo.value.map(p => [p.id, p]))
-    const nuevos = []
-    for (const linea of carrito.value) {
-      const p = porId.get(linea.producto_id)
-      if (!p) continue
-      const precio = linea.unidad === 'bulto' ? p.precio_bulto : p.precio_unidad
-      nuevos.push({
-        ...linea,
-        nombre: p.nombre,
-        marca: p.marca,
-        categoria_nombre: p.categoria_nombre,
-        unidades_por_bulto: p.unidades_por_bulto,
-        precio_unitario: Number(precio) || 0,
-        disponible: p.disponible,
-        controla_stock: p.controla_stock,
+  // Al cambiar de cliente se reprecian solo los productos del carrito, sin
+  // depender de que estén en la página visible del catálogo.
+  async function repreciar() {
+    if (!carrito.value.length || !cliente.value) return
+    const ids = [...new Set(carrito.value.map(l => l.producto_id))]
+    try {
+      const filas = await api.get('/api/pedidos/catalogo/precios', {
+        cliente_id: cliente.value.id,
+        producto_ids: ids.join(','),
       })
+      const porId = new Map((Array.isArray(filas) ? filas : []).map(p => [p.id, p]))
+      const nuevos = []
+      for (const linea of carrito.value) {
+        const p = porId.get(linea.producto_id)
+        if (!p) continue
+        const precio = linea.unidad === 'bulto' ? p.precio_bulto : p.precio_unidad
+        nuevos.push({
+          ...linea,
+          nombre: p.nombre,
+          marca: p.marca,
+          categoria_nombre: p.categoria_nombre,
+          unidades_por_bulto: p.unidades_por_bulto,
+          precio_unitario: Number(precio) || 0,
+          disponible: p.disponible,
+          controla_stock: p.controla_stock,
+        })
+      }
+      const faltantes = carrito.value.length - nuevos.length
+      carrito.value = nuevos
+      persistirCarrito()
+      if (faltantes > 0) toast.warning(`Se quitaron ${faltantes} producto(s) que ya no están disponibles para el nuevo cliente`)
+      else if (nuevos.length) toast.info('Precios actualizados para el nuevo cliente')
+    } catch (e) {
+      toast.error(e?.message || 'No se pudieron actualizar los precios')
     }
-    const faltantes = carrito.value.length - nuevos.length
-    carrito.value = nuevos
-    persistirCarrito()
-    if (faltantes > 0) toast.warning(`Se quitaron ${faltantes} producto(s) que ya no están disponibles para el nuevo cliente`)
-    else if (nuevos.length) toast.info('Precios actualizados para el nuevo cliente')
   }
 
   // ── Carrito ────────────────────────────────────────────────────────────
@@ -263,12 +370,14 @@ export const useAutoventaStore = defineStore('autoventa', () => {
 
   return {
     ruta, cargandoRuta,
-    cliente, catalogo, cargandoCatalogo, habituales,
+    cliente, catalogo, catalogoTotal, catalogoPagina, catalogoHayMas,
+    cargandoCatalogo, cargandoMasCatalogo, categorias, marcas, habituales,
     busqueda, categoriaActiva, filtros, orden, hayFiltros,
     carrito, itemsCount, subtotal,
     ventaEnCurso, idempotencyKey, resultadoVenta,
     cargarRuta, iniciarRuta, cerrarRuta,
     seleccionarCliente, limpiarCliente,
+    cargarCatalogo, cargarMasCatalogo, cargarCategorias, cargarMarcas, repreciar,
     cantidadDe, setCantidad, cambiar, vaciar,
     confirmarVenta, cancelarIntento, limpiarResultado,
     ticketDe, persistirCarrito,

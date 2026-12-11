@@ -18,16 +18,7 @@ const ORDENES = [
   { key: 'stock_desc', label: 'Mayor stock primero' },
 ]
 
-const marcas = computed(() => {
-  const set = new Map()
-  for (const p of store.catalogo) {
-    const m = (p.marca || '').trim()
-    if (m) set.set(m, (set.get(m) || 0) + 1)
-  }
-  return [...set.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([nombre]) => nombre)
-})
+const marcas = computed(() => store.marcas)
 
 const hayActivos = computed(() =>
   store.filtros.soloStock || store.filtros.stockBajo || Boolean(store.filtros.marca)
