@@ -70,6 +70,7 @@ class ClienteCreate(BaseModel):
     nombre: str = Field(..., min_length=1, max_length=150)
     tipo_documento: str = "DNI"
     numero_documento: Optional[str] = None
+    idempotency_key: Optional[str] = Field(None, max_length=64)
     telefono: Optional[str] = None
     email: Optional[str] = None
     direccion: Optional[str] = None
@@ -428,10 +429,21 @@ def crear(
     user: Usuario = Depends(require_role("admin", "encargado", permiso="gestionar_clientes")),
 ):
     """Crea un cliente nuevo."""
+    clave = (data.idempotency_key or "").strip() or None
+    if clave:
+        existente_key = (
+            db.query(Cliente).filter(Cliente.idempotency_key == clave).first()
+        )
+        if existente_key:
+            return RespuestaData(
+                data=_cli_to_dict(existente_key),
+                message="Cliente ya creado",
+            )
     _validar_distribucion(
         data.dia_visita, data.frecuencia, data.categoria_comercio, data.lat, data.lng
     )
     payload = data.model_dump()
+    payload["idempotency_key"] = clave
     telefono, telefono_warning = _normalizar_telefono(payload.get("telefono"))
     payload["telefono"] = telefono
     payload["numero_documento"] = _documento_normalizado(payload.get("numero_documento"))

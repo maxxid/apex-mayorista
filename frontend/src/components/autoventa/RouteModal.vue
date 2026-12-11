@@ -5,6 +5,7 @@ import { formatCurrency as fc } from '@/composables/useUtils'
 const props = defineProps({
   open: { type: Boolean, default: false },
   cargando: { type: Boolean, default: false },
+  online: { type: Boolean, default: true },
 })
 
 const emit = defineEmits(['iniciar'])
@@ -63,10 +64,18 @@ function iniciar() {
             </div>
           </div>
 
+          <p
+            v-if="!online"
+            class="text-[11px] font-semibold text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-xl px-3 py-2 text-center"
+          >
+            <i class="fa-solid fa-wifi-slash mr-1"></i>
+            Sin conexión no se puede iniciar una ruta nueva. Conectate y prepará el modo offline antes de salir.
+          </p>
+
           <button
             type="button"
             class="w-full py-3.5 rounded-2xl bg-brand-600 text-white text-sm font-bold hover:bg-brand-700 active:bg-brand-800 transition-colors disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
-            :disabled="cargando"
+            :disabled="cargando || !online"
             @click="iniciar"
           >
             <i v-if="cargando" class="fa-solid fa-circle-notch animate-spin mr-1.5"></i>

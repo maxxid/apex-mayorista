@@ -45,6 +45,8 @@ const esMixto = computed(() => medioSel.value === 'mixto')
 const esCta = computed(() => medioSel.value === 'cta')
 
 const total = computed(() => store.subtotal)
+const esLocal = computed(() => String(store.cliente?.id || '').startsWith('local-'))
+const guardarOffline = computed(() => !props.online || esLocal.value)
 
 const saldo = computed(() => Number(store.cliente?.saldo_cta_corriente || 0))
 const limite = computed(() => Number(store.cliente?.limite_credito || 0))
@@ -165,8 +167,8 @@ function confirmar() {
             <ClientBar :cliente="store.cliente" compact @elegir="emit('elegir-cliente')" />
           </div>
           <p v-if="!online" class="px-3 pb-2 max-w-md mx-auto w-full">
-            <span class="block text-[10px] font-bold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg px-2 py-1.5">
-              Sin conexión: no se pueden registrar ventas.
+            <span class="block text-[10px] font-bold text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1.5">
+              Sin conexión: la venta se guarda y se sincroniza al volver.
             </span>
           </p>
         </div>
@@ -344,21 +346,28 @@ function confirmar() {
 
         <!-- Barra de confirmación -->
         <div class="border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur px-3 py-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
-          <div class="max-w-md mx-auto w-full flex items-center gap-3">
-            <div class="min-w-0">
-              <span class="block text-[10px] text-slate-400 uppercase font-bold">Total</span>
-              <span class="block text-xl font-mono-data font-bold text-slate-900 dark:text-white">{{ fc(total) }}</span>
+          <div class="max-w-md mx-auto w-full space-y-1.5">
+            <p v-if="guardarOffline" class="text-[10px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1 text-center">
+              <i class="fa-solid fa-cloud-arrow-down mr-1"></i>
+              Se guarda en el teléfono y se sincroniza al volver la conexión.
+            </p>
+            <div class="flex items-center gap-3">
+              <div class="min-w-0">
+                <span class="block text-[10px] text-slate-400 uppercase font-bold">Total</span>
+                <span class="block text-xl font-mono-data font-bold text-slate-900 dark:text-white">{{ fc(total) }}</span>
+              </div>
+              <button
+                type="button"
+                class="flex-1 min-w-0 py-3.5 rounded-2xl text-white text-sm font-bold transition-colors disabled:opacity-40 outline-none focus-visible:ring-2 flex items-center justify-center gap-2"
+                :class="guardarOffline ? 'bg-amber-600 hover:bg-amber-700 active:bg-amber-800 focus-visible:ring-amber-500/50' : 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 focus-visible:ring-emerald-500/50'"
+                :disabled="!valido || store.ventaEnCurso"
+                @click="confirmar"
+              >
+                <i v-if="store.ventaEnCurso" class="fa-solid fa-circle-notch animate-spin"></i>
+                <i v-else class="fa-solid" :class="guardarOffline ? 'fa-cloud-arrow-down' : 'fa-check'"></i>
+                {{ guardarOffline ? 'Guardar venta offline' : 'Confirmar venta' }}
+              </button>
             </div>
-            <button
-              type="button"
-              class="flex-1 min-w-0 py-3.5 rounded-2xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 active:bg-emerald-800 transition-colors disabled:opacity-40 outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 flex items-center justify-center gap-2"
-              :disabled="!valido || store.ventaEnCurso || !online"
-              @click="confirmar"
-            >
-              <i v-if="store.ventaEnCurso" class="fa-solid fa-circle-notch animate-spin"></i>
-              <i v-else class="fa-solid fa-check"></i>
-              Confirmar venta
-            </button>
           </div>
         </div>
       </div>

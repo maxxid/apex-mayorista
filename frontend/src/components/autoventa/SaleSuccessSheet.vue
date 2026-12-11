@@ -18,6 +18,7 @@ const emit = defineEmits(['nueva', 'imprimir', 'ver-ticket', 'conectar', 'despue
 const venta = computed(() => props.resultado?.venta || null)
 const ticket = computed(() => props.resultado?.ticket || null)
 const warnings = computed(() => props.resultado?.warnings || [])
+const esOffline = computed(() => Boolean(props.resultado?.offline))
 const esEfectivo = computed(() => (ticket.value?.medio_pago || '') === 'efectivo')
 const mostrarVuelto = computed(() => esEfectivo.value && props.vuelto != null && props.vuelto > 0)
 </script>
@@ -34,13 +35,25 @@ const mostrarVuelto = computed(() => esEfectivo.value && props.vuelto != null &&
         <div class="w-full sm:max-w-sm bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl shadow-2xl p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4">
           <!-- Check -->
           <div class="flex flex-col items-center text-center gap-2">
-            <span class="w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-              <i class="fa-solid fa-check text-3xl"></i>
+            <span
+              class="w-16 h-16 rounded-full flex items-center justify-center"
+              :class="esOffline
+                ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400'
+                : 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400'"
+            >
+              <i class="fa-solid text-3xl" :class="esOffline ? 'fa-cloud-arrow-down' : 'fa-check'"></i>
             </span>
-            <h2 class="font-display font-bold text-lg text-slate-900 dark:text-white">Venta registrada</h2>
+            <h2 class="font-display font-bold text-lg text-slate-900 dark:text-white">
+              {{ esOffline ? 'Venta guardada offline' : 'Venta registrada' }}
+            </h2>
             <p v-if="venta" class="text-xs text-slate-500 dark:text-slate-400">
               Venta <span class="font-mono-data font-bold text-slate-700 dark:text-slate-200">{{ venta.numero }}</span>
-              <span v-if="resultado?.pedido"> · Pedido <span class="font-mono-data">{{ resultado.pedido.numero }}</span></span>
+              <template v-if="!esOffline && resultado?.pedido">
+                · Pedido <span class="font-mono-data">{{ resultado.pedido.numero }}</span>
+              </template>
+            </p>
+            <p v-if="esOffline" class="text-[10px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1">
+              Se sincroniza al volver la conexión. El número real se asigna en ese momento.
             </p>
           </div>
 

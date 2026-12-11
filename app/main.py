@@ -541,6 +541,14 @@ def _migrate_new_columns():
                 "ON pedidos (idempotency_key)"
             ))
             conn.commit()
+        existentes_cli_idem = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(clientes)"))]
+        if "idempotency_key" not in existentes_cli_idem:
+            conn.execute(sa.text("ALTER TABLE clientes ADD COLUMN idempotency_key VARCHAR(64)"))
+            conn.execute(sa.text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_clientes_idempotency_key "
+                "ON clientes (idempotency_key)"
+            ))
+            conn.commit()
     finally:
         conn.close()
 

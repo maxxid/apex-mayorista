@@ -19,6 +19,7 @@ class Cliente(Base):
     nombre = Column(String(150), nullable=False)
     tipo_documento = Column(String(10), nullable=True, default="DNI")
     numero_documento = Column(String(20), unique=True, nullable=True)
+    idempotency_key = Column(String(64), unique=True, index=True, nullable=True)
     telefono = Column(String(30), nullable=True)
     email = Column(String(100), nullable=True)
     direccion = Column(Text, nullable=True)

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.dependencies import require_role
 from app.database import get_db
+from app.models.reparto import Reparto
 from app.models.usuario import Usuario
 from app.schemas.common import RespuestaData
 from app.services import autoventa_service
@@ -21,6 +22,7 @@ class ItemAutoventa(BaseModel):
     producto_id: int
     cantidad: float
     unidad_pedido: str = "unidad"
+    precio_unitario: Optional[float] = None
 
 
 class CobroAutoventa(BaseModel):
@@ -37,6 +39,8 @@ class AutoventaRequest(BaseModel):
     lng: Optional[float] = None
     idempotency_key: Optional[str] = Field(None, max_length=64)
     forzar_stock: bool = False
+    reparto_id: Optional[int] = None
+    offline_sync: bool = False
 
 
 class IniciarRutaRequest(BaseModel):
@@ -86,12 +90,27 @@ def crear(
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role(*ROLES)),
 ):
-    ruta = autoventa_service.obtener_ruta_activa(db, user.id)
-    if ruta is None:
-        raise HTTPException(
-            status_code=400,
-            detail="No hay una ruta de autoventa activa. Iniciá una ruta primero.",
-        )
+    # Las ventas offline mandan el reparto con el que se vendieron: puede ser
+    # el mismo aunque ya haya cambiado el día. Se valida que siga en ruta.
+    reparto_id = body.reparto_id
+    if reparto_id is not None:
+        reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
+        if reparto is None or reparto.origen != "AUTOVENTA" or reparto.estado != "EN_RUTA":
+            raise HTTPException(
+                status_code=400,
+                detail="La ruta de la venta ya no está activa. Reabrí o iniciá una ruta para sincronizar.",
+            )
+        if (user.rol or "").lower() != "admin" and reparto.repartidor_id != user.id:
+            raise HTTPException(status_code=403, detail="La ruta no te pertenece")
+    else:
+        ruta = autoventa_service.obtener_ruta_activa(db, user.id)
+        if ruta is None:
+            raise HTTPException(
+                status_code=400,
+                detail="No hay una ruta de autoventa activa. Iniciá una ruta primero.",
+            )
+        reparto_id = ruta["reparto_id"]
+
     try:
         resultado = autoventa_service.crear_autoventa(
             db,
@@ -100,11 +119,12 @@ def crear(
             condicion_pago=body.condicion_pago,
             cobros=[c.model_dump() for c in body.cobros] if body.cobros else None,
             preventista_id=user.id,
-            reparto_id=ruta["reparto_id"],
+            reparto_id=reparto_id,
             lat=body.lat,
             lng=body.lng,
             idempotency_key=body.idempotency_key,
             forzar_stock=body.forzar_stock,
+            offline_sync=body.offline_sync,
         )
     except autoventa_service.RequiereConfirmacionStock as e:
         raise HTTPException(
@@ -118,6 +138,15 @@ def crear(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return RespuestaData(data=resultado, message="Venta registrada")
+
+
+@router.get("/ticket-config", response_model=RespuestaData)
+def ticket_config(
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES)),
+):
+    """Datos del negocio para armar tickets offline."""
+    return RespuestaData(data=autoventa_service.datos_negocio(db))
 
 
 @router.get("/{venta_id}/ticket", response_model=RespuestaData)

@@ -16,6 +16,8 @@ from app.models.pedido import Pedido
 from app.models.reparto import Reparto
 from app.models.usuario import Sucursal, Usuario
 from app.models.venta import Venta
+from app.routers import clientes as router_clientes
+from app.routers.clientes import ClienteCreate
 from app.services import autoventa_service, config_service, lote_service
 
 
@@ -447,3 +449,44 @@ def test_autoventa_sin_ruta_falla(db):
             preventista_id=admin.id,
             reparto_id=99999,
         )
+
+
+def test_autoventa_offline_usa_precio_congelado(db):
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=50, precio=1000.0)
+
+    ruta = autoventa_service.iniciar_ruta(db, admin.id)
+    resultado = autoventa_service.crear_autoventa(
+        db,
+        cliente_id=cliente.id,
+        items=[{
+            "producto_id": prod.id,
+            "cantidad": 2,
+            "unidad_pedido": "unidad",
+            "precio_unitario": 777.0,
+        }],
+        condicion_pago="CONTRA_ENTREGA",
+        cobros=[{"medio_pago": "efectivo", "monto": 1554}],
+        preventista_id=admin.id,
+        reparto_id=ruta["reparto_id"],
+        offline_sync=True,
+    )
+
+    venta = db.query(Venta).filter(Venta.id == resultado["venta"]["id"]).first()
+    assert venta.total == 1554.0
+    assert resultado["ticket"]["items"][0]["precio_unitario"] == 777.0
+
+
+def test_cliente_creado_idempotente(db):
+    admin = _admin(db)
+    data = ClienteCreate(
+        nombre="Kiosco Idempotente",
+        numero_documento="IDEM-100",
+        idempotency_key="cli-offline-1",
+    )
+    primero = router_clientes.crear(data, db, admin)
+    segundo = router_clientes.crear(data, db, admin)
+
+    assert primero.data["id"] == segundo.data["id"]
+    assert db.query(Cliente).filter(Cliente.nombre == "Kiosco Idempotente").count() == 1

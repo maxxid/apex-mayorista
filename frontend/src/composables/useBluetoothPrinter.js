@@ -166,6 +166,14 @@ export function buildEscPos(ticket, { ancho: cols = 32, acentos: conAcentos = tr
     const cod = ticket.cliente_codigo ? ` (${ticket.cliente_codigo})` : ''
     text(_wrap(`Cliente: ${ticket.cliente_nombre}${cod}`, cols, 2).join('\n') + '\n')
   }
+  if (ticket.offline) {
+    line()
+    center()
+    bold(true)
+    text('*** PENDIENTE DE SINCRONIZAR ***\n')
+    bold(false)
+    left()
+  }
 
   line()
   for (const it of ticket.items || []) {

@@ -173,6 +173,7 @@ def crear_autoventa(
     lng: Optional[float] = None,
     idempotency_key: Optional[str] = None,
     forzar_stock: bool = False,
+    offline_sync: bool = False,
 ) -> dict:
     """Crea pedido + venta + descuento de stock + cobro.
 
@@ -233,12 +234,18 @@ def crear_autoventa(
         if cantidad <= 0:
             raise ValueError("La cantidad debe ser mayor a 0")
 
-        precio = float(
-            precio_service.resolver_precio(
-                db, producto, unidad, cliente=cliente, lista_precio_id=lista_precio_id
+        precio_congelado = it.get("precio_unitario") if offline_sync else None
+        if precio_congelado is not None:
+            precio = float(precio_congelado)
+            if precio < 0:
+                raise ValueError("El precio congelado no puede ser negativo")
+        else:
+            precio = float(
+                precio_service.resolver_precio(
+                    db, producto, unidad, cliente=cliente, lista_precio_id=lista_precio_id
+                )
+                or 0
             )
-            or 0
-        )
         factor = float(producto.unidades_por_bulto or 1)
         cantidad_base = cantidad * factor if unidad == "bulto" else cantidad
         disp = stock_service.disponible(db, producto.id)
@@ -388,6 +395,24 @@ def datos_ticket(db: Session, venta_id: int) -> dict:
     return _datos_ticket(db, venta, pedido)
 
 
+def datos_negocio(db: Session) -> dict:
+    """Datos del negocio para el encabezado del ticket (cacheables offline)."""
+    from app.config import settings
+    from app.services import config_service
+
+    return {
+        "negocio_nombre": (
+            config_service.get_config(db, "empresa_nombre") or settings.APP_TITLE
+        ),
+        "negocio_direccion": config_service.get_config(db, "empresa_domicilio") or "",
+        "negocio_telefono": (
+            config_service.get_config(db, "empresa_telefono")
+            or config_service.get_config(db, "telefono")
+            or ""
+        ),
+    }
+
+
 def _datos_ticket(db: Session, venta: Venta, pedido: Optional[Pedido]) -> dict:
     cliente = db.query(Cliente).filter(Cliente.id == venta.cliente_id).first() if venta.cliente_id else None
 
@@ -403,19 +428,9 @@ def _datos_ticket(db: Session, venta: Venta, pedido: Optional[Pedido]) -> dict:
             "subtotal": float(vi.subtotal),
         })
 
-    from app.config import settings
-    from app.services import config_service
-
+    negocio = datos_negocio(db)
     return {
-        "negocio_nombre": (
-            config_service.get_config(db, "empresa_nombre") or settings.APP_TITLE
-        ),
-        "negocio_direccion": config_service.get_config(db, "empresa_domicilio") or "",
-        "negocio_telefono": (
-            config_service.get_config(db, "empresa_telefono")
-            or config_service.get_config(db, "telefono")
-            or ""
-        ),
+        **negocio,
         "fecha": _iso_local(venta.fecha),
         "venta_numero": venta.numero,
         "pedido_numero": pedido.numero if pedido else "",

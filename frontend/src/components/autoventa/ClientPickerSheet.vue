@@ -2,16 +2,19 @@
 import { ref, computed, watch, nextTick } from 'vue'
 import api from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useAutoventaStore } from '@/stores/autoventa'
 import { useToastStore } from '@/stores/toasts'
 import { formatCurrency as fc } from '@/composables/useUtils'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
+  online: { type: Boolean, default: true },
 })
 
 const emit = defineEmits(['close', 'seleccionar'])
 
 const auth = useAuthStore()
+const store = useAutoventaStore()
 const toast = useToastStore()
 
 const CATEGORIAS = [
@@ -37,7 +40,8 @@ const creando = ref(false)
 const enviando = ref(false)
 const zonas = ref([])
 const subzonas = ref([])
-const form = ref({ nombre: '', telefono: '', direccion: '', zona_id: '', subzona_id: '', categoria_comercio: '' })
+const listas = ref([])
+const form = ref({ nombre: '', telefono: '', direccion: '', zona_id: '', subzona_id: '', categoria_comercio: '', lista_precio_id: '' })
 const errorForm = ref('')
 
 let buscaTimer = null
@@ -46,19 +50,34 @@ let buscaTimer = null
 // `gestionar_clientes`; el preventista sin permiso recibe 403.
 const puedeCrear = computed(() => auth.isEncargado)
 
+const listasDisponibles = computed(() => {
+  const activas = (listas.value || []).filter(l => l.activo !== false)
+  if (props.online) return activas
+  const ids = (store.offlineMeta?.listas_disponibles || []).map(Number)
+  if (!ids.length) return activas
+  return activas.filter(l => ids.includes(Number(l.id)))
+})
+
 async function cargarZonas() {
   try {
-    const data = await api.get('/api/zonas', { solo_activas: true })
-    zonas.value = Array.isArray(data) ? data : []
+    zonas.value = await store.obtenerZonas()
+  } catch { /* noop */ }
+}
+
+async function cargarListas() {
+  try {
+    listas.value = await store.obtenerListas()
   } catch { /* noop */ }
 }
 
 function _params(page) {
-  const params = { order_by: 'codigo', page, page_size: PAGE_SIZE }
-  if (busqueda.value.trim()) params.search = busqueda.value.trim()
-  if (filtroZona.value === 'sin_zona') params.sin_zona = true
-  else if (filtroZona.value) params.zona_id = Number(filtroZona.value)
-  return params
+  return {
+    search: busqueda.value.trim(),
+    zonaId: filtroZona.value === 'sin_zona' ? '' : filtroZona.value,
+    sinZona: filtroZona.value === 'sin_zona',
+    page,
+    pageSize: PAGE_SIZE,
+  }
 }
 
 async function cargarClientes({ reset = true } = {}) {
@@ -71,7 +90,7 @@ async function cargarClientes({ reset = true } = {}) {
   }
   const page = reset ? 1 : pagina.value + 1
   try {
-    const resp = await api.getFull('/api/clientes', _params(page))
+    const resp = await store.buscarClientes(_params(page))
     const filas = Array.isArray(resp?.data) ? resp.data : []
     clientes.value = reset ? filas : [...clientes.value, ...filas]
     pagina.value = page
@@ -124,6 +143,7 @@ watch(() => props.open, async (abierto) => {
   await Promise.all([
     cargarClientes({ reset: true }),
     zonas.value.length ? Promise.resolve() : cargarZonas(),
+    listas.value.length ? Promise.resolve() : cargarListas(),
   ])
 })
 
@@ -136,12 +156,23 @@ function abrirForm() {
   creando.value = true
   errorForm.value = ''
   if (!zonas.value.length) cargarZonas()
+  if (!listas.value.length) {
+    cargarListas().then(() => {
+      const disponibles = listasDisponibles.value
+      const def = disponibles.find(l => l.es_default) || disponibles[0]
+      if (!form.value.lista_precio_id) form.value.lista_precio_id = def?.id ?? ''
+    })
+  } else {
+    const disponibles = listasDisponibles.value
+    const def = disponibles.find(l => l.es_default) || disponibles[0]
+    if (!form.value.lista_precio_id) form.value.lista_precio_id = def?.id ?? ''
+  }
 }
 
 async function onZonaFormChange() {
   form.value.subzona_id = ''
   subzonas.value = []
-  if (!form.value.zona_id) return
+  if (!form.value.zona_id || !props.online) return
   try {
     const data = await api.get('/api/subzonas', { zona_id: form.value.zona_id, solo_activas: true })
     subzonas.value = Array.isArray(data) ? data : []
@@ -156,16 +187,25 @@ async function guardar() {
   enviando.value = true
   errorForm.value = ''
   try {
-    const creado = await api.post('/api/clientes', {
+    const zona = zonas.value.find(z => String(z.id) === String(form.value.zona_id))
+    const sub = subzonas.value.find(s => String(s.id) === String(form.value.subzona_id))
+    const lista = listas.value.find(l => String(l.id) === String(form.value.lista_precio_id))
+    const creado = await store.crearCliente({
       nombre: form.value.nombre.trim(),
       telefono: form.value.telefono.trim() || null,
       direccion: form.value.direccion.trim() || null,
       zona_id: form.value.zona_id || null,
       subzona_id: form.value.subzona_id || null,
       categoria_comercio: form.value.categoria_comercio || null,
+      lista_precio_id: form.value.lista_precio_id || null,
+    }, {
+      zona_nombre: zona?.nombre || null,
+      subzona_nombre: sub?.nombre || null,
+      lista_precio_nombre: lista?.nombre || null,
     })
-    toast.success(`Cliente ${creado.nombre} creado`)
-    form.value = { nombre: '', telefono: '', direccion: '', zona_id: '', subzona_id: '', categoria_comercio: '' }
+    if (creado.offline) toast.info('Cliente guardado offline: se sincroniza al volver la conexión')
+    else toast.success(`Cliente ${creado.nombre} creado`)
+    form.value = { nombre: '', telefono: '', direccion: '', zona_id: '', subzona_id: '', categoria_comercio: '', lista_precio_id: '' }
     creando.value = false
     await nextTick()
     elegir(creado)
@@ -292,6 +332,9 @@ async function guardar() {
           <!-- Footer: alta de cliente -->
           <div class="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
             <template v-if="!creando">
+              <p v-if="!online" class="text-[10px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1.5 mb-2 text-center">
+                Sin conexión: los clientes nuevos se guardan y se sincronizan al volver.
+              </p>
               <button
                 v-if="puedeCrear"
                 type="button"
@@ -347,6 +390,16 @@ async function guardar() {
                 </select>
               </div>
               <select
+                v-model="form.lista_precio_id"
+                class="w-full px-2 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 outline-none focus:border-brand-500"
+              >
+                <option value="">Lista de precios (default)</option>
+                <option v-for="l in listasDisponibles" :key="l.id" :value="l.id">{{ l.nombre }}</option>
+              </select>
+              <p v-if="!listasDisponibles.length" class="text-[10px] text-amber-600 dark:text-amber-400">
+                No hay listas de precios disponibles offline. Prepará el modo offline o conectate.
+              </p>
+              <select
                 v-model="form.categoria_comercio"
                 class="w-full px-2 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 outline-none focus:border-brand-500"
               >
@@ -355,6 +408,9 @@ async function guardar() {
               </select>
 
               <p v-if="errorForm" class="text-[11px] text-red-600 dark:text-red-400 font-semibold">{{ errorForm }}</p>
+              <p v-if="!online" class="text-[10px] text-amber-700 dark:text-amber-300">
+                Se guarda offline y se sincroniza al volver la conexión.
+              </p>
 
               <div class="flex gap-2 pt-1">
                 <button

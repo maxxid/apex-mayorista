@@ -1,9 +1,15 @@
 import { defineStore } from 'pinia'
 import { ref, reactive, computed } from 'vue'
-import api from '@/services/api'
+import api, { esErrorDeRed } from '@/services/api'
 import { useToastStore } from '@/stores/toasts'
+import { offlineGet, offlineSet, offlineDel } from '@/services/offlineDb'
 
 const CLAVE_CARRITO = 'apex-autoventa-carrito'
+const CLAVE_COLA = 'apex-autoventa-cola'
+const CLAVE_MAPA_CLIENTES = 'apex-autoventa-clientes-map'
+const CLAVE_NEGOCIO = 'apex-autoventa-negocio'
+const CLAVE_SINCRONIZADAS = 'apex-autoventa-sincronizadas'
+const PAGE_SIZE = 40
 
 function _lista(resp) { return Array.isArray(resp) ? resp : (resp?.data || []) }
 function _obj(resp) { return resp?.data && !Array.isArray(resp.data) ? resp.data : resp }
@@ -13,14 +19,33 @@ function nuevaKey() {
   return `av-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 }
 
-function leerCarrito() {
-  try { return JSON.parse(localStorage.getItem(CLAVE_CARRITO)) || null } catch { return null }
-}
-function guardarCarrito(data) {
+function leerJSON(clave, fallback) {
   try {
-    if (!data) localStorage.removeItem(CLAVE_CARRITO)
-    else localStorage.setItem(CLAVE_CARRITO, JSON.stringify(data))
-  } catch { /* noop */ }
+    const raw = localStorage.getItem(clave)
+    return raw ? JSON.parse(raw) : fallback
+  } catch { return fallback }
+}
+function guardarJSON(clave, valor) {
+  try { localStorage.setItem(clave, JSON.stringify(valor)) } catch { /* noop */ }
+}
+function borrarJSON(clave) {
+  try { localStorage.removeItem(clave) } catch { /* noop */ }
+}
+
+function leerCarrito() { return leerJSON(CLAVE_CARRITO, null) }
+function guardarCarrito(data) {
+  if (!data) borrarJSON(CLAVE_CARRITO)
+  else guardarJSON(CLAVE_CARRITO, data)
+}
+
+function hoyLocal(iso) {
+  const d = iso ? new Date(iso) : new Date()
+  if (isNaN(d.getTime())) return ''
+  return d.toLocaleDateString('sv', { timeZone: 'America/Argentina/Buenos_Aires' })
+}
+
+function codigoOffline() {
+  return `OFF-${nuevaKey().slice(0, 5).toUpperCase()}`
 }
 
 export function lineKey(productoId, unidad) {
@@ -44,9 +69,10 @@ export const useAutoventaStore = defineStore('autoventa', () => {
   const cargandoMasCatalogo = ref(false)
   const categorias = ref([])
   const marcas = ref([])
+  const listas = ref([])
   const habituales = ref([])
 
-  // ── Navegación del catálogo (server-side) ──────────────────────────────
+  // ── Navegación del catálogo (server-side, local si offline) ────────────
   const busqueda = ref('')
   const categoriaActiva = ref('todo')
   const filtros = reactive({ soloStock: false, stockBajo: false, marca: '' })
@@ -63,12 +89,36 @@ export const useAutoventaStore = defineStore('autoventa', () => {
   const idempotencyKey = ref('')
   const resultadoVenta = ref(null)
 
+  // ── Offline ────────────────────────────────────────────────────────────
+  const online = ref(typeof navigator !== 'undefined' ? navigator.onLine : true)
+  const cola = ref(leerJSON(CLAVE_COLA, []))
+  const mapaClientes = ref(leerJSON(CLAVE_MAPA_CLIENTES, {}))
+  const negocio = ref(leerJSON(CLAVE_NEGOCIO, null))
+  const sincronizadas = ref(leerJSON(CLAVE_SINCRONIZADAS, []))
+  const offlineMeta = ref(null)
+  const preparandoOffline = ref(false)
+  const offlineProgress = ref('')
+  const sincronizando = ref(false)
+  let offlineInit = false
+  let retryTimer = null
+
   const itemsCount = computed(() =>
     carrito.value.reduce((n, l) => n + (Number(l.cantidad) || 0), 0)
   )
   const subtotal = computed(() =>
     Math.round(carrito.value.reduce((s, l) => s + (Number(l.cantidad) || 0) * (Number(l.precio_unitario) || 0), 0) * 100) / 100
   )
+
+  const pendientesCount = computed(() => cola.value.length)
+  const ventasPendientes = computed(() => cola.value.filter(o => o.tipo === 'venta').length)
+  const offlineListo = computed(() => Boolean(offlineMeta.value?.preparedAt))
+  const esClienteLocal = computed(() => String(cliente.value?.id || '').startsWith('local-'))
+
+  function _guardarCola() { guardarJSON(CLAVE_COLA, cola.value) }
+  function _guardarMapa() { guardarJSON(CLAVE_MAPA_CLIENTES, mapaClientes.value) }
+  function _marcarSinRed() {
+    online.value = false
+  }
 
   // ── Persistencia del carrito ───────────────────────────────────────────
   function persistirCarrito() {
@@ -89,15 +139,79 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     carrito.value = Array.isArray(data.items) ? data.items : []
   }
 
+  // ── Inicialización offline ─────────────────────────────────────────────
+  function initOffline() {
+    if (offlineInit || typeof window === 'undefined') return
+    offlineInit = true
+    window.addEventListener('online', () => {
+      online.value = true
+      sincronizarCola()
+    })
+    window.addEventListener('offline', () => { online.value = false })
+    cargarMetaOffline()
+    if (online.value) sincronizarCola()
+    // Si un fetch falló pero el navegador sigue "online" (servidor caído),
+    // no hay evento `online` para recuperar el estado: se reintenta solo.
+    if (!retryTimer) {
+      retryTimer = setInterval(async () => {
+        if (online.value) return
+        try {
+          await api.get('/health')
+          online.value = true
+          sincronizarCola()
+        } catch { /* sigue offline */ }
+      }, 30000)
+    }
+  }
+
+  async function probarConexion() {
+    try {
+      await api.get('/health')
+      online.value = true
+      await sincronizarCola()
+      return true
+    } catch {
+      online.value = false
+      return false
+    }
+  }
+
+  async function cargarMetaOffline() {
+    try {
+      const meta = await offlineGet('meta')
+      if (meta) offlineMeta.value = meta
+      const neg = await offlineGet('negocio')
+      if (neg) negocio.value = neg
+      const ls = await offlineGet('listas')
+      if (ls) listas.value = ls
+    } catch { /* noop */ }
+  }
+
   // ── Ruta ───────────────────────────────────────────────────────────────
   async function cargarRuta() {
     cargandoRuta.value = true
     try {
       const data = await api.get('/api/autoventa/ruta')
       ruta.value = data || null
-      if (ruta.value) restaurarCarrito()
+      if (ruta.value) {
+        await offlineSet('ruta', ruta.value)
+        restaurarCarrito()
+      } else {
+        await offlineDel('ruta')
+      }
     } catch (e) {
-      toast.error(e?.message || 'No se pudo consultar la ruta')
+      if (esErrorDeRed(e)) {
+        _marcarSinRed()
+        const cache = await offlineGet('ruta')
+        if (cache && hoyLocal(cache.fecha) === hoyLocal(new Date().toISOString())) {
+          ruta.value = cache
+          restaurarCarrito()
+        } else {
+          ruta.value = null
+        }
+      } else {
+        toast.error(e?.message || 'No se pudo consultar la ruta')
+      }
     } finally {
       cargandoRuta.value = false
     }
@@ -105,14 +219,25 @@ export const useAutoventaStore = defineStore('autoventa', () => {
 
   async function iniciarRuta(montoInicial) {
     const data = _obj(await api.post('/api/autoventa/ruta/iniciar', { monto_inicial: Number(montoInicial) || 0 }))
+    online.value = true
     ruta.value = data
+    await offlineSet('ruta', data)
     restaurarCarrito()
     return data
   }
 
   async function cerrarRuta() {
+    if (!online.value) {
+      throw new Error('Necesitás conexión para cerrar la ruta y rendir la caja.')
+    }
+    if (cola.value.some(o => o.tipo === 'venta')) {
+      throw new Error(
+        `Tenés ${ventaPendienteTexto()} sin sincronizar. Conectate, sincronizá y después cerrá la ruta.`
+      )
+    }
     const data = _obj(await api.post('/api/autoventa/ruta/cerrar'))
     ruta.value = null
+    await offlineDel('ruta')
     carrito.value = []
     cliente.value = null
     catalogo.value = []
@@ -126,12 +251,178 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     return data
   }
 
-  // ── Cliente / catálogo ────────────────────────────────────────────────
+  function ventaPendienteTexto() {
+    const n = ventasPendientes.value
+    return `${n} venta${n === 1 ? '' : 's'} offline`
+  }
+
+  // ── Clientes offline ───────────────────────────────────────────────────
+  function _clienteDesdeOp(op) {
+    const p = op.payload || {}
+    return {
+      id: op.local_id,
+      nombre: p.nombre,
+      telefono: p.telefono,
+      direccion: p.direccion,
+      zona_id: p.zona_id ?? null,
+      zona_nombre: op.zona_nombre || null,
+      subzona_id: p.subzona_id ?? null,
+      subzona_nombre: op.subzona_nombre || null,
+      lista_precio_id: p.lista_precio_id ?? null,
+      lista_precio_nombre: op.lista_precio_nombre || null,
+      categoria_comercio: p.categoria_comercio || null,
+      codigo_cliente: op.codigo_local || 'OFF',
+      saldo_cta_corriente: 0,
+      limite_credito: 0,
+      activo: true,
+      offline: true,
+    }
+  }
+
+  function _filtrarClientesLocales(clientes, { search = '', zonaId = '', sinZona = false } = {}) {
+    const q = String(search || '').trim().toLowerCase()
+    return clientes.filter(c => {
+      if (sinZona && c.zona_id != null) return false
+      if (!sinZona && zonaId && String(c.zona_id) !== String(zonaId)) return false
+      if (!q) return true
+      return [c.nombre, c.codigo_cliente, c.numero_documento, c.telefono]
+        .some(v => String(v || '').toLowerCase().includes(q))
+    })
+  }
+
+  async function buscarClientes({ search = '', zonaId = '', sinZona = false, page = 1, pageSize = 50 } = {}) {
+    const locales = cola.value
+      .filter(o => o.tipo === 'cliente')
+      .map(_clienteDesdeOp)
+
+    if (online.value) {
+      try {
+        const params = { order_by: 'codigo', page, page_size: pageSize }
+        if (search) params.search = search
+        if (sinZona) params.sin_zona = true
+        else if (zonaId) params.zona_id = Number(zonaId)
+        const resp = await api.getFull('/api/clientes', params)
+        if (page === 1 && locales.length) {
+          const extra = _filtrarClientesLocales(locales, { search, zonaId, sinZona })
+          resp.data = [...extra, ...(resp.data || [])]
+          resp.total = (Number(resp.total) || 0) + extra.length
+        }
+        return resp
+      } catch (e) {
+        if (!esErrorDeRed(e)) throw e
+        _marcarSinRed()
+      }
+    }
+
+    const cache = (await offlineGet('clientes')) || []
+    const todos = [...locales, ...cache]
+    const vistos = new Set()
+    const unicos = todos.filter(c => {
+      const key = String(c.id)
+      if (vistos.has(key)) return false
+      vistos.add(key)
+      return true
+    })
+    const filtrados = _filtrarClientesLocales(unicos, { search, zonaId, sinZona })
+    const start = (Math.max(1, page) - 1) * pageSize
+    return {
+      data: filtrados.slice(start, start + pageSize),
+      total: filtrados.length,
+      page,
+      page_size: pageSize,
+      offline: true,
+    }
+  }
+
+  async function crearCliente(payload, nombres = {}) {
+    if (online.value) {
+      try {
+        return await api.post('/api/clientes', payload)
+      } catch (e) {
+        if (!esErrorDeRed(e)) throw e
+        _marcarSinRed()
+      }
+    }
+    return crearClienteOffline(payload, nombres)
+  }
+
+  function crearClienteOffline(payload, nombres = {}) {
+    const localId = `local-${nuevaKey()}`
+    const clave = nuevaKey()
+    let listaId = payload.lista_precio_id || null
+    if (!listaId) {
+      const disponibles = offlineMeta.value?.listas_disponibles || []
+      const def = listas.value.find(l => l.es_default)
+      if (def && (!disponibles.length || disponibles.includes(def.id))) listaId = def.id
+      else if (disponibles.length) listaId = disponibles[0]
+      else if (listas.value.length) listaId = (def || listas.value[0]).id
+    }
+    const op = {
+      id: `op-${nuevaKey()}`,
+      tipo: 'cliente',
+      local_id: localId,
+      codigo_local: codigoOffline(),
+      zona_nombre: nombres.zona_nombre || null,
+      subzona_nombre: nombres.subzona_nombre || null,
+      lista_precio_nombre: nombres.lista_precio_nombre || null,
+      payload: { ...payload, lista_precio_id: listaId, idempotency_key: clave },
+      estado: 'pendiente',
+      error: '',
+      creado: new Date().toISOString(),
+    }
+    cola.value.push(op)
+    _guardarCola()
+    return _clienteDesdeOp(op)
+  }
+
+  async function obtenerZonas() {
+    if (online.value) {
+      try {
+        const data = await api.get('/api/zonas', { solo_activas: true })
+        const zonas = Array.isArray(data) ? data : []
+        await offlineSet('zonas', zonas)
+        return zonas
+      } catch (e) {
+        if (!esErrorDeRed(e)) throw e
+        _marcarSinRed()
+      }
+    }
+    return (await offlineGet('zonas')) || []
+  }
+
+  async function obtenerListas() {
+    if (online.value) {
+      try {
+        const data = await api.get('/api/listas-precios')
+        const arr = Array.isArray(data) ? data : []
+        listas.value = arr
+        await offlineSet('listas', arr)
+        return arr
+      } catch (e) {
+        if (!esErrorDeRed(e)) return listas.value
+        _marcarSinRed()
+      }
+    }
+    const cache = await offlineGet('listas')
+    if (cache?.length) listas.value = cache
+    return listas.value
+  }
+
+  // ── Catálogo ───────────────────────────────────────────────────────────
+  function _listKey(c = cliente.value) {
+    return c?.lista_precio_id == null ? 'default' : String(c.lista_precio_id)
+  }
+
+  async function _cacheCatalogoActual() {
+    const cache = await offlineGet(`catalogo:${_listKey()}`)
+    return cache
+  }
+
   function _catParams(page) {
     const params = {
       cliente_id: cliente.value.id,
       page,
-      page_size: 40,
+      page_size: PAGE_SIZE,
       orden: orden.value,
     }
     if (busqueda.value.trim()) params.search = busqueda.value.trim()
@@ -144,8 +435,69 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     return params
   }
 
+  function _filtrarCatalogoLocal(rows) {
+    let base = rows || []
+    if (categoriaActiva.value !== 'todo' && categoriaActiva.value !== 'habituales') {
+      const id = Number(categoriaActiva.value)
+      base = base.filter(p => Number(p.categoria_id) === id)
+    }
+    if (filtros.marca) base = base.filter(p => (p.marca || '') === filtros.marca)
+    if (filtros.soloStock) {
+      base = base.filter(p => p.controla_stock === false || (Number(p.disponible) || 0) > 0)
+    }
+    if (filtros.stockBajo) {
+      base = base.filter(p => p.controla_stock !== false && (Number(p.disponible) || 0) > 0 && (Number(p.disponible) || 0) <= 10)
+    }
+    const q = busqueda.value.trim().toLowerCase()
+    if (q) {
+      base = base.filter(p =>
+        [p.nombre, p.marca, p.codigo_barras, p.sku].some(v => String(v || '').toLowerCase().includes(q))
+      )
+    }
+    const ordenActual = orden.value
+    if (ordenActual === 'nombre_desc') base = [...base].sort((a, b) => String(b.nombre).localeCompare(String(a.nombre)))
+    else if (ordenActual === 'precio_asc') base = [...base].sort((a, b) => (a.precio_unidad || 0) - (b.precio_unidad || 0))
+    else if (ordenActual === 'precio_desc') base = [...base].sort((a, b) => (b.precio_unidad || 0) - (a.precio_unidad || 0))
+    else if (ordenActual === 'stock_desc') base = [...base].sort((a, b) => (Number(b.disponible) ?? -1) - (Number(a.disponible) ?? -1))
+    else base = [...base].sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)))
+    return base
+  }
+
+  async function _cargarCatalogoOffline(reset) {
+    if (reset) cargandoCatalogo.value = true
+    else cargandoMasCatalogo.value = true
+    try {
+      const cache = await _cacheCatalogoActual()
+      if (!cache?.rows?.length) {
+        catalogo.value = []
+        catalogoTotal.value = 0
+        catalogoPagina.value = 1
+        catalogoHayMas.value = false
+        if (reset) toast.warning('No hay catálogo offline para este cliente. Conectate y prepará el modo offline.')
+        return
+      }
+      const filtrados = _filtrarCatalogoLocal(cache.rows)
+      if (reset) {
+        catalogo.value = filtrados.slice(0, PAGE_SIZE)
+        catalogoPagina.value = 1
+      } else {
+        const start = catalogo.value.length
+        catalogo.value = [...catalogo.value, ...filtrados.slice(start, start + PAGE_SIZE)]
+        catalogoPagina.value += 1
+      }
+      catalogoTotal.value = filtrados.length
+      catalogoHayMas.value = catalogo.value.length < filtrados.length
+    } finally {
+      cargandoCatalogo.value = false
+      cargandoMasCatalogo.value = false
+    }
+  }
+
   async function cargarCatalogo({ reset = true } = {}) {
     if (!cliente.value) return
+    if (!online.value || esClienteLocal.value) {
+      return _cargarCatalogoOffline(reset)
+    }
     if (reset) {
       cargandoCatalogo.value = true
       catalogoPagina.value = 1
@@ -162,11 +514,16 @@ export const useAutoventaStore = defineStore('autoventa', () => {
       catalogoTotal.value = Number(resp?.total) || catalogo.value.length
       catalogoHayMas.value = catalogo.value.length < catalogoTotal.value
     } catch (e) {
-      toast.error(e?.message || 'No se pudo cargar el catálogo')
-      if (reset) {
-        catalogo.value = []
-        catalogoTotal.value = 0
-        catalogoHayMas.value = false
+      if (esErrorDeRed(e)) {
+        _marcarSinRed()
+        await _cargarCatalogoOffline(reset)
+      } else {
+        toast.error(e?.message || 'No se pudo cargar el catálogo')
+        if (reset) {
+          catalogo.value = []
+          catalogoTotal.value = 0
+          catalogoHayMas.value = false
+        }
       }
     } finally {
       cargandoCatalogo.value = false
@@ -179,26 +536,54 @@ export const useAutoventaStore = defineStore('autoventa', () => {
   }
 
   async function cargarCategorias() {
-    try {
-      const data = await api.get('/api/categorias')
-      categorias.value = Array.isArray(data) ? data : []
-    } catch {
-      categorias.value = []
+    if (online.value) {
+      try {
+        const data = await api.get('/api/categorias')
+        categorias.value = Array.isArray(data) ? data : []
+        await offlineSet('categorias', categorias.value)
+        return
+      } catch (e) {
+        if (!esErrorDeRed(e)) { categorias.value = []; return }
+        _marcarSinRed()
+      }
     }
+    const cache = await offlineGet('categorias')
+    if (cache?.length) { categorias.value = cache; return }
+    const cat = await _cacheCatalogoActual()
+    const mapa = new Map()
+    for (const p of cat?.rows || []) {
+      if (p.categoria_id != null && !mapa.has(p.categoria_id)) {
+        mapa.set(p.categoria_id, {
+          id: p.categoria_id,
+          nombre: p.categoria_nombre || 'Otros',
+          color: p.categoria_color || null,
+          cantidad_productos: 0,
+        })
+      }
+    }
+    categorias.value = [...mapa.values()].sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)))
   }
 
   async function cargarMarcas() {
     if (!cliente.value) { marcas.value = []; return }
-    try {
-      const data = await api.get('/api/pedidos/catalogo/marcas', { cliente_id: cliente.value.id })
-      marcas.value = Array.isArray(data) ? data : []
-    } catch {
-      marcas.value = []
+    if (online.value && !esClienteLocal.value) {
+      try {
+        const data = await api.get('/api/pedidos/catalogo/marcas', { cliente_id: cliente.value.id })
+        marcas.value = Array.isArray(data) ? data : []
+        return
+      } catch (e) {
+        if (!esErrorDeRed(e)) { marcas.value = []; return }
+        _marcarSinRed()
+      }
     }
+    const cache = await _cacheCatalogoActual()
+    const set = new Set()
+    for (const p of cache?.rows || []) if (p.marca) set.add(p.marca)
+    marcas.value = [...set].sort((a, b) => String(a).localeCompare(String(b)))
   }
 
   async function cargarHabituales() {
-    if (!cliente.value) { habituales.value = []; return }
+    if (!cliente.value || !online.value || esClienteLocal.value) { habituales.value = []; return }
     try {
       const data = await api.get(`/api/clientes/${cliente.value.id}/habitual`, { dias: 90 })
       habituales.value = Array.isArray(data) ? data : []
@@ -243,40 +628,55 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     persistirCarrito()
   }
 
-  // Al cambiar de cliente se reprecian solo los productos del carrito, sin
-  // depender de que estén en la página visible del catálogo.
+  function _repreciarConFilas(filas) {
+    const porId = new Map((filas || []).map(p => [p.id, p]))
+    const nuevos = []
+    for (const linea of carrito.value) {
+      const p = porId.get(linea.producto_id)
+      if (!p) continue
+      const precio = linea.unidad === 'bulto' ? p.precio_bulto : p.precio_unidad
+      nuevos.push({
+        ...linea,
+        nombre: p.nombre,
+        marca: p.marca,
+        categoria_nombre: p.categoria_nombre,
+        unidades_por_bulto: p.unidades_por_bulto,
+        precio_unitario: Number(precio) || 0,
+        disponible: p.disponible,
+        controla_stock: p.controla_stock,
+      })
+    }
+    const faltantes = carrito.value.length - nuevos.length
+    carrito.value = nuevos
+    persistirCarrito()
+    return faltantes
+  }
+
   async function repreciar() {
     if (!carrito.value.length || !cliente.value) return
+    if (!online.value || esClienteLocal.value) {
+      const cache = await _cacheCatalogoActual()
+      const faltantes = _repreciarConFilas(cache?.rows || [])
+      if (faltantes > 0) toast.warning(`Se quitaron ${faltantes} producto(s) que no están en el catálogo offline`)
+      return
+    }
     const ids = [...new Set(carrito.value.map(l => l.producto_id))]
     try {
       const filas = await api.get('/api/pedidos/catalogo/precios', {
         cliente_id: cliente.value.id,
         producto_ids: ids.join(','),
       })
-      const porId = new Map((Array.isArray(filas) ? filas : []).map(p => [p.id, p]))
-      const nuevos = []
-      for (const linea of carrito.value) {
-        const p = porId.get(linea.producto_id)
-        if (!p) continue
-        const precio = linea.unidad === 'bulto' ? p.precio_bulto : p.precio_unidad
-        nuevos.push({
-          ...linea,
-          nombre: p.nombre,
-          marca: p.marca,
-          categoria_nombre: p.categoria_nombre,
-          unidades_por_bulto: p.unidades_por_bulto,
-          precio_unitario: Number(precio) || 0,
-          disponible: p.disponible,
-          controla_stock: p.controla_stock,
-        })
-      }
-      const faltantes = carrito.value.length - nuevos.length
-      carrito.value = nuevos
-      persistirCarrito()
+      const faltantes = _repreciarConFilas(Array.isArray(filas) ? filas : [])
       if (faltantes > 0) toast.warning(`Se quitaron ${faltantes} producto(s) que ya no están disponibles para el nuevo cliente`)
-      else if (nuevos.length) toast.info('Precios actualizados para el nuevo cliente')
+      else if (carrito.value.length) toast.info('Precios actualizados para el nuevo cliente')
     } catch (e) {
-      toast.error(e?.message || 'No se pudieron actualizar los precios')
+      if (esErrorDeRed(e)) {
+        _marcarSinRed()
+        const cache = await _cacheCatalogoActual()
+        _repreciarConFilas(cache?.rows || [])
+      } else {
+        toast.error(e?.message || 'No se pudieron actualizar los precios')
+      }
     }
   }
 
@@ -328,10 +728,83 @@ export const useAutoventaStore = defineStore('autoventa', () => {
       producto_id: l.producto_id,
       cantidad: l.cantidad,
       unidad_pedido: l.unidad,
+      precio_unitario: Number(l.precio_unitario) || 0,
     }))
   }
 
-  async function confirmarVenta({ condicion_pago, cobros, lat = null, lng = null, forzar_stock = false }) {
+  function _medioDeVenta(condicion, cobros) {
+    if (String(condicion || '').toUpperCase() === 'CUENTA_CORRIENTE') return 'cta_corriente'
+    const medios = [...new Set((cobros || []).map(c => c.medio_pago).filter(Boolean))]
+    if (medios.length === 1) return medios[0]
+    if (medios.length > 1) return 'mixto'
+    return 'efectivo'
+  }
+
+  function _ticketProvisional(payload, pagaCon) {
+    const base = negocio.value || {}
+    const total = Math.round(carrito.value.reduce((s, l) => s + (Number(l.cantidad) || 0) * (Number(l.precio_unitario) || 0), 0) * 100) / 100
+    const ticket = {
+      negocio_nombre: base.negocio_nombre || 'ApexERP',
+      negocio_direccion: base.negocio_direccion || '',
+      negocio_telefono: base.negocio_telefono || '',
+      fecha: new Date().toISOString(),
+      venta_numero: payload.numero_local || codigoOffline(),
+      pedido_numero: '',
+      cliente_nombre: cliente.value?.nombre || 'Consumidor Final',
+      cliente_codigo: cliente.value?.codigo_cliente || '',
+      items: carrito.value.map(l => ({
+        nombre: l.nombre,
+        cantidad: l.cantidad,
+        unidad: l.unidad,
+        unidades_por_bulto: l.unidad === 'bulto' ? l.unidades_por_bulto : null,
+        precio_unitario: Number(l.precio_unitario) || 0,
+        subtotal: Math.round((Number(l.cantidad) || 0) * (Number(l.precio_unitario) || 0) * 100) / 100,
+      })),
+      subtotal: total,
+      descuento: 0,
+      total,
+      medio_pago: _medioDeVenta(payload.condicion_pago, payload.cobros),
+      offline: true,
+    }
+    if (pagaCon != null && Number(pagaCon) > total) ticket.paga_con = Number(pagaCon)
+    return ticket
+  }
+
+  function _encolarVenta(payload, { pagaCon = null } = {}) {
+    const numeroLocal = codigoOffline()
+    const ticket = _ticketProvisional({ ...payload, numero_local: numeroLocal }, pagaCon)
+    const op = {
+      id: `op-${nuevaKey()}`,
+      tipo: 'venta',
+      numero_local: numeroLocal,
+      payload: {
+        ...payload,
+        numero_local: numeroLocal,
+        offline_sync: true,
+        forzar_stock: true,
+      },
+      ticket,
+      paga_con: pagaCon,
+      estado: 'pendiente',
+      error: '',
+      creado: new Date().toISOString(),
+      venta_id: null,
+      numero_real: null,
+      ticket_real: null,
+      warnings: [],
+    }
+    cola.value.push(op)
+    _guardarCola()
+    return {
+      offline: true,
+      venta: { id: null, numero: numeroLocal, total: ticket.total },
+      pedido: { id: null, numero: '' },
+      ticket,
+      warnings: [],
+    }
+  }
+
+  async function confirmarVenta({ condicion_pago, cobros, lat = null, lng = null, forzar_stock = false, pagaCon = null }) {
     if (!cliente.value) throw new Error('Elegí un cliente primero')
     if (!carrito.value.length) throw new Error('El carrito está vacío')
     if (!ruta.value) throw new Error('Iniciá una ruta primero')
@@ -346,15 +819,268 @@ export const useAutoventaStore = defineStore('autoventa', () => {
       lng,
       idempotency_key: idempotencyKey.value,
       forzar_stock,
+      reparto_id: ruta.value.reparto_id,
+    }
+
+    const cerrarVenta = (resultado) => {
+      idempotencyKey.value = ''
+      carrito.value = []
+      persistirCarrito()
+      resultadoVenta.value = resultado
+      return resultado
+    }
+
+    if (!online.value || esClienteLocal.value) {
+      return cerrarVenta(_encolarVenta(payload, { pagaCon }))
+    }
+
+    try {
+      const resultado = await api.post('/api/autoventa', payload)
+      const base = {
+        negocio_nombre: resultado.ticket?.negocio_nombre,
+        negocio_direccion: resultado.ticket?.negocio_direccion,
+        negocio_telefono: resultado.ticket?.negocio_telefono,
+      }
+      if (base.negocio_nombre) {
+        negocio.value = base
+        guardarJSON(CLAVE_NEGOCIO, base)
+        offlineSet('negocio', base)
+      }
+      return cerrarVenta(resultado)
+    } catch (e) {
+      if (esErrorDeRed(e)) {
+        _marcarSinRed()
+        return cerrarVenta(_encolarVenta(payload, { pagaCon }))
+      }
+      throw e
+    }
+  }
+
+  // ── Preparar modo offline ──────────────────────────────────────────────
+  async function _fetchAllClientes() {
+    const out = []
+    let page = 1
+    while (true) {
+      const resp = await api.getFull('/api/clientes', { order_by: 'codigo', page, page_size: 1000 })
+      const filas = Array.isArray(resp?.data) ? resp.data : []
+      out.push(...filas)
+      const total = Number(resp?.total) || out.length
+      if (!filas.length || out.length >= total) break
+      page++
+    }
+    return out
+  }
+
+  async function _fetchAllCatalogo(clienteId) {
+    const out = []
+    let page = 1
+    while (true) {
+      const resp = await api.getFull('/api/pedidos/catalogo', {
+        cliente_id: clienteId,
+        page,
+        page_size: 200,
+        orden: 'nombre_asc',
+      })
+      const filas = Array.isArray(resp?.data) ? resp.data : []
+      out.push(...filas)
+      const total = Number(resp?.total) || out.length
+      if (!filas.length || out.length >= total) break
+      page++
+    }
+    return out
+  }
+
+  async function prepararOffline() {
+    if (preparandoOffline.value) return
+    preparandoOffline.value = true
+    offlineProgress.value = 'Conectando…'
+    try {
+      if (!online.value) throw new Error('Necesitás conexión para preparar el modo offline.')
+      const [clientes, zonas, cats, neg, listasData] = await Promise.all([
+        _fetchAllClientes(),
+        api.get('/api/zonas', { solo_activas: true }).catch(() => []),
+        api.get('/api/categorias').catch(() => []),
+        api.get('/api/autoventa/ticket-config').catch(() => null),
+        api.get('/api/listas-precios').catch(() => []),
+      ])
+      await offlineSet('clientes', clientes)
+      await offlineSet('zonas', Array.isArray(zonas) ? zonas : [])
+      await offlineSet('categorias', Array.isArray(cats) ? cats : [])
+      if (Array.isArray(listasData)) {
+        listas.value = listasData
+        await offlineSet('listas', listasData)
+      }
+      if (neg) {
+        negocio.value = neg
+        guardarJSON(CLAVE_NEGOCIO, neg)
+        await offlineSet('negocio', neg)
+      }
+
+      const listaDefault = (listasData || []).find(l => l.es_default) || null
+      const listasPorClave = new Map()
+      for (const c of clientes) {
+        const key = c.lista_precio_id == null ? 'default' : String(c.lista_precio_id)
+        if (!listasPorClave.has(key)) listasPorClave.set(key, c)
+      }
+      const listasOk = []
+      const disponibles = new Set()
+      for (const [key, c] of listasPorClave) {
+        offlineProgress.value = `Catálogo ${c.lista_precio_nombre || key}…`
+        const filas = await _fetchAllCatalogo(c.id)
+        const cache = { rows: filas, updatedAt: Date.now(), cliente_id: c.id }
+        await offlineSet(`catalogo:${key}`, cache)
+        listasOk.push(key)
+        if (key === 'default') {
+          if (listaDefault) {
+            disponibles.add(listaDefault.id)
+            await offlineSet(`catalogo:${listaDefault.id}`, cache)
+          }
+        } else {
+          disponibles.add(Number(key))
+          if (listaDefault && Number(key) === listaDefault.id) {
+            await offlineSet('catalogo:default', cache)
+          }
+        }
+      }
+      if (listaDefault) disponibles.add(listaDefault.id)
+      if (ruta.value) await offlineSet('ruta', ruta.value)
+      const meta = {
+        preparedAt: Date.now(),
+        clientes: clientes.length,
+        listas: listasOk,
+        listas_disponibles: [...disponibles],
+      }
+      await offlineSet('meta', meta)
+      offlineMeta.value = meta
+      toast.success(`Modo offline listo: ${clientes.length} cliente(s) y ${listasOk.length} catálogo(s)`)
+    } catch (e) {
+      if (esErrorDeRed(e)) _marcarSinRed()
+      toast.error(e?.message || 'No se pudo preparar el modo offline')
+      throw e
+    } finally {
+      preparandoOffline.value = false
+      offlineProgress.value = ''
+    }
+  }
+
+  // ── Sincronización ─────────────────────────────────────────────────────
+  function _resolverClienteId(id) {
+    if (!String(id || '').startsWith('local-')) return id
+    return mapaClientes.value[id] || null
+  }
+
+  async function _sincronizarCliente(op) {
+    const clienteCreado = await api.post('/api/clientes', op.payload)
+    mapaClientes.value[op.local_id] = clienteCreado.id
+    _guardarMapa()
+    cola.value = cola.value.filter(o => o.id !== op.id)
+    _guardarCola()
+    const cache = (await offlineGet('clientes')) || []
+    if (!cache.some(c => c.id === clienteCreado.id)) {
+      await offlineSet('clientes', [...cache, clienteCreado])
+    }
+    return clienteCreado
+  }
+
+  async function _sincronizarVenta(op) {
+    const clienteId = _resolverClienteId(op.payload.cliente_id)
+    if (clienteId == null) {
+      throw new Error('El cliente offline todavía no se creó en el servidor')
+    }
+    const payload = {
+      ...op.payload,
+      cliente_id: clienteId,
+      offline_sync: true,
+      forzar_stock: true,
     }
     const resultado = await api.post('/api/autoventa', payload)
-    idempotencyKey.value = ''
-    carrito.value = []
-    persistirCarrito()
-    resultadoVenta.value = resultado
+    op.venta_id = resultado.venta?.id || null
+    op.numero_real = resultado.venta?.numero || null
+    op.ticket_real = resultado.ticket || null
+    op.warnings = resultado.warnings || []
+    if (op.warnings.length) {
+      toast.warning(`Venta ${op.numero_local}: quedó con ${op.warnings.length} faltante(s) de stock`)
+    }
+    sincronizadas.value = [
+      {
+        numero_local: op.numero_local,
+        venta_id: op.venta_id,
+        venta_numero: op.numero_real,
+        total: op.ticket?.total || 0,
+        fecha: new Date().toISOString(),
+        ticket: op.ticket_real,
+      },
+      ...sincronizadas.value,
+    ].slice(0, 30)
+    guardarJSON(CLAVE_SINCRONIZADAS, sincronizadas.value)
+    cola.value = cola.value.filter(o => o.id !== op.id)
+    _guardarCola()
     return resultado
   }
 
+  async function sincronizarCola() {
+    if (sincronizando.value || !online.value || !cola.value.length) return { subidas: 0, errores: 0 }
+    sincronizando.value = true
+    let subidas = 0
+    let errores = 0
+    try {
+      const pendientes = [...cola.value]
+      for (const op of pendientes) {
+        if (op.estado === 'error') continue
+        try {
+          if (op.tipo === 'cliente') {
+            await _sincronizarCliente(op)
+            subidas++
+          } else if (op.tipo === 'venta') {
+            await _sincronizarVenta(op)
+            subidas++
+          }
+        } catch (e) {
+          if (esErrorDeRed(e)) {
+            _marcarSinRed()
+            break
+          }
+          if (op.tipo === 'cliente' && (e.status === 409 || e.status === 400) && op.payload.numero_documento) {
+            // El cliente ya existía (por documento): reusarlo.
+            try {
+              const resp = await api.getFull('/api/clientes', {
+                search: op.payload.numero_documento,
+                page: 1,
+                page_size: 10,
+              })
+              const existente = (resp?.data || []).find(
+                c => String(c.numero_documento) === String(op.payload.numero_documento)
+              )
+              if (existente) {
+                mapaClientes.value[op.local_id] = existente.id
+                _guardarMapa()
+                cola.value = cola.value.filter(o => o.id !== op.id)
+                _guardarCola()
+                subidas++
+                continue
+              }
+            } catch { /* noop */ }
+          }
+          op.estado = 'error'
+          op.error = e?.message || 'Error al sincronizar'
+          _guardarCola()
+          errores++
+        }
+      }
+      if (subidas > 0) {
+        try { await cargarRuta() } catch { /* noop */ }
+        toast.success(`${subidas} operación(es) offline sincronizada(s)`)
+      }
+      if (errores > 0) {
+        toast.warning(`${errores} operación(es) quedaron para revisar`)
+      }
+    } finally {
+      sincronizando.value = false
+    }
+    return { subidas, errores }
+  }
+
+  // ── Otros ──────────────────────────────────────────────────────────────
   function cancelarIntento() {
     idempotencyKey.value = ''
   }
@@ -363,18 +1089,32 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     resultadoVenta.value = null
   }
 
-  // Recuperar el ticket de una venta ya registrada (reimpresión / cola).
   async function ticketDe(ventaId) {
     return _obj(await api.get(`/api/autoventa/${ventaId}/ticket`))
+  }
+
+  async function reintentarCola() {
+    cola.value.forEach(o => {
+      if (o.estado === 'error') {
+        o.estado = 'pendiente'
+        o.error = ''
+      }
+    })
+    _guardarCola()
+    return sincronizarCola()
   }
 
   return {
     ruta, cargandoRuta,
     cliente, catalogo, catalogoTotal, catalogoPagina, catalogoHayMas,
-    cargandoCatalogo, cargandoMasCatalogo, categorias, marcas, habituales,
+    cargandoCatalogo, cargandoMasCatalogo, categorias, marcas, listas, habituales,
     busqueda, categoriaActiva, filtros, orden, hayFiltros,
     carrito, itemsCount, subtotal,
     ventaEnCurso, idempotencyKey, resultadoVenta,
+    online, cola, negocio, sincronizadas, offlineMeta, preparandoOffline, offlineProgress,
+    sincronizando, pendientesCount, ventasPendientes, offlineListo, esClienteLocal,
+    initOffline, prepararOffline, sincronizarCola, reintentarCola, probarConexion,
+    buscarClientes, crearCliente, crearClienteOffline, obtenerZonas, obtenerListas,
     cargarRuta, iniciarRuta, cerrarRuta,
     seleccionarCliente, limpiarCliente,
     cargarCatalogo, cargarMasCatalogo, cargarCategorias, cargarMarcas, repreciar,

@@ -474,7 +474,10 @@ En el menú `⋮`:
 - **Sin ruta:** modal de inicio.
 - **Catálogo vacío:** “No hay productos que coincidan” + limpiar filtros.
 - **Búsqueda sin resultados:** mismo estado.
-- **Sin red:** banner fijo “Sin conexión: no se pueden registrar ventas” y botón de confirmar deshabilitado. No implementar venta offline en esta iteración.
+- **Sin red:** banner “Sin conexión: las ventas se guardan y se sincronizan al volver”.
+  El carrito permite “Guardar venta offline” con precios congelados; la cola se
+  sincroniza al reconectar. Para vender offline el cliente debe tener catálogo
+  cacheado (acción “Preparar modo offline”).
 - **Error de catálogo:** toast + botón “Reintentar”.
 - **Sesión expirada:** el shell global lo maneja; no duplicar.
 
@@ -836,7 +839,8 @@ Reglas clave:
 - Catálogo y clientes: buscar/filtrar/ordenar/paginar en el servidor. No cargar
   todo ni filtrar solo lo visible. Usar api.getFull para leer total/page.
 - No aplicar precios de oferta: el backend de autoventa usa precio de lista.
-- No implementar venta offline; mostrar banner y deshabilitar confirmar.
+- Offline: las ventas se encolan con precios congelados e idempotencia; los
+  clientes nuevos se encolan antes de la venta. No cerrar la ruta con pendientes.
 - No agregar dependencias nuevas.
 - Mobile-first real: 360 px, targets de 44 px, safe areas, dark mode,
   prefers-reduced-motion, sin alert/confirm nativos.
@@ -863,6 +867,21 @@ Entrega:
 - **Ofertas:** no hay precio de oferta en autoventa. No mostrar descuentos que el backend no cobra.
 - **Alta de cliente:** el preventista sin permiso `gestionar_clientes` recibe 403. Mostrar la acción solo a admin/encargado.
 - **Web Bluetooth:** solo Android Chrome/HTTPS. iOS no soporta. La conexión siempre requiere un gesto del usuario.
-- **Venta offline:** fuera de alcance. El backend es transaccional y la caja/stock viven en el servidor.
+- **Venta offline:** implementada fase 1: cache en IndexedDB, cola en localStorage, precios congelados, clientes offline con idempotencia, ticket provisional y sync con `forzar_stock`. Limitaciones: el cache se actualiza a mano; la ruta debe seguir `EN_RUTA` al sincronizar; no hay descarte de ventas con error (se reintentan o se revisan).
 - **Ticket:** interno, no fiscal. La boleta AFIP/PDF es otro flujo.
 - **Sidebar configurado:** si la instalación tiene una configuración guardada, el link nuevo no aparece automáticamente; se agrega desde Ajustes. No sobrescribir la configuración existente.
+
+---
+
+## 13. Modo offline implementado (fase 1)
+
+- **Preparar offline** (`store.prepararOffline`): descarga clientes, zonas, listas de precios, categorías, datos del negocio y el catálogo completo de cada lista usada por los clientes. Se guarda en IndexedDB (`frontend/src/services/offlineDb.js`) con fallback a localStorage.
+- **Catálogo offline:** se cachea por lista de precios (`catalogo:<lista_id>` y `catalogo:default`); al seleccionar un cliente sin red se filtra/ordena/pagina sobre ese cache.
+- **Clientes offline:** búsqueda sobre el cache + clientes encolados. El alta crea un cliente local (`local-<uuid>`, código `OFF-xxxxx`), con lista de precios, y encola la creación antes de la venta.
+- **Cola de ventas** (`localStorage: apex-autoventa-cola`): payload completo con precios congelados, `reparto_id`, `idempotency_key`, `offline_sync=true`, `forzar_stock=true`, cobros y ticket provisional.
+- **Ticket provisional:** número `OFF-xxxxx`, leyenda “PENDIENTE DE SINCRONIZAR”; se imprime por Bluetooth como cualquier ticket.
+- **Sincronización:** al volver la red o con “Sincronizar” en la hoja de modo offline. Crea primero los clientes locales (idempotencia por `idempotency_key`) y después las ventas. Los reintentos usan la misma key (no duplican). Si el servidor rechaza una operación, queda en estado `REVISAR` con el error y se puede reintentar.
+- **Stock:** las ventas offline se sincronizan con `forzar_stock=true`; si falta stock, se registran igual y se muestra un warning.
+- **Cierre de ruta:** bloqueado si hay ventas offline sin sincronizar o si no hay conexión.
+- **Limitaciones:** el cache se actualiza manualmente; si la ruta se cerró en otro dispositivo, la venta queda en revisión; no hay botón para descartar una venta (se reintenta o se corrige).
+

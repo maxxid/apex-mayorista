@@ -53,6 +53,10 @@ const texto = computed(() => {
     const cod = t.cliente_codigo ? ` (${t.cliente_codigo})` : ''
     out.push(`Cliente: ${t.cliente_nombre}${cod}`.slice(0, W))
   }
+  if (t.offline) {
+    line()
+    center('*** PENDIENTE DE SINCRONIZAR ***')
+  }
   line()
   for (const it of t.items || []) {
     out.push(String(it.nombre).slice(0, W))

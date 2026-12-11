@@ -15,24 +15,18 @@ import SaleSuccessSheet from '@/components/autoventa/SaleSuccessSheet.vue'
 import CajaSheet from '@/components/autoventa/CajaSheet.vue'
 import RouteModal from '@/components/autoventa/RouteModal.vue'
 import FilterSortSheet from '@/components/autoventa/FilterSortSheet.vue'
+import OfflineSheet from '@/components/autoventa/OfflineSheet.vue'
 
 const router = useRouter()
 const store = useAutoventaStore()
 const toast = useToastStore()
 const printer = useBluetoothPrinter()
 
-// ── Conectividad ──────────────────────────────────────────────────────────
-const online = ref(navigator.onLine)
-const onOnline = () => { online.value = true }
-const onOffline = () => { online.value = false }
+// ── Conectividad / offline (estado en el store) ──────────────────────────
 onMounted(() => {
-  window.addEventListener('online', onOnline)
-  window.addEventListener('offline', onOffline)
   window.addEventListener('scroll', onScrollVentana, { passive: true })
 })
 onUnmounted(() => {
-  window.removeEventListener('online', onOnline)
-  window.removeEventListener('offline', onOffline)
   window.removeEventListener('scroll', onScrollVentana)
 })
 
@@ -44,6 +38,7 @@ const showTicket = ref(false)
 const showFiltros = ref(false)
 const showCaja = ref(false)
 const showExito = ref(false)
+const showOffline = ref(false)
 const showStockConfirm = ref(false)
 const showReintentar = ref(false)
 const menuAbierto = ref(false)
@@ -61,7 +56,7 @@ const exito = computed(() => {
   const res = store.resultadoVenta
   if (!res) return null
   const total = Number(res.venta?.total) || 0
-  const pagaCon = ultimoPago.value?.pagaCon
+  const pagaCon = ultimoPago.value?.pagaCon ?? res.ticket?.paga_con ?? null
   const vuelto = pagaCon != null && pagaCon > total
     ? Math.round((pagaCon - total) * 100) / 100
     : null
@@ -186,6 +181,7 @@ function onScrollVentana() {
 
 // ── Acciones ─────────────────────────────────────────────────────────────
 onMounted(async () => {
+  store.initOffline()
   await store.cargarRuta()
 })
 
@@ -237,7 +233,7 @@ function capturarCoords() {
 async function onConfirmarVenta({ condicion_pago, cobros, pagaCon }) {
   ultimoPago.value = { condicion_pago, cobros, pagaCon }
   store.ventaEnCurso = true
-  const coords = await capturarCoords()
+  const coords = store.online ? await capturarCoords() : { lat: null, lng: null }
   try {
     await store.confirmarVenta({ condicion_pago, cobros, lat: coords.lat, lng: coords.lng })
     showCarrito.value = false
@@ -333,7 +329,7 @@ function nuevaVenta() {
 // ── Impresión ────────────────────────────────────────────────────────────
 function ticketParaImprimir() {
   const ticket = store.resultadoVenta?.ticket
-  const ventaId = store.resultadoVenta?.venta?.id
+  const ventaId = store.resultadoVenta?.venta?.id || store.resultadoVenta?.venta?.numero
   if (!ticket || !ventaId) return null
   const pagaCon = exito.value?.pagaCon
   return { data: { ...ticket, ...(pagaCon != null ? { paga_con: pagaCon } : {}) }, ventaId }
@@ -437,6 +433,24 @@ function cerrarSesionMenu() {
           </button>
 
           <div class="ml-auto flex items-center gap-1 shrink-0">
+            <!-- Offline / cola -->
+            <button
+              v-if="!store.online || store.pendientesCount"
+              type="button"
+              aria-label="Modo offline"
+              class="relative w-9 h-9 rounded-lg flex items-center justify-center transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+              :class="store.online
+                ? 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/30'
+                : 'text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-900/50'"
+              @click="showOffline = true"
+            >
+              <i class="fa-solid" :class="store.online ? 'fa-cloud' : 'fa-wifi-slash'"></i>
+              <span
+                v-if="store.pendientesCount"
+                class="absolute -top-0.5 -right-0.5 min-w-[1rem] h-4 px-0.5 flex items-center justify-center rounded-full bg-amber-500 text-white text-[9px] font-bold"
+              >{{ store.pendientesCount }}</span>
+            </button>
+
             <!-- Impresora -->
             <button
               type="button"
@@ -504,6 +518,15 @@ function cerrarSesionMenu() {
                 </button>
                 <button
                   type="button"
+                  class="w-full text-left px-3 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5"
+                  @click="showOffline = true; cerrarSesionMenu()"
+                >
+                  <i class="fa-solid fa-cloud-arrow-down text-slate-400 w-4"></i>
+                  Modo offline
+                  <span v-if="store.pendientesCount" class="ml-auto text-[10px] font-mono-data bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 rounded px-1">{{ store.pendientesCount }}</span>
+                </button>
+                <button
+                  type="button"
                   class="w-full text-left px-3 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 disabled:opacity-40"
                   :disabled="!pendientesCount"
                   @click="onImprimirPendientes(); cerrarSesionMenu()"
@@ -552,9 +575,9 @@ function cerrarSesionMenu() {
         </div>
 
         <!-- Offline -->
-        <p v-if="!online" class="pb-2">
-          <span class="block text-[10px] font-bold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-xl px-2 py-1.5 text-center">
-            <i class="fa-solid fa-wifi-slash mr-1"></i> Sin conexión: no se pueden registrar ventas
+        <p v-if="!store.online" class="pb-2">
+          <span class="block text-[10px] font-bold text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-xl px-2 py-1.5 text-center">
+            <i class="fa-solid fa-wifi-slash mr-1"></i> Sin conexión: las ventas se guardan y se sincronizan al volver
           </span>
         </p>
       </div>
@@ -713,11 +736,13 @@ function cerrarSesionMenu() {
     <RouteModal
       :open="!store.ruta && !store.cargandoRuta"
       :cargando="iniciandoRuta"
+      :online="store.online"
       @iniciar="onIniciarRuta"
     />
 
     <ClientPickerSheet
       :open="showCliente"
+      :online="store.online"
       @close="showCliente = false"
       @seleccionar="onSeleccionarCliente"
     />
@@ -726,13 +751,15 @@ function cerrarSesionMenu() {
 
     <CartSheet
       :open="showCarrito"
-      :online="online"
+      :online="store.online"
       @close="showCarrito = false"
       @confirmar="onConfirmarVenta"
       @elegir-cliente="showCliente = true"
     />
 
     <PrinterSheet :open="showImpresora" @close="showImpresora = false" />
+
+    <OfflineSheet :open="showOffline" @close="showOffline = false" />
 
     <CajaSheet :open="showCaja" @close="showCaja = false" @cerrada="showCaja = false" />
 
