@@ -288,12 +288,12 @@ onUnmounted(() => {
             </div>
           </main>
         </div>
-
-        <TheBottomNav v-if="!$route.meta.bare" />
-
-        <!-- Calculadora Flotante - Condicional según settings -->
-        <CalculadoraFlotante v-if="mostrarCalculadora" />
       </template>
     </Transition>
+
+    <TheBottomNav v-if="!$route.meta.bare" />
+
+    <!-- Calculadora Flotante - Condicional según settings -->
+    <CalculadoraFlotante v-if="mostrarCalculadora" />
   </div>
 </template>
