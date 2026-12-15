@@ -47,8 +47,12 @@ const globalShortcuts = [
 const calculadoraStore = useCalculadoraStore()
 
 const mostrarCalculadora = computed(() => {
+  // Nunca en login / pantallas públicas ni antes de autenticarse.
+  if (!auth.authenticated) return false
+  const current = router.currentRoute.value
+  if (current.meta?.guest) return false
   const alcance = calculadoraStore.alcance
-  const ruta = router.currentRoute.value.name
+  const ruta = current.name
   if (alcance === 'global') return true
   if (alcance === 'pos-productos') return ['pos', 'products'].includes(ruta)
   return false

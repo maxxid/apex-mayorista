@@ -111,6 +111,19 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Fix: Calculadora flotante rompía el render (errores en cascada en consola) — 15/12/2026
+
+**Síntoma:** en consola aparecía `Property "posicion" was accessed during render but is not defined` y `TypeError: Cannot read properties of undefined (reading 'x')` en `CalculadoraFlotante.vue`, seguido de errores en cascada de Vue (`Cannot read properties of null (reading 'shapeFlag')`, `parentNode`, `router-view`). Al tener la calculadora configurada como **global** se montaba también en el login y rompía la vista.
+
+**Causa y arreglo:**
+- El template usaba `posicion`, pero el `<script setup>` no la exponía. Ahora el estado se toma del store con `storeToRefs` (`posicion`, `minimizada`, `expresion`, `resultado`, `historial`, `maximoHistorial`).
+- Los botones `=`, `C` y `AC` llamaban a `window[accion]()`, que no existe en módulos; ahora usan un dispatcher `ejecutarAccion()` a las funciones del componente.
+- Click para expandir asignaba `minimizada = false` a un computed de solo lectura; ahora usa `expandir()` / `minimizar()` y persiste la config.
+- El panel expandido ahora se puede arrastrar por el header (se conectó `onMouseDownHeader`, que no estaba bindeado).
+- El teclado global ya no intercepta atajos cuando el foco está en un `<input>`, `<textarea>`, `<select>` o editable; se limpian listeners de drag/teclado al desmontar.
+- `App.vue`: `mostrarCalculadora` ahora devuelve `false` sin sesión y en rutas `meta.guest` (login), además de respetar el alcance configurado (`global` / `pos-productos`).
+- **Verificación:** sin errores ni warnings en consola con alcance `global` en login (no aparece) y en Dashboard (expandir, botones C/AC/+, minimizar, historial). Build OK y `tests/test_permisos.py` verde.
+
 ### Pipeline de pedidos (Kanban estilo CRM) — 15/12/2026
 
 Se agregó la vista **`/pipeline`** (admin/encargado/preventista/administrativo) para gestionar los pedidos como tablero, inspirada en la estética de la demo Halden (sin copiar código ni assets).

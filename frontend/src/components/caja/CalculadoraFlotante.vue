@@ -1,10 +1,18 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { storeToRefs } from 'pinia'
 import { useCalculadoraStore } from '@/stores/calculadora'
-import BaseButton from '@/components/ui/BaseButton.vue'
 import { formatCurrency as fc } from '@/composables/useUtils'
 
 const calculadoraStore = useCalculadoraStore()
+const {
+  expresion,
+  resultado,
+  minimizada,
+  posicion,
+  historial,
+  maximoHistorial,
+} = storeToRefs(calculadoraStore)
 
 const isDragging = ref(false)
 const dragOffset = ref({ x: 0, y: 0 })
@@ -29,12 +37,11 @@ function onMouseDownMin(e) {
 
 function onMouseMove(e) {
   if (!isDragging.value) return
-  const store = useCalculadoraStore()
   const w = minimizada.value ? 56 : panelWidth
   const h = minimizada.value ? 56 : 420
   const x = Math.max(0, Math.min(window.innerWidth - w, e.clientX - dragOffset.value.x))
   const y = Math.max(0, Math.min(window.innerHeight - h, e.clientY - dragOffset.value.y))
-  store.setPosicion(x, y)
+  calculadoraStore.setPosicion(x, y)
 }
 
 function onMouseUp() {
@@ -47,6 +54,7 @@ function onMouseUp() {
 // Arrastrar en estado expandido (solo por el header)
 function onMouseDownHeader(e) {
   if (!e.target.closest('.calc-drag-handle')) return
+  if (e.target.closest('button')) return
   isDragging.value = true
   const panel = e.target.closest('.calc-panel')
   const rect = panel.getBoundingClientRect()
@@ -61,7 +69,7 @@ function onMouseMoveExpand(e) {
   if (!isDragging.value) return
   const x = Math.max(0, Math.min(window.innerWidth - panelWidth, e.clientX - dragOffset.value.x))
   const y = Math.max(0, Math.min(window.innerHeight - 420, e.clientY - dragOffset.value.y))
-  useCalculadoraStore().setPosicion(x, y)
+  calculadoraStore.setPosicion(x, y)
 }
 
 function onMouseUpExpand() {
@@ -71,21 +79,36 @@ function onMouseUpExpand() {
   document.removeEventListener('mouseup', onMouseUpExpand)
 }
 
+onUnmounted(() => {
+  document.removeEventListener('mousemove', onMouseMove)
+  document.removeEventListener('mouseup', onMouseUp)
+  document.removeEventListener('mousemove', onMouseMoveExpand)
+  document.removeEventListener('mouseup', onMouseUpExpand)
+  window.removeEventListener('keydown', onKeydown)
+})
+
 // Atajos de teclado
 function onKeydown(e) {
-  // Ignorar si está minimizada y no está en el panel
-  if (!e.target.closest('.calc-panel') && useCalculadoraStore().minimizada) return
+  const target = e.target
+  const tag = (target?.tagName || '').toLowerCase()
+  const escribiendo = ['input', 'textarea', 'select'].includes(tag) || target?.isContentEditable
+  const dentroPanel = target?.closest?.('.calc-panel')
+
+  // No interferir cuando el foco está en un campo del formulario.
+  if (escribiendo && !dentroPanel) return
+  // Si está minimizada, ignorar atajos globales.
+  if (!dentroPanel && minimizada.value) return
 
   // Enter = calcular/igual
   if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey) {
     e.preventDefault()
-    useCalculadoraStore().calcular()
+    calculadoraStore.calcular()
     return
   }
 
   // ESC = minimizar
   if (e.key === 'Escape') {
-    useCalculadoraStore().toggleMinimizar()
+    calculadoraStore.toggleMinimizar()
     return
   }
 
@@ -93,82 +116,66 @@ function onKeydown(e) {
   if (['+', '-', '*', '/', '.'].includes(e.key)) {
     e.preventDefault()
     const op = e.key === '*' ? '×' : e.key === '/' ? '÷' : e.key
-    useCalculadoraStore().agregarOperador(op)
+    calculadoraStore.agregarOperador(op)
     return
   }
 
   // Backspace = borrar último carácter
   if (e.key === 'Backspace') {
     e.preventDefault()
-    const store = useCalculadoraStore()
-    if (store.expresion.length > 0) {
-      store.expresion = store.expresion.slice(0, -1)
+    if (calculadoraStore.expresion.length > 0) {
+      calculadoraStore.expresion = calculadoraStore.expresion.slice(0, -1)
     }
-    return
-  }
-
-  // Escape = minimizar
-  if (e.key === 'Escape') {
-    useCalculadoraStore().toggleMinimizar()
   }
 }
 
 onMounted(() => {
   window.addEventListener('keydown', onKeydown)
 })
-onUnmounted(() => {
-  window.removeEventListener('keydown', onKeydown)
+
+const displayValue = computed(() => {
+  if (calculadoraStore.expresion) return calculadoraStore.expresion
+  if (calculadoraStore.resultado !== null) return String(calculadoraStore.resultado)
+  return '0'
 })
 
-// Referencias a store
-const {
-  alcance,
-  historial: historialStore,
-  toggleMinimizar,
-  historialVisible: historialVisibleStore,
-  historialVisible: historialVisibleRef
-} = useCalculadoraStore()
-
-// Referencias locales para template
-const expresion = computed(() => useCalculadoraStore().expresion)
-const resultado = computed(() => useCalculadoraStore().resultado)
-const minimizada = computed(() => useCalculadoraStore().minimizada)
-const historial = computed(() => useCalculadoraStore().historial)
-const maximoHistorial = computed(() => useCalculadoraStore().maximoHistorial)
-
 function agregarOperador(op) {
-  const calc = useCalculadoraStore()
-  calc.agregarOperador(op)
+  calculadoraStore.agregarOperador(op)
 }
 
 function calcular() {
-  const calc = useCalculadoraStore()
-  calc.calcular()
+  calculadoraStore.calcular()
 }
 
 function limpiar() {
-  const calc = useCalculadoraStore()
-  calc.limpiar()
+  calculadoraStore.limpiar()
 }
 
 function limpiarTodo() {
-  const calc = useCalculadoraStore()
-  calc.limpiarTodo()
+  calculadoraStore.limpiarTodo()
 }
 
 function minimizar() {
-  const calc = useCalculadoraStore()
-  calc.toggleMinimizar()
+  calculadoraStore.toggleMinimizar()
+}
+
+function expandir() {
+  if (isDragging.value) return
+  if (calculadoraStore.minimizada) calculadoraStore.toggleMinimizar()
 }
 
 function toggleHistorial() {
-  const calc = useCalculadoraStore()
-  calc.historialVisible = !calc.historialVisible
+  historialVisible.value = !historialVisible.value
 }
 
 function limpiarHistorial() {
-  const calc = useCalculadoraStore()
-  calc.limpiarHistorial()
+  calculadoraStore.limpiarHistorial()
+}
+
+function ejecutarAccion(accion) {
+  if (accion === 'calcular') calcular()
+  else if (accion === 'limpiar') limpiar()
+  else if (accion === 'limpiarTodo') limpiarTodo()
 }
 
 const botones = [
@@ -182,19 +189,11 @@ const botones = [
   { op: 'AC', label: 'AC', clase: 'bg-rose-100 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300', accion: 'limpiarTodo' }
 ]
 
-const displayValue = computed(() => {
-  const calc = useCalculadoraStore()
-  if (calculadoraStore.expresion) return calculadoraStore.expresion
-  if (calculadoraStore.resultado !== null) return String(calculadoraStore.resultado)
-  return '0'
-})
-
 // Helper para formatear números con separador de miles
 function formatearNumero(n) {
   if (n === null || n === undefined) return '0'
   return Number(n).toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
 }
-
 </script>
 
 <template>
@@ -202,14 +201,13 @@ function formatearNumero(n) {
   <div
     v-if="minimizada"
     ref="btnRef"
-    class="calc-fab fixed z-[100] w-14 h-14 rounded-2xl shadow-lg flex items-center justify-center cursor-move bg-brand-600 text-white shadow-xl hover:shadow-2xl transition-all duration-200"
+    class="calc-fab fixed z-[100] w-14 h-14 rounded-2xl shadow-lg flex items-center justify-center cursor-move bg-brand-600 text-white hover:shadow-2xl transition-all duration-200"
     :style="{ left: posicion.x + 'px', top: posicion.y + 'px' }"
-    @mousedown="onMouseDownMin"
-    @click="minimizada = false"
+    @click="expandir"
     title="Calculadora - Click para expandir"
   >
     <i class="fa-solid fa-calculator text-2xl"></i>
-    <div class="calc-drag-handle absolute inset-0" @mousedown="onMouseDownMin" />
+    <div class="calc-drag-handle absolute inset-0" @mousedown.stop="onMouseDownMin" />
   </div>
 
   <!-- Estado expandido: panel calculadora -->
@@ -220,21 +218,26 @@ function formatearNumero(n) {
     :style="{ width: panelWidth + 'px', left: posicion.x + 'px', top: posicion.y + 'px' }"
   >
     <!-- Header con drag handle y botones -->
-    <div class="calc-drag-handle flex items-center justify-between p-3 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 rounded-t-2xl px-4">
+    <div
+      class="calc-drag-handle flex items-center justify-between p-3 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 rounded-t-2xl px-4 cursor-move"
+      @mousedown="onMouseDownHeader"
+    >
       <div class="flex items-center gap-2">
         <i class="fa-solid fa-calculator text-brand-600 text-lg"></i>
         <span class="font-semibold text-slate-900 dark:text-white text-sm">Calculadora</span>
       </div>
       <div class="flex items-center gap-1">
         <button
-          @click="historialVisible = !historialVisible"
+          type="button"
+          @click="toggleHistorial"
           class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           :title="historialVisible ? 'Ocultar historial' : 'Ver historial'"
         >
           <i class="fa-solid fa-history" :class="historialVisible ? 'text-brand-600' : 'text-slate-400'"></i>
         </button>
         <button
-          @click="toggleMinimizar"
+          type="button"
+          @click="minimizar"
           class="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           title="Minimizar (ESC)"
         >
@@ -247,7 +250,7 @@ function formatearNumero(n) {
     <div v-if="historialVisible" class="absolute left-full top-0 h-full w-64 bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-700 rounded-tr-2xl rounded-br-2xl overflow-y-auto p-3">
       <div class="flex items-center justify-between mb-3">
         <h4 class="font-semibold text-slate-900 dark:text-white text-sm">Historial ({{ historial.length }})</h4>
-        <button @click="limpiarHistorial" class="text-xs text-red-600 hover:text-red-700 font-medium">Limpiar</button>
+        <button type="button" @click="limpiarHistorial" class="text-xs text-red-600 hover:text-red-700 font-medium">Limpiar</button>
       </div>
       <div v-if="historial.length" class="space-y-2 max-h-[300px] overflow-y-auto">
         <div v-for="h in historial" :key="h.id" class="p-2 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-100 dark:border-slate-700">
@@ -271,6 +274,7 @@ function formatearNumero(n) {
     <div class="grid grid-cols-4 gap-2 p-3">
       <template v-for="btn in botones" :key="btn.op">
         <button
+          type="button"
           :class="[
             'w-full h-12 rounded-xl font-bold text-base transition-all duration-100',
             'active:scale-95',
@@ -280,7 +284,7 @@ function formatearNumero(n) {
             btn.accion === 'limpiar' && 'ring-2 ring-rose-500/50',
             btn.accion === 'limpiarTodo' && 'ring-2 ring-rose-500/50'
           ]"
-          @click="btn.accion ? window[btn.accion]() : agregarOperador(btn.op)"
+          @click="btn.accion ? ejecutarAccion(btn.accion) : agregarOperador(btn.op)"
           :disabled="btn.accion === 'calcular' && !expresion"
         >
           {{ btn.label }}
@@ -292,7 +296,7 @@ function formatearNumero(n) {
     <div v-if="!historialVisible && historial.length" class="border-t border-slate-200 dark:border-slate-700 p-3 max-h-32 overflow-y-auto">
       <div class="flex items-center justify-between mb-2">
         <span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Historial ({{ historial.length }})</span>
-        <button @click="limpiarHistorial" class="text-xs text-red-600 hover:text-red-700 font-medium">Limpiar</button>
+        <button type="button" @click="limpiarHistorial" class="text-xs text-red-600 hover:text-red-700 font-medium">Limpiar</button>
       </div>
       <div class="space-y-1 max-h-24 overflow-y-auto">
         <div v-for="h in historial.slice().reverse()" :key="h.id" class="p-1.5 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-100 dark:border-slate-700">
