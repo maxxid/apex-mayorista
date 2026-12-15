@@ -3,6 +3,7 @@ import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import api from '@/services/api'
+import { esLinkOculto } from '@/config/navegacion'
 
 const props = defineProps({ modelValue: { type: Boolean, default: false } })
 const emit = defineEmits(['update:modelValue', 'help'])
@@ -32,7 +33,7 @@ const commands = [
   { id: 'new-client', title: 'Nuevo cliente', subtitle: 'Registrar cliente', icon: 'fa-user-plus', action: () => router.push('/clientes') },
   { id: 'compras', title: 'Compras / Stock', subtitle: 'Órdenes y recepciones', icon: 'fa-truck-ramp-box', action: () => router.push('/compras') },
   { id: 'proveedores', title: 'Proveedores', subtitle: 'Gestión de proveedores', icon: 'fa-truck', action: () => router.push('/proveedores') },
-  { id: 'calendario', title: 'Calendario', subtitle: 'Resumen diario', icon: 'fa-calendar-day', action: () => router.push('/calendario') },
+  { id: 'calendario', to: '/calendario', title: 'Calendario', subtitle: 'Resumen diario', icon: 'fa-calendar-day', action: () => router.push('/calendario') },
   { id: 'reportes', title: 'Reportes', subtitle: 'Análisis de ventas', icon: 'fa-chart-line', action: () => router.push('/reportes') },
   { id: 'usuarios', title: 'Usuarios', subtitle: 'Gestión de usuarios', icon: 'fa-users-gear', action: () => router.push('/usuarios') },
   { id: 'licencias', title: 'Licencias', subtitle: 'Gestión de licencias', icon: 'fa-key', action: () => router.push('/licencias') },
@@ -45,10 +46,12 @@ const commands = [
   { id: 'logout', title: 'Cerrar sesión', subtitle: 'Salir del sistema', icon: 'fa-power-off', action: () => { auth.logout(); router.push('/login') } }
 ]
 
+const comandosDisponibles = commands.filter(c => !c.to || !esLinkOculto(c.to))
+
 const filteredCommands = computed(() => {
   const q = query.value.trim().toLowerCase()
-  if (!q) return commands
-  return commands.filter(c =>
+  if (!q) return comandosDisponibles
+  return comandosDisponibles.filter(c =>
     c.title.toLowerCase().includes(q) ||
     c.subtitle.toLowerCase().includes(q) ||
     c.id.includes(q)

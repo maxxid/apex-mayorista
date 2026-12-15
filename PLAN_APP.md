@@ -48,6 +48,7 @@ Leyenda: ✅ completo · 🟡 parcial · ⏳ pendiente
 | Respaldos y salud | ✅ | Snapshot local cada 15 min, R2 cada hora, chequeo de integridad y alertas Telegram |
 | Reportes | 🟡 | En pantalla; falta exportación CSV/PDF |
 | Impresión de tickets | 🟡 | Preview 80/58 mm; Autoventa imprime por Bluetooth ESC/POS; falta PDF descargable y térmica en POS/Cobro |
+| Menú / navegación MVP | 🟡 | Ocultas las pestañas minoristas (Calendario, Recategorizar, Etiquetas, Precios Online y Vista Móvil: Cobro Móvil, Cargar Mercadería, Control Stock, Sectores) desde una lista central reversible; rutas conservadas. Pendiente pulir UI del resto |
 
 ### 2.2 Adaptación mayorista (FASE_MAYORISTA.md)
 

@@ -1,5 +1,7 @@
 <script setup>
+import { computed } from 'vue'
 import { useAuthStore } from '@/stores/auth'
+import { esLinkOculto } from '@/config/navegacion'
 
 const auth = useAuthStore()
 
@@ -12,19 +14,22 @@ const items = [
 ]
 
 function allowed(item) {
+  if (esLinkOculto(item.to)) return false
   if (!item.roles) return true
   // Mismo criterio que el sidebar: sin usuario cargado se asume el rol con
   // menos derechos, no el que ve todo.
   const r = (auth.currentUser?.rol || 'repositor').toLowerCase()
   return item.roles.includes(r)
 }
+
+const visibles = computed(() => items.filter(allowed))
 </script>
 
 <template>
   <nav class="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-[env(safe-area-inset-bottom)]">
     <div class="flex items-stretch justify-around h-16">
       <router-link
-        v-for="item in items.filter(allowed)"
+        v-for="item in visibles"
         :key="item.to"
         :to="item.to"
         custom

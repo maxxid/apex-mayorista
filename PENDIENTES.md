@@ -111,6 +111,17 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Menú mayorista: pestañas minoristas ocultas para el MVP — 15/12/2026
+
+Se ocultaron del menú las pestañas heredadas del ERP minorista que no se usan en el MVP mayorista, **sin borrar rutas ni vistas** (se pueden recuperar cuando se necesiten):
+
+- **Ocultas:** Calendario, Recategorizar, Etiquetas, Precios Online, Cobro Móvil, Cargar Mercadería, Control Stock y Sectores.
+- **Visible en el menú mayorista:** Dashboard, POS, Autoventa, Nuevo Pedido, Productos, Grupos de Bulto, Arqueos y Caja, Ventas, Compras / Stock, Proveedores, Clientes y Ctas. Ctes, y la sección Gestión (Respaldos, Facturación, Usuarios, Reportes, Listas de Precios, Zonas, Pedidos Colgados, Repartos, Hoja de Ruta, Licencias, Ajustes, Auditoría).
+- **Implementación:** nueva configuración central `frontend/src/config/navegacion.js` con `LINK_META`, `DEFAULT_BLOCKS`, `HIDDEN_MVP_LINKS` y `prepararBloques()`. La usan el sidebar, el bottom nav mobile, el editor de menú de Ajustes y la paleta de comandos. Al quedar sin links, se eliminan solos el subtítulo “Vista Móvil” y los separadores sobrantes.
+- **De paso:** el editor de Ajustes ahora usa los mismos bloques por defecto que el sidebar (antes “Restaurar” devolvía el menú minorista viejo y se perdían Autoventa, Nuevo Pedido, etc.). Las pestañas ocultas tampoco aparecen en el selector de links del editor ni en la paleta de comandos.
+- **Qué se guarda y qué no:** las rutas siguen en el router; solo se ocultan del menú. Para mostrar una pestaña de nuevo, basta con quitar su path de `HIDDEN_MVP_LINKS`.
+- **Verificación:** build OK; `tests/test_permisos.py` verde; probado en navegador (sidebar y bottom nav mobile): no aparecen las ocultas ni quedan títulos vacíos.
+
 ### Precios: guardado correcto de Precio Venta, unidad y bulto — 15/12/2026
 
 **El bug:** al editar un producto, el formulario mandaba **Precio Venta** nuevo pero también **Precio por unidad (lista)** con el valor viejo (0). El backend guardaba ese 0 en `precio_productos` y, como la lista tiene prioridad sobre `precio_venta`, el catálogo, Autoventa y POS seguían mostrando $0 aunque el Precio Venta sí se hubiera guardado. Además, editar solo el precio de unidad **borraba el precio por bulto**, la respuesta del `PUT` devolvía los precios de lista en `null`, y el aumento porcentual ignoraba los productos sin fila en la lista (casi todos los recién cargados).

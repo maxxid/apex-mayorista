@@ -7,6 +7,7 @@ import api from '@/services/api'
 import SidebarLink from './SidebarLink.vue'
 import HelpModal from './HelpModal.vue'
 import BaseBadge from '@/components/ui/BaseBadge.vue'
+import { DEFAULT_BLOCKS, linkMeta, prepararBloques } from '@/config/navegacion'
 
 const auth = useAuthStore()
 const cajaStore = useCajaStore()
@@ -26,77 +27,6 @@ const isDark = ref(document.documentElement.classList.contains('dark'))
 const pendientesCount = ref(0)
 const defasadosCount = ref(0)
 
-// Registro de metadatos de cada link del menú (icono, etiqueta, roles, muted).
-// La configuración persistida solo guarda la referencia (path `to`) y el orden;
-// icono/etiqueta/roles se resuelven acá para no duplicar datos.
-const LINK_META = {
-  '/dashboard': { icon: 'fa-chart-pie', label: 'Dashboard' },
-  '/pos': { icon: 'fa-cash-register', label: 'POS de Ventas' },
-  '/autoventa': { icon: 'fa-truck-fast', label: 'Autoventa', roles: ['admin', 'preventista'] },
-  '/pedidos/nuevo': { icon: 'fa-clipboard-list', label: 'Nuevo Pedido', roles: ['admin', 'encargado', 'preventista', 'administrativo'] },
-  '/products': { icon: 'fa-boxes-stacked', label: 'Productos' },
-  '/grupos-bulto': { icon: 'fa-layer-group', label: 'Grupos de Bulto', roles: ['admin', 'encargado'] },
-  '/listas-precios': { icon: 'fa-list', label: 'Listas de Precios', roles: ['admin'], muted: true },
-  '/zonas': { icon: 'fa-map-location-dot', label: 'Zonas', roles: ['admin', 'encargado'], muted: true },
-  '/pedidos/colgados': { icon: 'fa-hourglass-half', label: 'Pedidos Colgados', roles: ['admin', 'encargado'], muted: true },
-  '/repartos': { icon: 'fa-route', label: 'Repartos', roles: ['admin', 'encargado'] },
-  '/hoja-ruta': { icon: 'fa-truck-fast', label: 'Hoja de Ruta', roles: ['admin', 'encargado', 'repartidor'] },
-  '/caja': { icon: 'fa-vault', label: 'Arqueos y Caja', roles: ['admin', 'cajero'] },
-  '/ventas': { icon: 'fa-receipt', label: 'Ventas' },
-  '/calendario': { icon: 'fa-calendar', label: 'Calendario' },
-  '/compras': { icon: 'fa-truck-ramp-box', label: 'Compras / Stock', roles: ['admin', 'encargado', 'repositor'] },
-  '/proveedores': { icon: 'fa-industry', label: 'Proveedores', roles: ['admin', 'encargado', 'repositor'] },
-  '/clientes': { icon: 'fa-address-book', label: 'Clientes y Ctas. Ctes', roles: ['admin', 'encargado'] },
-  '/backups': { icon: 'fa-cloud-arrow-up', label: 'Respaldos', roles: ['admin', 'encargado'], muted: true },
-  '/facturacion': { icon: 'fa-file-invoice', label: 'Facturación', roles: ['admin', 'encargado'], muted: true },
-  '/usuarios': { icon: 'fa-users-gear', label: 'Usuarios', roles: ['admin'], muted: true },
-  '/reportes': { icon: 'fa-chart-line', label: 'Reportes', roles: ['admin', 'encargado'], muted: true },
-  '/recategorizar': { icon: 'fa-wand-magic-sparkles', label: 'Recategorizar', roles: ['admin', 'encargado'], muted: true },
-  '/licencias': { icon: 'fa-key', label: 'Licencias', roles: ['admin'], muted: true },
-  '/ajustes': { icon: 'fa-sliders', label: 'Ajustes', roles: ['admin'], muted: true },
-  '/auditoria': { icon: 'fa-shield-halved', label: 'Auditoría', roles: ['admin'], muted: true },
-  '/cobrar': { icon: 'fa-mobile-screen', label: 'Cobro Móvil' },
-  '/cargar-mercaderia': { icon: 'fa-box-open', label: 'Cargar Mercadería' },
-  '/control-stock': { icon: 'fa-clipboard-list', label: 'Control Stock' },
-  '/sectores': { icon: 'fa-location-dot', label: 'Sectores', roles: ['admin', 'encargado', 'repositor'] },
-}
-
-const DEFAULT_BLOCKS = [
-  { type: 'link', to: '/dashboard' },
-  { type: 'link', to: '/pos' },
-  { type: 'link', to: '/autoventa' },
-  { type: 'link', to: '/pedidos/nuevo' },
-  { type: 'link', to: '/products' },
-  { type: 'link', to: '/grupos-bulto' },
-  { type: 'link', to: '/caja' },
-  { type: 'link', to: '/ventas' },
-  { type: 'link', to: '/calendario' },
-  { type: 'link', to: '/compras' },
-  { type: 'link', to: '/proveedores' },
-  { type: 'link', to: '/clientes' },
-  { type: 'separator' },
-  { type: 'subtitle', text: 'Gestión' },
-  { type: 'link', to: '/backups' },
-  { type: 'link', to: '/facturacion' },
-  { type: 'link', to: '/usuarios' },
-  { type: 'link', to: '/reportes' },
-  { type: 'link', to: '/recategorizar' },
-  { type: 'link', to: '/listas-precios' },
-  { type: 'link', to: '/zonas' },
-  { type: 'link', to: '/pedidos/colgados' },
-  { type: 'link', to: '/repartos' },
-  { type: 'link', to: '/hoja-ruta' },
-  { type: 'link', to: '/licencias' },
-  { type: 'link', to: '/ajustes' },
-  { type: 'link', to: '/auditoria' },
-  { type: 'separator' },
-  { type: 'subtitle', text: 'Vista Móvil' },
-  { type: 'link', to: '/cobrar' },
-  { type: 'link', to: '/cargar-mercaderia' },
-  { type: 'link', to: '/control-stock' },
-  { type: 'link', to: '/sectores' },
-]
-
 const blocks = ref(null) // null => usar DEFAULT_BLOCKS
 const loaded = ref(false)
 
@@ -112,24 +42,16 @@ async function loadSidebarConfig() {
   }
 }
 
-const effectiveBlocks = computed(() => blocks.value || DEFAULT_BLOCKS)
-
-function allowed(link) {
-  if (!link.roles) return true
+function permitido(meta) {
+  if (!meta?.roles) return true
   const r = (auth.currentUser?.rol || 'repositor').toLowerCase()
-  return link.roles.includes(r)
+  return meta.roles.includes(r)
 }
 
-function linkMeta(to) {
-  return LINK_META[to] || null
-}
-
-function blockVisible(block) {
-  if (block.type !== 'link') return true
-  const meta = linkMeta(block.to)
-  if (!meta) return false
-  return allowed(meta)
-}
+// Aplica pestañas ocultas del MVP, permisos por rol y limpia secciones vacías.
+const effectiveBlocks = computed(() =>
+  prepararBloques(blocks.value || DEFAULT_BLOCKS, (_to, meta) => permitido(meta))
+)
 
 function onNavigate() {
   emit('navigate')
@@ -259,7 +181,6 @@ function doLogout() {
           </template>
           <template v-else-if="block.type === 'link'">
             <SidebarLink
-              v-if="blockVisible(block)"
               :to="block.to"
               :icon="linkMeta(block.to).icon"
               :label="linkMeta(block.to).label"

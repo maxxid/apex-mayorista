@@ -5,6 +5,7 @@ import { useProductosStore } from '@/stores/productos'
 import api from '@/services/api'
 import { colorDeCategoria } from '@/services/categorias'
 import { formatCurrency as fc } from '@/composables/useUtils'
+import { LINK_META, DEFAULT_BLOCKS, esLinkOculto, prepararBloques } from '@/config/navegacion'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
@@ -214,58 +215,13 @@ const sidebarLoading = ref(false)
 const sidebarSaving = ref(false)
 const sidebarBlocks = ref([])
 
-const AVAILABLE_SIDEBAR_LINKS = [
-  { to: '/dashboard', label: 'Dashboard' },
-  { to: '/pos', label: 'POS de Ventas' },
-  { to: '/products', label: 'Productos' },
-  { to: '/caja', label: 'Arqueos y Caja' },
-  { to: '/ventas', label: 'Ventas' },
-  { to: '/calendario', label: 'Calendario' },
-  { to: '/compras', label: 'Compras / Stock' },
-  { to: '/proveedores', label: 'Proveedores' },
-  { to: '/clientes', label: 'Clientes y Ctas. Ctes' },
-  { to: '/backups', label: 'Respaldos' },
-  { to: '/facturacion', label: 'Facturación' },
-  { to: '/usuarios', label: 'Usuarios' },
-  { to: '/reportes', label: 'Reportes' },
-  { to: '/recategorizar', label: 'Recategorizar' },
-  { to: '/licencias', label: 'Licencias' },
-  { to: '/ajustes', label: 'Ajustes' },
-  { to: '/auditoria', label: 'Auditoría' },
-  { to: '/cobrar', label: 'Cobro Móvil' },
-  { to: '/cargar-mercaderia', label: 'Cargar Mercadería' },
-  { to: '/control-stock', label: 'Control Stock' },
-  { to: '/sectores', label: 'Sectores' },
-]
+// Misma fuente que el sidebar: acá no se listan las pestañas ocultas del MVP.
+const AVAILABLE_SIDEBAR_LINKS = Object.entries(LINK_META)
+  .filter(([to]) => !esLinkOculto(to))
+  .map(([to, meta]) => ({ to, label: meta.label }))
 
 function defaultSidebarBlocks() {
-  return [
-    { type: 'link', to: '/dashboard' },
-    { type: 'link', to: '/pos' },
-    { type: 'link', to: '/products' },
-    { type: 'link', to: '/caja' },
-    { type: 'link', to: '/ventas' },
-    { type: 'link', to: '/calendario' },
-    { type: 'link', to: '/compras' },
-    { type: 'link', to: '/proveedores' },
-    { type: 'link', to: '/clientes' },
-    { type: 'separator' },
-    { type: 'subtitle', text: 'Gestión' },
-    { type: 'link', to: '/backups' },
-    { type: 'link', to: '/facturacion' },
-    { type: 'link', to: '/usuarios' },
-    { type: 'link', to: '/reportes' },
-    { type: 'link', to: '/recategorizar' },
-    { type: 'link', to: '/licencias' },
-    { type: 'link', to: '/ajustes' },
-    { type: 'link', to: '/auditoria' },
-    { type: 'separator' },
-    { type: 'subtitle', text: 'Vista Móvil' },
-    { type: 'link', to: '/cobrar' },
-    { type: 'link', to: '/cargar-mercaderia' },
-    { type: 'link', to: '/control-stock' },
-    { type: 'link', to: '/sectores' },
-  ]
+  return prepararBloques(DEFAULT_BLOCKS)
 }
 
 async function loadSidebarConfig() {
@@ -273,7 +229,7 @@ async function loadSidebarConfig() {
   try {
     const res = await api.get('/api/config/sidebar')
     const b = res?.blocks ?? res?.data?.blocks
-    sidebarBlocks.value = Array.isArray(b) && b.length ? b : defaultSidebarBlocks()
+    sidebarBlocks.value = prepararBloques(Array.isArray(b) && b.length ? b : DEFAULT_BLOCKS)
   } catch {
     sidebarBlocks.value = defaultSidebarBlocks()
   } finally {
