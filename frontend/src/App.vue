@@ -31,6 +31,8 @@ const commandPaletteOpen = ref(false)
 const networkActive = ref(false)
 const shortcutsModalOpen = ref(false)
 const menuAbierto = ref(false)
+const esMovil = ref(typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false)
+let mediaQueryMovil = null
 let clockInterval = null
 let networkTimeout = null
 let lastTokenCheck = 0
@@ -57,6 +59,18 @@ const mostrarCalculadora = computed(() => {
   if (alcance === 'pos-productos') return ['pos', 'products'].includes(ruta)
   return false
 })
+
+// Las pantallas `bare` (Autoventa) van full-screen en mobile. Si la ruta pide
+// `shellOnDesktop`, en escritorio se muestran dentro del shell (sidebar/header).
+const usarShell = computed(() => {
+  const r = router.currentRoute.value
+  if (!r.meta?.bare) return true
+  return Boolean(r.meta.shellOnDesktop) && !esMovil.value
+})
+
+function onMediaQueryMovil(e) {
+  esMovil.value = e.matches
+}
 
 function toggleApiMode(mode) {
   apiMode.value = mode
@@ -149,6 +163,9 @@ watch(() => auth.authenticated, (val) => {
 })
 
 onMounted(async () => {
+  mediaQueryMovil = window.matchMedia('(max-width: 767px)')
+  esMovil.value = mediaQueryMovil.matches
+  mediaQueryMovil.addEventListener('change', onMediaQueryMovil)
   clockInterval = setInterval(() => {
     currentTime.value = new Date().toLocaleTimeString()
   }, 1000)
@@ -180,6 +197,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   if (clockInterval) clearInterval(clockInterval)
+  if (mediaQueryMovil) mediaQueryMovil.removeEventListener('change', onMediaQueryMovil)
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('apex:session-expired', onSessionExpired)
   window.removeEventListener('online', onOnline)
@@ -232,7 +250,7 @@ onUnmounted(() => {
       </div>
 
       <template v-else key="app">
-        <router-view v-if="$route.meta.bare" />
+        <router-view v-if="!usarShell" />
         <div v-else class="flex-1 flex w-full min-h-screen">
           <TheSidebar
             :mobile-open="menuAbierto"

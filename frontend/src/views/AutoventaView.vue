@@ -23,11 +23,18 @@ const toast = useToastStore()
 const printer = useBluetoothPrinter()
 
 // ── Conectividad / offline (estado en el store) ──────────────────────────
+const rootEl = ref(null)
+let scrollHost = null
+
 onMounted(() => {
-  window.addEventListener('scroll', onScrollVentana, { passive: true })
+  // En mobile (bare) scrollea la ventana; dentro del shell desktop scrollea el
+  // contenedor de la app. Escuchamos al que corresponda para el scroll infinito.
+  scrollHost = rootEl.value?.closest('.overflow-y-auto') || window
+  scrollHost.addEventListener('scroll', onScrollVentana, { passive: true })
 })
 onUnmounted(() => {
-  window.removeEventListener('scroll', onScrollVentana)
+  scrollHost?.removeEventListener('scroll', onScrollVentana)
+  clearTimeout(buscaTimer)
 })
 
 // ── Sheets / modales ─────────────────────────────────────────────────────
@@ -87,6 +94,10 @@ const rail = computed(() => {
 })
 
 const esHabituales = computed(() => store.categoriaActiva === 'habituales')
+const categoriaActivaLabel = computed(() => {
+  const item = rail.value.find(i => i.key === store.categoriaActiva)
+  return item?.label || 'Todo'
+})
 
 const lista = computed(() => {
   if (!esHabituales.value) return store.catalogo
@@ -177,10 +188,14 @@ watch(() => store.busqueda, () => {
 function onScrollVentana() {
   if (!store.cliente || esHabituales.value) return
   if (store.cargandoCatalogo || store.cargandoMasCatalogo || !store.catalogoHayMas) return
-  const doc = document.documentElement
-  if (window.innerHeight + window.scrollY >= doc.scrollHeight - 700) {
-    store.cargarMasCatalogo()
+  let cerca = false
+  if (scrollHost && scrollHost !== window) {
+    cerca = scrollHost.scrollTop + scrollHost.clientHeight >= scrollHost.scrollHeight - 700
+  } else {
+    const doc = document.documentElement
+    cerca = window.innerHeight + window.scrollY >= doc.scrollHeight - 700
   }
+  if (cerca) store.cargarMasCatalogo()
 }
 
 // ── Acciones ─────────────────────────────────────────────────────────────
@@ -409,20 +424,52 @@ function cerrarSesionMenu() {
 </script>
 
 <template>
-  <div class="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
+  <div ref="rootEl" class="min-h-screen md:min-h-0 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
     <!-- ═══ HEADER ═══ -->
-    <header class="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 pt-[env(safe-area-inset-top)] shadow-sm">
-      <div class="max-w-3xl mx-auto w-full px-3">
+    <header class="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 pt-[env(safe-area-inset-top)] shadow-sm md:static md:mb-4 md:rounded-2xl md:border md:pt-0 md:shadow-sm md:backdrop-blur-none">
+      <div class="max-w-3xl md:max-w-6xl mx-auto w-full px-3 md:px-4">
+        <!-- Cabecera desktop (misma familia visual que Pipeline) -->
+        <div class="hidden md:flex items-end justify-between gap-4 pt-4 pb-3 border-b border-slate-100 dark:border-slate-800 mb-3">
+          <div class="min-w-0">
+            <p class="text-[10px] font-bold uppercase tracking-[0.18em] text-brand-600 dark:text-brand-400">
+              Ventas · Calle
+            </p>
+            <h1 class="font-display font-extrabold text-2xl lg:text-3xl text-slate-900 dark:text-white tracking-tight leading-tight">
+              Autoventa
+            </h1>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Vendé desde la camioneta: cliente, catálogo, carrito y cobro en una sola pantalla.
+            </p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <span
+              class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold"
+              :class="store.online
+                ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300'
+                : 'border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300'"
+            >
+              <span class="w-1.5 h-1.5 rounded-full" :class="store.online ? 'bg-emerald-500' : 'bg-amber-500'"></span>
+              {{ store.online ? 'Online' : 'Offline' }}
+            </span>
+            <span
+              v-if="store.ruta"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-bold"
+            >
+              <i class="fa-solid fa-route text-[10px]"></i> Ruta activa
+            </span>
+          </div>
+        </div>
+
         <div class="h-14 flex items-center gap-2">
           <button
             type="button"
             aria-label="Volver al panel"
-            class="w-9 h-9 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 shrink-0"
+            class="w-9 h-9 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 shrink-0 md:hidden"
             @click="volver"
           >
             <i class="fa-solid fa-arrow-left"></i>
           </button>
-          <h1 class="font-display font-bold text-base truncate">Autoventa</h1>
+          <h1 class="font-display font-bold text-base truncate md:hidden">Autoventa</h1>
 
           <!-- Caja -->
           <button
@@ -551,8 +598,8 @@ function cerrarSesionMenu() {
           </div>
         </div>
 
-        <!-- Buscador -->
-        <div class="pb-2">
+        <!-- Buscador + Cliente (siempre visibles) -->
+        <div class="pb-2 md:pb-3 md:grid md:grid-cols-[1fr_1.1fr] md:gap-3 md:items-stretch">
           <div class="relative">
             <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
             <input
@@ -561,7 +608,7 @@ function cerrarSesionMenu() {
               enterkeyhint="search"
               autocomplete="off"
               placeholder="Buscar producto, marca o código"
-              class="w-full pl-10 pr-10 py-3 text-sm rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:border-brand-500 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-brand-500/30 transition-colors"
+              class="w-full h-full pl-10 pr-10 py-3 text-sm rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:border-brand-500 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-brand-500/30 transition-colors"
             />
             <button
               v-if="store.busqueda"
@@ -571,11 +618,9 @@ function cerrarSesionMenu() {
               @click="limpiarBusqueda"
             ><i class="fa-solid fa-xmark"></i></button>
           </div>
-        </div>
-
-        <!-- Cliente (siempre visible) -->
-        <div class="pb-2">
-          <ClientBar :cliente="store.cliente" @elegir="showCliente = true" />
+          <div class="mt-2 md:mt-0">
+            <ClientBar class="md:h-full" :cliente="store.cliente" @elegir="showCliente = true" />
+          </div>
         </div>
 
         <!-- Offline -->
@@ -588,7 +633,7 @@ function cerrarSesionMenu() {
     </header>
 
     <!-- ═══ CONTENIDO ═══ -->
-    <main class="flex-1 max-w-3xl mx-auto w-full px-3 pt-3 pb-36">
+    <main class="flex-1 max-w-3xl md:max-w-6xl mx-auto w-full px-3 pt-3 pb-36 md:px-0 md:pt-0 md:pb-6">
       <!-- Sin ruta: estado bloqueado -->
       <div v-if="!store.ruta && !store.cargandoRuta" class="text-center py-16 space-y-3">
         <span class="w-16 h-16 mx-auto rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-2xl">🚐</span>
@@ -597,25 +642,72 @@ function cerrarSesionMenu() {
       </div>
 
       <template v-else>
-        <!-- Rail de categorías -->
-        <div class="-mx-3 px-3 mb-2">
-          <div class="flex gap-1.5 overflow-x-auto pb-1 snap-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <!-- Bento resumen desktop -->
+        <div v-if="store.ruta" class="hidden md:grid grid-cols-3 gap-3 mb-4">
+          <button
+            type="button"
+            class="text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 hover:border-brand-300 dark:hover:border-brand-700 transition-colors"
+            @click="showCaja = true"
+          >
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-emerald-500"></span> Caja de la ruta
+            </p>
+            <p class="mt-1 text-xl font-bold font-mono-data text-slate-900 dark:text-white leading-none">
+              {{ fc(store.ruta?.caja?.total || 0) }}
+            </p>
+            <p class="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">Cobrado en la ruta de hoy</p>
+          </button>
+          <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-sky-500"></span> Catálogo
+            </p>
+            <p class="mt-1 text-xl font-bold font-mono-data text-slate-900 dark:text-white leading-none">
+              {{ resultadoCount }}
+            </p>
+            <p class="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              productos · {{ categoriaActivaLabel }}
+            </p>
+          </div>
+          <button
+            type="button"
+            class="text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 hover:border-brand-300 dark:hover:border-brand-700 transition-colors disabled:opacity-50"
+            :disabled="!store.cliente"
+            @click="irAlCarrito"
+          >
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-brand-500"></span> Carrito
+            </p>
+            <p class="mt-1 text-xl font-bold font-mono-data text-slate-900 dark:text-white leading-none">
+              {{ fc(store.total) }}
+            </p>
+            <p class="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              {{ store.itemsCount }} ítem(s)
+              <span v-if="store.descuentoBulto > 0" class="text-emerald-600 dark:text-emerald-400 font-semibold">
+                · dto. bulto -{{ fc(store.descuentoBulto) }}
+              </span>
+            </p>
+          </button>
+        </div>
+
+        <!-- Rail de categorías (segmentado estilo Pipeline) -->
+        <div class="-mx-3 px-3 mb-2 md:mx-0 md:px-0 md:mb-3">
+          <div class="flex gap-1 overflow-x-auto p-1 rounded-2xl bg-slate-100/80 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 snap-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <button
               v-for="item in rail"
               :key="item.key"
               type="button"
-              class="shrink-0 snap-start flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs font-bold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+              class="shrink-0 snap-start flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
               :class="store.categoriaActiva === item.key
-                ? 'bg-brand-600 border-brand-600 text-white shadow-sm'
-                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-brand-300 dark:hover:border-brand-700'"
+                ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'"
               @click="setCategoria(item.key)"
             >
               <span
                 v-if="item.key !== 'todo' && item.key !== 'habituales'"
                 class="w-2 h-2 rounded-full"
-                :class="store.categoriaActiva === item.key ? 'bg-white/70' : dotColor(item.label)"
+                :class="dotColor(item.label)"
               ></span>
-              <i v-else-if="item.key === 'habituales'" class="fa-solid fa-fire text-[10px]"></i>
+              <i v-else-if="item.key === 'habituales'" class="fa-solid fa-fire text-[10px] text-amber-500"></i>
               {{ item.label }}
               <span v-if="item.n" class="text-[9px] font-mono-data opacity-70">{{ item.n }}</span>
             </button>
@@ -656,7 +748,7 @@ function cerrarSesionMenu() {
           >Elegir cliente</button>
         </div>
 
-        <div v-else-if="store.cargandoCatalogo" class="grid grid-cols-2 gap-2">
+        <div v-else-if="store.cargandoCatalogo" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 md:gap-3">
           <div v-for="i in 6" :key="i" class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
             <div class="aspect-square bg-slate-200/70 dark:bg-slate-800 animate-pulse"></div>
             <div class="p-2 space-y-1.5">
@@ -667,7 +759,7 @@ function cerrarSesionMenu() {
         </div>
 
         <template v-else>
-          <div v-if="lista.length" class="grid grid-cols-2 gap-2">
+          <div v-if="lista.length" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 md:gap-3">
             <ProductCard
               v-for="p in lista"
               :key="p.id"
@@ -711,9 +803,9 @@ function cerrarSesionMenu() {
     <!-- ═══ BARRA INFERIOR ═══ -->
     <div
       v-if="store.cliente && store.ruta"
-      class="fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-t border-slate-200 dark:border-slate-800 px-3 py-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))]"
+      class="fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-t border-slate-200 dark:border-slate-800 px-3 py-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] md:sticky md:bottom-0 md:inset-x-auto md:z-20 md:mx-auto md:mb-2 md:w-full md:max-w-6xl md:rounded-2xl md:border md:shadow-lg md:px-4 md:py-3 md:pb-3"
     >
-      <div class="max-w-3xl mx-auto w-full flex items-center gap-3">
+      <div class="max-w-3xl md:max-w-none mx-auto w-full flex items-center gap-3">
         <button
           type="button"
           class="min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 rounded-lg"

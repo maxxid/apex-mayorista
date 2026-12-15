@@ -77,6 +77,7 @@ Leyenda: ✅ completo · 🟡 parcial · ⏳ pendiente
 | Búsqueda y paginación server-side de clientes y catálogo | ✅ (`ccdfbb85`) |
 | Modo offline fase 1: cache IndexedDB, cola local, precios congelados, alta de cliente offline, ticket provisional, sync idempotente, `forzar_stock`, cierre de ruta bloqueado con pendientes | ✅ (`926bdba6`) |
 | Grupos de bulto combinables (muchos-a-uno) en catálogo, carrito, venta, ticket/boleta y offline | ✅ (`9fd91c6a`, `f47d985a`) |
+| Shell e integración visual con el resto de la app | ✅ | En mobile sigue full-screen (`bare`); en desktop se muestra dentro del shell (sidebar + header + footer) con hero, bento (caja/catálogo/carrito), rail segmentado, grilla 3–4 columnas y barra de carrito sticky, alineado al estilo del Pipeline |
 | Limitaciones conocidas | Cache offline se actualiza manualmente; si la ruta se cerró en otro dispositivo la venta queda en revisión; no hay botón para descartar venta encolada |
 
 ### 2.4 Precios y bultos

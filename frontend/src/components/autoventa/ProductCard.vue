@@ -81,7 +81,7 @@ function set(unidad, cantidad) {
 </script>
 
 <template>
-  <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col shadow-sm transition-transform active:scale-[0.99]">
+  <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col shadow-sm transition-all hover:border-brand-300 dark:hover:border-brand-700 hover:shadow-md active:scale-[0.99]">
     <!-- Visual -->
     <div class="relative aspect-square" :class="tileColor">
       <img

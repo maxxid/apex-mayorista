@@ -111,6 +111,19 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Autoventa: shell en desktop + restyle alineado al Pipeline — 15/12/2026
+
+- **Mobile-first intacto:** en pantallas `< 768px` Autoventa sigue siendo una ruta `bare` full-screen (sin sidebar/header del shell ni bottom nav), pensada para vender en la calle.
+- **Desktop con shell:** nueva meta `shellOnDesktop` en `/autoventa`; `App.vue` detecta el breakpoint (`matchMedia`) y, en escritorio, renderiza Autoventa dentro del layout normal (sidebar + header + footer). El botón de volver se oculta en desktop (la navegación queda en el sidebar).
+- **Scroll infinito:** el catálogo ahora escucha el contenedor de scroll del shell en desktop y la ventana en mobile, para que “cargar más” funcione en ambos.
+- **Restyle estilo Pipeline/Halden:**
+  - Header-card desktop con eyebrow “Ventas · Calle”, título `Autoventa`, subtítulo y chips Online/Offline y Ruta activa.
+  - Bento de 3 tarjetas en desktop: **Caja de la ruta**, **Catálogo** (cantidad + categoría activa) y **Carrito** (total, ítems y descuento de bulto), clickeables.
+  - Rail de categorías segmentado tipo Pipeline (píldora activa blanca con sombra) y buscador + barra de cliente en grilla de 2 columnas.
+  - Grilla de productos responsive: 2 columnas en mobile, 3 en `sm`, 4 en `lg`, con hover en las cards.
+  - Barra inferior “Continuar”: fija abajo en mobile; en desktop pasa a sticky, centrada, con borde redondeado y sombra dentro del área de contenido.
+- **Verificación en navegador:** desktop con ruta activa y cliente → sidebar, hero, bento, 4 columnas y barra sticky; mobile → sin shell, 2 columnas, flecha volver y barra fija; sin errores de consola (solo el warning preexistente de `router-view` en rutas `bare`). Datos de prueba de la ruta limpiados (`integrity_check = ok`). Build OK.
+
 ### Fix: Calculadora flotante rompía el render (errores en cascada en consola) — 15/12/2026
 
 **Síntoma:** en consola aparecía `Property "posicion" was accessed during render but is not defined` y `TypeError: Cannot read properties of undefined (reading 'x')` en `CalculadoraFlotante.vue`, seguido de errores en cascada de Vue (`Cannot read properties of null (reading 'shapeFlag')`, `parentNode`, `router-view`). Al tener la calculadora configurada como **global** se montaba también en el login y rompía la vista.
