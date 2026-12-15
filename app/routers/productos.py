@@ -794,6 +794,9 @@ def actualizar(
         raise _integridad_a_409(db, e, update_data.get("codigo_barras"))
     auditoria_service.registrar(db, user.id, "producto_actualizado", None, None,
                                {"producto_id": producto.id, "nombre": producto.nombre, "campos_actualizados": list(update_data.keys())})
+    # La respuesta debe traer los precios de la lista ya guardados (antes
+    # devolvía precio_unidad/precio_bulto en null y el frontend los pisaba).
+    precio_service.adjuntar_precios_default(db, [producto])
     return RespuestaData(data=producto, message="Producto actualizado")
 
 

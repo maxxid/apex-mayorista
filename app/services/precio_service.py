@@ -125,14 +125,23 @@ def adjuntar_precios_default(db: Session, productos) -> None:
         p.precio_bulto = precio_bulto
 
 
+SIN_CAMBIO = object()
+
+
 def guardar_precio(
     db: Session,
     producto: Producto,
-    precio_unidad=None,
-    precio_bulto=None,
+    precio_unidad=SIN_CAMBIO,
+    precio_bulto=SIN_CAMBIO,
     lista_precio_id: Optional[int] = None,
 ) -> Optional[PrecioProducto]:
-    """Crea o actualiza el PrecioProducto de la lista indicada (default si no)."""
+    """Crea o actualiza el PrecioProducto de la lista indicada (default si no).
+
+    Cada precio solo se toca si se pasa explícitamente: ``SIN_CAMBIO`` deja el
+    valor anterior intacto. Así actualizar el precio por unidad no borra el
+    precio por bulto (y viceversa). Pasar ``None`` o ``""`` en ``precio_bulto``
+    sí lo limpia.
+    """
     lista_id = lista_precio_id
     if lista_id is None:
         lista = obtener_lista_default(db)
@@ -151,15 +160,16 @@ def guardar_precio(
     if precio is None:
         precio = PrecioProducto(producto_id=producto.id, lista_precio_id=lista_id)
         db.add(precio)
-        if precio_unidad is None:
+        if precio_unidad is SIN_CAMBIO or precio_unidad is None:
             precio.precio_unidad = float(producto.precio_venta or 0)
 
-    if precio_unidad is not None:
+    if precio_unidad is not SIN_CAMBIO and precio_unidad is not None:
         precio.precio_unidad = float(precio_unidad)
-    if precio_bulto in (None, ""):
-        precio.precio_bulto = None
-    else:
-        precio.precio_bulto = float(precio_bulto)
+    if precio_bulto is not SIN_CAMBIO:
+        if precio_bulto in (None, ""):
+            precio.precio_bulto = None
+        else:
+            precio.precio_bulto = float(precio_bulto)
     precio.activo = True
     return precio
 
@@ -173,22 +183,44 @@ def _nuevo_valor(valor, porcentaje: float, decimales: int):
 def previsualizar_aumento(
     db: Session, lista_precio_id: int, porcentaje: float, decimales: int = 2
 ) -> list:
-    """Filas viejo -> nuevo para aplicar un aumento porcentual a una lista."""
-    filas = []
-    consulta = (
-        db.query(PrecioProducto, Producto)
-        .join(Producto, Producto.id == PrecioProducto.producto_id)
-        .filter(PrecioProducto.lista_precio_id == lista_precio_id)
+    """Filas viejo -> nuevo para aplicar un aumento porcentual a una lista.
+
+    Incluye los productos activos que todavía no tienen fila en la lista: para
+    ellos rige el ``precio_venta`` del producto. Antes solo se veían los que ya
+    tenían fila, así que los productos recién cargados quedaban fuera del
+    aumento masivo.
+    """
+    productos = (
+        db.query(Producto)
+        .filter(Producto.activo == True)
         .order_by(Producto.nombre)
+        .all()
     )
-    for precio, producto in consulta.all():
+    precios = {
+        pp.producto_id: pp
+        for pp in db.query(PrecioProducto)
+        .filter(PrecioProducto.lista_precio_id == lista_precio_id)
+        .all()
+    }
+    filas = []
+    for producto in productos:
+        precio = precios.get(producto.id)
+        unidad_viejo = (
+            precio.precio_unidad
+            if precio is not None and precio.precio_unidad is not None
+            else producto.precio_venta
+        )
+        bulto_viejo = precio.precio_bulto if precio is not None else None
+        # Productos sin precio cargado (todo 0/NULL) no tienen nada que aumentar.
+        if not unidad_viejo and not bulto_viejo:
+            continue
         filas.append({
             "producto_id": producto.id,
             "nombre": producto.nombre,
-            "precio_unidad_viejo": precio.precio_unidad,
-            "precio_unidad_nuevo": _nuevo_valor(precio.precio_unidad, porcentaje, decimales),
-            "precio_bulto_viejo": precio.precio_bulto,
-            "precio_bulto_nuevo": _nuevo_valor(precio.precio_bulto, porcentaje, decimales),
+            "precio_unidad_viejo": unidad_viejo,
+            "precio_unidad_nuevo": _nuevo_valor(unidad_viejo, porcentaje, decimales),
+            "precio_bulto_viejo": bulto_viejo,
+            "precio_bulto_nuevo": _nuevo_valor(bulto_viejo, porcentaje, decimales),
         })
     return filas
 
@@ -208,10 +240,16 @@ def aplicar_aumento(
             .first()
         )
         if precio is None:
-            continue
+            precio = PrecioProducto(
+                producto_id=fila["producto_id"],
+                lista_precio_id=lista_precio_id,
+                activo=True,
+            )
+            db.add(precio)
         if fila["precio_unidad_nuevo"] is not None:
             precio.precio_unidad = fila["precio_unidad_nuevo"]
         if fila["precio_bulto_nuevo"] is not None:
             precio.precio_bulto = fila["precio_bulto_nuevo"]
+        precio.activo = True
     db.commit()
     return len(filas)

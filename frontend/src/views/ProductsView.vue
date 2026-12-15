@@ -95,6 +95,10 @@ watch(mostrarBorrados, async (encendido) => {
 
 const showModal = ref(false)
 const editingProduct = ref(null)
+// Valores con los que se abrió el modal de edición: sirven para saber si el
+// usuario tocó Precio Venta o el precio de lista, y no mandar un precio de
+// lista viejo que pise el Precio Venta recién escrito.
+const precioOriginal = ref({ venta: null, unidad: null })
 const deleteTarget = ref(null)
 const formError = ref('')
 const highlightedIds = ref(new Set())
@@ -517,6 +521,7 @@ async function syncProducts() {
 
 function openCreateModal(codigoBarras = null) {
   editingProduct.value = null
+  precioOriginal.value = { venta: null, unidad: null }
   formError.value = ''
   Object.assign(form, defaultForm())
   if (codigoBarras) {
@@ -559,6 +564,7 @@ function openEditModal(product) {
     grupo_etiqueta: product.grupo_etiqueta || '',
     etiqueta_propia: !!product.etiqueta_propia,
   })
+  precioOriginal.value = { venta: form.precio_venta, unidad: form.precio_unidad }
   showModal.value = true
 }
 
@@ -667,6 +673,14 @@ async function lookupBarcode() {
   lookingUp.value = false
 }
 
+function mismaCifra(a, b) {
+  const vacioA = a === null || a === undefined || a === ''
+  const vacioB = b === null || b === undefined || b === ''
+  if (vacioA && vacioB) return true
+  if (vacioA || vacioB) return false
+  return Number(a) === Number(b)
+}
+
 async function saveProduct() {
   formError.value = ''
   if (!form.nombre || !form.categoria_id) {
@@ -677,10 +691,22 @@ async function saveProduct() {
   saving.value = true
   try {
     const payload = { ...form }
+    const esEdicion = !!editingProduct.value
     // BaseSelect emite string (o '' al elegir "Sin sector"): normalizar a int|null.
     payload.sector_id = form.sector_id === '' ? null : form.sector_id
     payload.controla_stock = form.controla_stock !== false
-    if (payload.precio_unidad === null || payload.precio_unidad === '' || payload.precio_unidad === undefined) {
+    const unidadVacia = payload.precio_unidad === null || payload.precio_unidad === '' || payload.precio_unidad === undefined
+    const ventaCambio = esEdicion
+      ? !mismaCifra(form.precio_venta, precioOriginal.value.venta)
+      : false
+    const unidadCambio = esEdicion
+      ? !mismaCifra(form.precio_unidad, precioOriginal.value.unidad)
+      : false
+    // El precio de lista "espejaba" al Precio Venta (eran iguales): si el
+    // usuario cambia solo el Precio Venta, el de lista lo acompaña. Si era un
+    // precio de lista distinto (override), se respeta lo que escribió.
+    const unidadEspejabaVenta = mismaCifra(precioOriginal.value.unidad, precioOriginal.value.venta)
+    if (unidadVacia || (esEdicion && ventaCambio && !unidadCambio && unidadEspejabaVenta)) {
       payload.precio_unidad = form.precio_venta
     }
     if (payload.precio_bulto === '' || payload.precio_bulto === undefined) {
@@ -1278,7 +1304,7 @@ function formatFecha(fechaStr) {
       </template>
       <template #precio_venta="{ row }">
         <span class="text-xs font-mono-data font-bold text-brand-600 dark:text-brand-400 whitespace-nowrap">
-          {{ fc(row.tipo_venta === 'kilo' ? row.precio_por_kilo : row.precio_venta) }}
+          {{ fc(row.tipo_venta === 'kilo' ? row.precio_por_kilo : (row.precio_unidad ?? row.precio_venta)) }}
           <span v-if="row.tipo_venta === 'kilo'" class="text-[9px] text-amber-500">/kg</span>
         </span>
       </template>

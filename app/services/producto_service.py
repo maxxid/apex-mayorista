@@ -266,6 +266,7 @@ def actualizar_producto(db: Session, producto: Producto, data: dict) -> Producto
     toca_precio_bulto = "precio_bulto" in data
     precio_unidad = data.pop("precio_unidad", None)
     precio_bulto = data.pop("precio_bulto", None)
+    precio_venta_anterior = producto.precio_venta
 
     updatable = [
         "nombre", "marca", "descripcion", "codigo_barras", "precio_referencia", "precio_costo",
@@ -304,11 +305,36 @@ def actualizar_producto(db: Session, producto: Producto, data: dict) -> Producto
 
     producto.stock_actual = _suma_lotes_activos(db, producto.id)
 
-    if toca_precio_unidad or toca_precio_bulto:
+    precio_venta_cambio = (
+        "precio_venta" in data
+        and data.get("precio_venta") is not None
+        and float(data.get("precio_venta") or 0) != float(precio_venta_anterior or 0)
+    )
+
+    if toca_precio_unidad:
+        # Un precio de unidad vacío significa "usar el Precio Venta".
+        if precio_unidad is None:
+            precio_unidad = producto.precio_venta
         precio_service.guardar_precio(
             db, producto,
             precio_unidad=precio_unidad,
+            precio_bulto=precio_bulto if toca_precio_bulto else precio_service.SIN_CAMBIO,
+        )
+    elif toca_precio_bulto:
+        # Solo se toca el bulto: el precio por unidad de la lista queda igual.
+        precio_service.guardar_precio(
+            db, producto,
+            precio_unidad=precio_service.SIN_CAMBIO,
             precio_bulto=precio_bulto,
+        )
+    elif precio_venta_cambio:
+        # El Precio Venta cambió sin mandar precio de lista: si el producto ya
+        # tenía precio en la lista default, se sincroniza para que el cambio se
+        # vea en catálogo/POS (si no hay fila, el fallback ya usa precio_venta).
+        precio_service.guardar_precio(
+            db, producto,
+            precio_unidad=producto.precio_venta,
+            precio_bulto=precio_service.SIN_CAMBIO,
         )
 
     db.commit()
