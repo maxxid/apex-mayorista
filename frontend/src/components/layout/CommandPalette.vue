@@ -22,6 +22,7 @@ let debounceTimer = null
 const commands = [
   { id: 'pos', title: 'Abrir POS de Ventas', subtitle: 'Punto de venta rápido', icon: 'fa-cash-register', shortcut: 'F2', action: () => router.push('/pos') },
   { id: 'new-sale', title: 'Nueva venta', subtitle: 'Iniciar venta en POS', icon: 'fa-cart-plus', action: () => router.push('/pos') },
+  { id: 'pipeline', to: '/pipeline', title: 'Pipeline de pedidos', subtitle: 'Tablero Kanban de pedidos', icon: 'fa-table-columns', action: () => router.push('/pipeline') },
   { id: 'products', title: 'Productos', subtitle: 'Catálogo y stock', icon: 'fa-boxes-stacked', action: () => router.push('/products') },
   { id: 'new-product', title: 'Nuevo producto', subtitle: 'Agregar al catálogo', icon: 'fa-plus-circle', action: () => router.push('/products') },
   { id: 'caja', title: 'Arqueos y Caja', subtitle: 'Apertura, cierre y movimientos', icon: 'fa-vault', action: () => router.push('/caja') },

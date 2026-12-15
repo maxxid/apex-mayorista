@@ -111,6 +111,25 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Pipeline de pedidos (Kanban estilo CRM) — 15/12/2026
+
+Se agregó la vista **`/pipeline`** (admin/encargado/preventista/administrativo) para gestionar los pedidos como tablero, inspirada en la estética de la demo Halden (sin copiar código ni assets).
+
+- **Backend:**
+  - `GET /api/pedidos/pipeline`: devuelve columnas por estado (`BORRADOR`, `CONFIRMADO`, `PREPARADO`, `EN_RUTA`, `REPROGRAMADO`, `ENTREGADO`, `RECHAZADO`, `ANULADO`), tarjetas con cliente/zona/preventista/ítems/vencimiento y un `resumen` (abiertos, monto, atrasados, en ruta, entregados, anulados). Filtros `all | mine | atrasados | colgados`, `zona_id`, `preventista_id` y `search`; el preventista solo ve sus pedidos.
+  - `POST /api/pedidos/{id}/estado`: movimientos directos permitidos: BORRADOR → CONFIRMADO (usa `confirmar`, devuelve warnings de stock/crédito), CONFIRMADO → PREPARADO, PREPARADO → CONFIRMADO, y → ANULADO (libera ATP). `EN_RUTA`, `ENTREGADO`, `RECHAZADO` y `REPROGRAMADO` se rechazan con mensaje claro porque los opera Repartos/Hoja de Ruta. Auditoría con `pedido_id` en `detalle`.
+  - **Fix de auditoría en pedidos:** los endpoints de pedidos pasaban `pedido.id` como `venta_id` (FK a `ventas`), lo que en producción daba **500 al crear, confirmar o anular** un pedido. Ahora `venta_id` va en `NULL` y el `pedido_id` queda en `detalle` (mismo patrón recomendado por `auditoria_service`). Corrige también el alta desde `PedidoNuevo`.
+  - Se agregaron `cliente_direccion`, `cliente_telefono`, `cliente_zona_nombre` y `preventista_nombre` a la serialización de pedidos (aditivo).
+- **Frontend (`PipelineView.vue`):**
+  - KPIs tipo bento: pedidos abiertos y monto, atrasados, en ruta y entregados.
+  - Barra de filtros segmentada (Todos/Míos/Atrasados/Colgados), búsqueda con debounce y filtro por zona.
+  - Tablero horizontal con columnas de estado, tarjetas con número, cliente, zona, preventista, fecha de entrega relativa (Hoy/Mañana), total, ítems y condición de pago; badges ATRASADO/HOY.
+  - **Drag & drop** entre columnas con validación (las columnas inválidas explican el motivo); **menú por tarjeta** para mobile con las acciones permitidas; modal de confirmación con warnings de ATP/crédito (“Confirmar igual”); modal de anulación con motivo.
+  - **Panel lateral de detalle**: datos del cliente, contacto y WhatsApp, fechas, ítems con bonificaciones, totales, acciones de movimiento y link a Hoja de Ruta / Nuevo pedido para el cliente.
+  - Entrada en el sidebar (`Pipeline`) y en la paleta de comandos; ruta `/pipeline`.
+- **Tests:** `tests/test_pipeline_pedidos.py` (5): transiciones y auditoría sin tocar stock/caja, bloqueo de estados de reparto y borrador vacío, agrupación + resumen + filtros, aislamiento del preventista, endpoint de estado con warnings y error 400. Suite completa: solo las 3 fallas preexistentes. Build OK.
+- **Verificación en navegador:** pedido de prueba P-5: confirmar con modal de warnings → mover por drag a Preparado → abrir detalle con ítems → anular. Datos de prueba limpiados de la base (`integrity_check = ok`).
+
 ### Menú mayorista: pestañas minoristas ocultas para el MVP — 15/12/2026
 
 Se ocultaron del menú las pestañas heredadas del ERP minorista que no se usan en el MVP mayorista, **sin borrar rutas ni vistas** (se pueden recuperar cuando se necesiten):

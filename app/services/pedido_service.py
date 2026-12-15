@@ -36,6 +36,28 @@ TRANSICIONES = {
     "ANULADO": set(),
 }
 
+# Columnas del tablero Pipeline (orden de izquierda a derecha).
+ESTADOS_PIPELINE = [
+    ("BORRADOR", "Borrador"),
+    ("CONFIRMADO", "Confirmado"),
+    ("PREPARADO", "Preparado"),
+    ("EN_RUTA", "En ruta"),
+    ("REPROGRAMADO", "Reprogramado"),
+    ("ENTREGADO", "Entregado"),
+    ("RECHAZADO", "Rechazado"),
+    ("ANULADO", "Anulado"),
+]
+ESTADOS_ABIERTOS = ("BORRADOR", "CONFIRMADO", "PREPARADO", "EN_RUTA", "REPROGRAMADO")
+
+# Movimientos directos permitidos desde el Pipeline. El resto del ciclo
+# (EN_RUTA / ENTREGADO / RECHAZADO / REPROGRAMADO) se opera desde Repartos y
+# Hoja de Ruta, que crean la venta y descuentan stock con las reglas de entrega.
+TRANSICIONES_PIPELINE = {
+    "BORRADOR": {"CONFIRMADO", "ANULADO"},
+    "CONFIRMADO": {"PREPARADO", "ANULADO"},
+    "PREPARADO": {"CONFIRMADO", "ANULADO"},
+}
+
 ORIGENES = {"PREVENTA", "AUTOVENTA", "ONLINE", "TELEFONO", "MOSTRADOR"}
 CONDICIONES_PAGO = {"ANTICIPADO", "CONTRA_ENTREGA", "CUENTA_CORRIENTE"}
 RESULTADOS_VISITA = {"COMPRO", "NO_COMPRO", "CERRADO", "AUSENTE"}
@@ -402,6 +424,48 @@ def cambiar_estado(db: Session, pedido: Pedido, nuevo: str) -> Pedido:
         db.commit()
         db.refresh(pedido)
     return pedido
+
+
+def mensaje_transicion_pipeline(actual: str, nuevo: str) -> str:
+    if nuevo == "EN_RUTA":
+        return "El paso a En ruta se gestiona desde Repartos u Hoja de Ruta"
+    if nuevo in ("ENTREGADO", "RECHAZADO", "REPROGRAMADO"):
+        return f"El paso a {nuevo.title()} se gestiona desde Repartos u Hoja de Ruta"
+    if actual in ("ENTREGADO", "RECHAZADO", "ANULADO"):
+        return f"El pedido ya está {actual.title()} y no se puede mover"
+    return f"Movimiento no permitido en el pipeline: {actual} → {nuevo}"
+
+
+def mover_en_pipeline(
+    db: Session,
+    pedido: Pedido,
+    nuevo: str,
+    motivo: Optional[str] = None,
+) -> Tuple[Pedido, List[str]]:
+    """Mueve un pedido en el tablero respetando las reglas de negocio.
+
+    - BORRADOR → CONFIRMADO usa `confirmar` (valida ítems, ATP/crédito y crea
+      la visita; los warnings se devuelven pero no bloquean).
+    - A ANULADO usa `anular` (libera el comprometido ATP).
+    - CONFIRMADO ↔ PREPARADO solo cambia el estado; ambos reservan ATP.
+    - El resto se gestiona desde Repartos/Hoja de Ruta.
+    """
+    nuevo = (nuevo or "").strip().upper()
+    actual = pedido.estado
+    if not nuevo:
+        raise ValueError("Indicá el estado destino")
+    if nuevo == actual:
+        return pedido, []
+    if nuevo not in TRANSICIONES_PIPELINE.get(actual, set()):
+        raise ValueError(mensaje_transicion_pipeline(actual, nuevo))
+    if actual == "BORRADOR" and nuevo == "CONFIRMADO":
+        return confirmar(db, pedido)
+    if nuevo == "ANULADO":
+        return anular(db, pedido, motivo), []
+    pedido.estado = nuevo
+    db.commit()
+    db.refresh(pedido)
+    return pedido, []
 
 
 def registrar_visita(

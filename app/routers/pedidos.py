@@ -4,12 +4,13 @@ Un pedido no toca stock ni caja; se confirma y queda reservando ATP hasta que
 se entregue (M5). Los preventistas solo ven y editan sus propios pedidos.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
+from sqlalchemy import or_
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.auth.dependencies import get_current_user, require_role
 from app.database import get_db
@@ -56,8 +57,15 @@ def _pedido_to_dict(p: Pedido, incluir_items: bool = True) -> dict:
         "numero": p.numero,
         "cliente_id": p.cliente_id,
         "cliente_nombre": p.cliente.nombre if p.cliente else None,
+        "cliente_direccion": p.cliente.direccion if p.cliente else None,
+        "cliente_telefono": p.cliente.telefono if p.cliente else None,
+        "cliente_zona_id": p.cliente.zona_id if p.cliente else None,
+        "cliente_zona_nombre": (
+            p.cliente.zona.nombre if (p.cliente and p.cliente.zona) else None
+        ),
         "sucursal_id": p.sucursal_id,
         "preventista_id": p.preventista_id,
+        "preventista_nombre": p.preventista.nombre if p.preventista else None,
         "lista_precio_id": p.lista_precio_id,
         "origen": p.origen,
         "estado": p.estado,
@@ -115,6 +123,11 @@ class PedidoUpdate(BaseModel):
 class ConfirmarRequest(BaseModel):
     lat: Optional[float] = None
     lng: Optional[float] = None
+
+
+class EstadoPipelineRequest(BaseModel):
+    estado: str
+    motivo: Optional[str] = None
 
 
 class AnularRequest(BaseModel):
@@ -303,8 +316,8 @@ def crear(
         db.refresh(pedido)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    auditoria_service.registrar(db, user.id, "pedido_creado", pedido.id, pedido.numero, {
-        "cliente_id": cliente.id, "estado": pedido.estado,
+    auditoria_service.registrar(db, user.id, "pedido_creado", None, pedido.numero, {
+        "pedido_id": pedido.id, "cliente_id": cliente.id, "estado": pedido.estado,
     })
     return RespuestaData(data=_pedido_to_dict(pedido), message=f"Pedido {pedido.numero} creado")
 
@@ -321,7 +334,10 @@ def listar(
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
 ):
-    query = db.query(Pedido)
+    query = db.query(Pedido).options(
+        joinedload(Pedido.cliente).joinedload(Cliente.zona),
+        joinedload(Pedido.preventista),
+    )
     if _es_preventista(user):
         query = query.filter(Pedido.preventista_id == user.id)
     elif preventista_id is not None:
@@ -348,6 +364,156 @@ def listar(
         data=[_pedido_to_dict(p, incluir_items=False) for p in pedidos],
         total=total, page=page, page_size=page_size,
         message=f"{total} pedido(s)",
+    )
+
+
+def _hoy_ar() -> str:
+    """Fecha local argentina (YYYY-MM-DD) para marcar entregas vencidas."""
+    return (datetime.now(timezone.utc) - timedelta(hours=3)).date().isoformat()
+
+
+def _pipeline_card(p: Pedido, hoy_ar: str) -> dict:
+    card = _pedido_to_dict(p, incluir_items=False)
+    fecha_entrega = p.fecha_entrega.isoformat() if p.fecha_entrega else None
+    dia_entrega = fecha_entrega[:10] if fecha_entrega else None
+    abierto = p.estado in pedido_service.ESTADOS_ABIERTOS
+    ahora_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+    dias = None
+    if p.fecha_pedido:
+        dias = max(0, (ahora_utc - p.fecha_pedido).days)
+    card.update({
+        "items_count": len(p.items or []),
+        "fecha_entrega_dia": dia_entrega,
+        "vencido": bool(abierto and dia_entrega and dia_entrega < hoy_ar),
+        "dias_sin_entrega": dias,
+        "abierto": abierto,
+    })
+    return card
+
+
+@router.get("/pipeline", response_model=RespuestaData)
+def pipeline(
+    filtro: str = Query("all"),
+    zona_id: Optional[int] = Query(None),
+    preventista_id: Optional[int] = Query(None),
+    search: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    """Tablero de pedidos agrupados por estado, con resumen para la cabecera.
+
+    Un preventista solo ve sus pedidos. El filtro ``filtro`` puede ser
+    ``all``, ``mine``, ``atrasados`` o ``colgados`` (confirmados/preparados
+    con 7 o más días sin entregar).
+    """
+    filtro = (filtro or "all").strip().lower()
+    termino = (search or "").strip()
+    query = db.query(Pedido).options(
+        joinedload(Pedido.cliente).joinedload(Cliente.zona),
+        joinedload(Pedido.preventista),
+        selectinload(Pedido.items),
+    )
+    if _es_preventista(user):
+        query = query.filter(Pedido.preventista_id == user.id)
+    elif filtro == "mine":
+        query = query.filter(Pedido.preventista_id == user.id)
+    if preventista_id is not None and not _es_preventista(user):
+        query = query.filter(Pedido.preventista_id == preventista_id)
+    if zona_id is not None or termino:
+        query = query.join(Cliente, Pedido.cliente_id == Cliente.id)
+    if zona_id is not None:
+        query = query.filter(Cliente.zona_id == zona_id)
+    if termino:
+        like = f"%{termino}%"
+        query = query.filter(or_(
+            Pedido.numero.ilike(like),
+            Cliente.nombre.ilike(like),
+            Pedido.observaciones.ilike(like),
+        ))
+
+    pedidos = query.order_by(Pedido.fecha_pedido.desc(), Pedido.id.desc()).all()
+    hoy_ar = _hoy_ar()
+    cards = [_pipeline_card(p, hoy_ar) for p in pedidos]
+
+    if filtro == "atrasados":
+        cards = [c for c in cards if c["vencido"]]
+    elif filtro == "colgados":
+        cards = [
+            c for c in cards
+            if c["estado"] in ("CONFIRMADO", "PREPARADO")
+            and (c["dias_sin_entrega"] or 0) >= 7
+        ]
+
+    por_estado = {estado: [] for estado, _ in pedido_service.ESTADOS_PIPELINE}
+    for card in cards:
+        por_estado.setdefault(card["estado"], []).append(card)
+
+    columnas = []
+    for estado, label in pedido_service.ESTADOS_PIPELINE:
+        lista = por_estado.get(estado, [])
+        if estado in pedido_service.ESTADOS_ABIERTOS:
+            # Primero lo que vence antes; sin fecha de entrega, al final.
+            lista.sort(key=lambda c: (
+                0, c["fecha_entrega_dia"] or "9999-12-31"
+            ) if c["fecha_entrega_dia"] else (1, ""))
+        total = round(sum(float(c["total"] or 0) for c in lista), 2)
+        columnas.append({
+            "estado": estado,
+            "label": label,
+            "pedidos": lista,
+            "cantidad": len(lista),
+            "total": total,
+        })
+
+    abiertos = [c for c in cards if c["abierto"]]
+    en_ruta = [c for c in cards if c["estado"] == "EN_RUTA"]
+    entregados = [c for c in cards if c["estado"] == "ENTREGADO"]
+    resumen = {
+        "total": len(cards),
+        "abiertos": len(abiertos),
+        "monto_abierto": round(sum(float(c["total"] or 0) for c in abiertos), 2),
+        "atrasados": len([c for c in abiertos if c["vencido"]]),
+        "en_ruta": len(en_ruta),
+        "monto_en_ruta": round(sum(float(c["total"] or 0) for c in en_ruta), 2),
+        "entregados": len(entregados),
+        "monto_entregado": round(sum(float(c["total"] or 0) for c in entregados), 2),
+        "anulados": len([c for c in cards if c["estado"] == "ANULADO"]),
+    }
+    return RespuestaData(
+        data={"columnas": columnas, "resumen": resumen, "filtro": filtro},
+        message=f"{len(cards)} pedido(s)",
+    )
+
+
+@router.post("/{pedido_id}/estado", response_model=RespuestaData)
+def mover_estado_pipeline(
+    pedido_id: int,
+    data: EstadoPipelineRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    """Mueve un pedido en el Pipeline (confirmar, preparar, volver, anular)."""
+    pedido = db.query(Pedido).filter(Pedido.id == pedido_id).first()
+    if not pedido:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
+    _autorizar_pedido(user, pedido)
+    estado_anterior = pedido.estado
+    try:
+        pedido, warnings = pedido_service.mover_en_pipeline(
+            db, pedido, data.estado, motivo=data.motivo
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if pedido.estado != estado_anterior:
+        auditoria_service.registrar(db, user.id, "pedido_estado_pipeline", None, pedido.numero, {
+            "pedido_id": pedido.id,
+            "desde": estado_anterior,
+            "hasta": pedido.estado,
+            "motivo": data.motivo,
+        })
+    return RespuestaData(
+        data={"pedido": _pedido_to_dict(pedido), "warnings": warnings},
+        message=f"Pedido {pedido.numero}: {pedido.estado}",
     )
 
 
@@ -438,8 +604,8 @@ def confirmar(
         pedido, warnings = pedido_service.confirmar(db, pedido, lat=data.lat, lng=data.lng)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    auditoria_service.registrar(db, user.id, "pedido_confirmado", pedido.id, pedido.numero, {
-        "total": pedido.total, "warnings": warnings,
+    auditoria_service.registrar(db, user.id, "pedido_confirmado", None, pedido.numero, {
+        "pedido_id": pedido.id, "total": pedido.total, "warnings": warnings,
     })
     return RespuestaData(
         data={"pedido": _pedido_to_dict(pedido), "warnings": warnings},
@@ -462,8 +628,8 @@ def anular(
         pedido = pedido_service.anular(db, pedido, data.motivo)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    auditoria_service.registrar(db, user.id, "pedido_anulado", pedido.id, pedido.numero, {
-        "motivo": data.motivo,
+    auditoria_service.registrar(db, user.id, "pedido_anulado", None, pedido.numero, {
+        "pedido_id": pedido.id, "motivo": data.motivo,
     })
     return RespuestaData(data=_pedido_to_dict(pedido), message="Pedido anulado")
 

@@ -49,6 +49,7 @@ Leyenda: ✅ completo · 🟡 parcial · ⏳ pendiente
 | Reportes | 🟡 | En pantalla; falta exportación CSV/PDF |
 | Impresión de tickets | 🟡 | Preview 80/58 mm; Autoventa imprime por Bluetooth ESC/POS; falta PDF descargable y térmica en POS/Cobro |
 | Menú / navegación MVP | 🟡 | Ocultas las pestañas minoristas (Calendario, Recategorizar, Etiquetas, Precios Online y Vista Móvil: Cobro Móvil, Cargar Mercadería, Control Stock, Sectores) desde una lista central reversible; rutas conservadas. Pendiente pulir UI del resto |
+| Pipeline de pedidos (Kanban) | ✅ | Vista `/pipeline` estilo CRM: columnas por estado, KPIs, filtros (todos/míos/atrasados/colgados), búsqueda, zona, drag & drop y panel de detalle. Movimientos directos validados: confirmar (con warnings de ATP/crédito), preparar, volver a confirmado y anular; `EN_RUTA`/entrega se gestionan en Repartos/Hoja de Ruta. Endpoints `GET /api/pedidos/pipeline` y `POST /api/pedidos/{id}/estado` |
 
 ### 2.2 Adaptación mayorista (FASE_MAYORISTA.md)
 
