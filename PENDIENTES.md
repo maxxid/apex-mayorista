@@ -42,24 +42,22 @@
 5. **Factura rechazada:** revisar `app/services/afip_service.py` y los logs SOAP; el modal muestra el motivo.
 6. **Webhook MP no procesa:** ver `MERCADOPAGO.md` troubleshooting + logs en `app/services/mercadopago_service.py`.
 
-### 🟢 Dónde estamos ahora (snapshot 09–10/08/2026 — último commit `3a494b7`)
+### 🟢 Dónde estamos ahora (snapshot 15/12/2026 — último commit `d7606a84`)
 
-**Tareas cerradas en esa sesión (en orden):**
-1. **Producto ↔ Proveedor (UI rica)** — `ProductoProveedoresManager.vue` integrado en el modal de edición. Backend ya estaba desde el 08/08.
-2. **Lotes + FEFO (MVP + UI rica)** — backend completo + frontend (manager en producto, vencimiento en Compras, alertas en Dashboard, reporte en Reportes). Migración auto crea "Lote inicial" para stock preexistente.
-3. **ProductsView UX** — buscador con debounce + clear, filtros independientes (sin exclusión mutua), botón "Limpiar filtros" + contador de filtros activos, badges con contraste correcto.
-4. **ProductsView bug fix** — el buscador fallaba silenciosamente cuando la API devolvía campos con tipo raro (BigInt/Number/Object). Vue 3 en computeds con excepción mantiene valor anterior sin re-renderizar. Fix: `safeStr()` + `Number()` + try/catch con logging.
-5. **BaseModal scroll** — modal crecía sin límite y no se podía scrollear. Fix: max-height + flex-col + overflow-y-auto en body + footer slot para botones fijos.
+**Plan maestro consolidado:** [`PLAN_APP.md`](PLAN_APP.md) — estado y roadmap priorizado de toda la app (ERP base + mayorista + Autoventa + operación). Este archivo queda como changelog y backlog detallado.
 
-**Pendiente de validación manual en browser (no testeado aún):**
-- Lotes/FEFO end-to-end: migración inicial → recepción con vencimiento → venta consume por FEFO → anulación revierte → alertas Dashboard → reporte valorizado
-- ProductsView: buscador con datos reales (especialmente con campos null/tipo raro)
-- BaseModal: scroll en modal de producto + edición con varios proveedores y lotes
+**Hecho en la última etapa (diciembre 2026):**
+- **Mayorista M0–M5 completos:** listas/precios y bultos, zonas y geolocalización, pedidos de preventa con ATP y promociones, repartos y consolidado de carga, entrega con caja de reparto y documentos. UI de pedido con subzonas, código de cliente, habitual y WhatsApp.
+- **Autoventa móvil completa:** backend de venta directa con caja de ruta, pantalla mobile-first, impresora Bluetooth ESC/POS, filtro por zona, búsqueda/paginación server-side de clientes y catálogo, modo offline fase 1 (cache IndexedDB, cola local, precios congelados, alta de clientes offline, ticket provisional, sync idempotente, cierre de ruta bloqueado con pendientes).
+- **Grupos de bulto combinables** (muchos-a-uno): `grupos_bulto` + `productos.grupo_bulto_id`, CRUD y pantalla `/grupos-bulto`, cálculo de bultos completos + resto, descuento a nivel venta con detalle JSON, integrado en catálogo, carrito, ticket, boleta y offline de Autoventa. Falta POS y PedidoNuevo.
+- **Carga inicial de productos:** 50 productos en 6 categorías nuevas (Agua, Alfajores, Papas Clásicas, Línea Especial, Saborizadas, Otros Snacks), con precio 0, stock 0 y sin grupos. Los nombres/marcas quedan en title case por el modelo.
+- **Fix de precios:** editar Precio Venta sincroniza el precio de unidad de la lista default; editar unidad o bulto ya no pisa el otro; la respuesta del `PUT` incluye los precios; la tabla muestra el precio efectivo; el aumento masivo incluye productos sin fila en la lista. Tests en `tests/test_precio_actualizacion.py`.
 
-**Próximo frente sugerido** (a discutir): refinar Lotes (bloqueo de venta de lotes vencidos en POS) o pasar a **MercadoPago: select de ciudad por provincia** o **Reportes exportables CSV**.
+**Estado de datos del piloto:** 50 productos cargados pero **sin precios reales, stock ni grupos asignados** (solo 2 con precios de prueba). Próxima tarea operativa: cargar precios unidad/bulto, stock y armar grupos en `/grupos-bulto`.
 
-**Decisiones de diseño Lotes ya cerradas** (referencia):
-- Todos los productos usan lotes · 1 lote por item en recepción · FEFO automático en ventas/ajustes/anulación · `fecha_vencimiento` vive solo en lote.
+**Pendiente de validación manual en dispositivo real:** prueba offline completa de Autoventa (preparar cache, vender sin red, imprimir ticket provisional por Bluetooth, reconectar y sincronizar sin duplicar) y prueba offline del POS (abrir caja, vender y cerrar sin red).
+
+**Próximo frente sugerido:** cargar precios/stock → M6 (mapa + offline de pedidos) → llevar grupos de bulto a POS/PedidoNuevo → ítems de alta prioridad (`JWT_SECRET`, ítem B, beneficio empleado).
 
 ### 📋 Reglas de código & estilo (Project Taste)
 
@@ -107,11 +105,62 @@ Estrategia: **responsive en las vistas existentes + pantallas dedicadas solo par
 ### Definición de done por vista
 Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full-screen, tablas en cards, y la suite backend en verde si hay contract tests que la parseen.
 
-**Siguiente acción:** Fase 1 arrancando por `BaseTable` (el mayor ROI del plan).
+**Nota:** esta lista de fases mobile quedó como referencia histórica; el roadmap vigente de toda la app está en [`PLAN_APP.md`](PLAN_APP.md).
 
 ---
 
 ## ✅ Completados recientemente
+
+### Precios: guardado correcto de Precio Venta, unidad y bulto — 15/12/2026
+
+**El bug:** al editar un producto, el formulario mandaba **Precio Venta** nuevo pero también **Precio por unidad (lista)** con el valor viejo (0). El backend guardaba ese 0 en `precio_productos` y, como la lista tiene prioridad sobre `precio_venta`, el catálogo, Autoventa y POS seguían mostrando $0 aunque el Precio Venta sí se hubiera guardado. Además, editar solo el precio de unidad **borraba el precio por bulto**, la respuesta del `PUT` devolvía los precios de lista en `null`, y el aumento porcentual ignoraba los productos sin fila en la lista (casi todos los recién cargados).
+
+**Lo que se hizo:**
+- **Frontend (`ProductsView.vue`):** si se cambia Precio Venta y el precio de lista lo espejaba (eran iguales), el de lista lo acompaña; si era un override distinto a propósito, se respeta. La columna **Precio** muestra el precio efectivo de la lista (`precio_unidad ?? precio_venta`).
+- **Backend:** `precio_service.guardar_precio()` con sentinela `SIN_CAMBIO` para no pisar el otro precio; `producto_service.actualizar_producto()` sincroniza la lista default al cambiar solo `precio_venta`; la respuesta del `PUT` adjunta `precio_unidad`/`precio_bulto`; `previsualizar_aumento()`/`aplicar_aumento()` incluyen todos los productos activos con precio (fallback `precio_venta`) y crean la fila al aplicar.
+- **Datos reparados:** Mega Negro 100 G (unidad 2000, bulto 1900) y Triplazo Choc./Limón 100 G (unidad 2200, bulto 2000) recuperaron su precio de unidad; se conservó el bulto cargado. El producto “2 L” usado para pruebas se revirtió a 0.
+- **Tests:** `tests/test_precio_actualizacion.py` (7): sincronización, conservación de bulto, edición individual, respuesta del `PUT` y aumento masivo con productos sin fila.
+- **Suite:** solo las 3 fallas preexistentes. Build OK. Commit `d7606a84`.
+
+### Autoventa: grupos de bulto combinables (muchos-a-uno) — 11/12/2026
+
+Se agregó el modelo de **bultos mixtos** acordado con el piloto: productos de una misma familia suman unidades para completar un bulto y acceder al precio de bulto por unidad.
+
+- **Modelo:** tabla `grupos_bulto` (`nombre`, `unidades_por_bulto`, `activo`) + `productos.grupo_bulto_id` (muchos-a-uno, un grupo por producto). Migraciones en `_migrate_new_columns()`; `descuento_detalle` JSON en `pedidos` y `ventas`.
+- **Gestión:** endpoints `/api/grupos-bulto` (CRUD) y `/api/grupos-bulto/{id}/productos` (asignar en bloque / quitar); pantalla **Grupos de Bulto** (`/grupos-bulto`, admin/encargado) con búsqueda y selección múltiple, entrada en sidebar.
+- **Cálculo (`bulto_service`):** los productos del grupo suman unidades; **bultos completos a precio bulto + resto a unidad**; las unidades del bulto se prorratean proporcionalmente entre las líneas; `precio_bulto_unidad = precio_bulto / unidades_por_bulto`. Grupos inactivos no combinan.
+- **Venta:** el descuento se guarda a nivel pedido/venta + detalle JSON (grupo, unidades, bultos, monto). La autoventa valida cobros contra el total con descuento. Ticket y boleta PDF muestran el descuento; el stock se descuenta por producto.
+- **Catálogo/Autoventa:** filas con `grupo_bulto_id`, `grupo_bulto_nombre`, `grupo_bulto_unidades`, `precio_bulto_unidad`; cards con “MIXTO” y sin selector B; carrito con progreso del grupo (“X/N”, faltan) y descuento; barra inferior con total con descuento.
+- **Offline:** el descuento se calcula local con los precios cacheados y se envía congelado (`descuento_bulto`, `descuento_detalle`) con `offline_sync`.
+- **Alcance:** integrado en Autoventa. POS y PedidoNuevo todavía no combinan grupos (el servicio y los campos del catálogo quedan listos).
+- **Tests:** `tests/test_bulto.py` (6): cálculo 10+4, sin grupo, venta mixta, descuento offline, catálogo con grupo y CRUD/asignación. Probado en runtime (crear/eliminar grupo). Commits `9fd91c6a` y `f47d985a`.
+
+### Autoventa móvil completa + modo offline — 11/12/2026
+
+- **Backend (`9853d7a2`):** venta directa con caja/ruta flotante (`/api/autoventa/ruta`, `/ruta/iniciar`, `/ruta/cerrar`, `POST /api/autoventa`), ticket config, idempotencia y `forzar_stock`.
+- **UI (`ae7e87dc`):** pantalla mobile-first full-screen tipo catálogo: buscador superior, slider de categorías, filtros/orden, stepper por card, carrito con pago, cierre de ruta, impresora térmica Bluetooth 58 mm (Web Bluetooth + ESC/POS, cola, fallback).
+- **Clientes y catálogo:** filtro por zona en el selector de clientes (`29ee784d`); búsqueda y paginación server-side de clientes y catálogo (`ccdfbb85`); contrato actualizado (`2578424e`).
+- **Offline fase 1 (`926bdba6`):** preparar offline descarga clientes, zonas, listas, negocio y catálogo por lista en IndexedDB (fallback localStorage); venta con precios congelados, cola local (`apex-autoventa-cola`), alta de clientes offline encolada antes de la venta, ticket provisional `OFF-xxxxx`, sincronización idempotente con `offline_sync=true` y `forzar_stock=true`, estados `REVISAR` con reintento, cierre de ruta bloqueado con ventas pendientes o sin red. Si la ruta se cerró en otro dispositivo, la venta queda en revisión; el cache se actualiza manualmente.
+- **Fix ventas (`9c80d268`):** el stock se descuenta una sola vez al confirmar y anular.
+- **Dev server/PWA (`d8c23ba7`):** arranque del dev server y assets PWA.
+
+### Carga inicial de 50 productos — 11/12/2026
+
+- Creadas 6 categorías: **Agua** (id 8), **Alfajores** (9), **Papas Clásicas** (10), **Línea Especial** (11), **Saborizadas** (12), **Otros Snacks** (13).
+- Cargados **50 productos** por API con nombre, marca, categoría, `unidades_por_bulto` de la tabla (`-` → 1), `precio_venta=0`, `precio_costo=0`, `stock_actual=0`, `controla_stock=true`, código de barras autogenerado y **sin grupo de bulto**. Total del sistema: 51 (incluye “Recarga Sube”).
+- Los validadores del modelo aplican title case: “500 ml” → “500 Ml”, “45 g” → “45 G”, “Crema Y Cebolla” → “Crema y Cebolla”.
+- Script idempotente (saltea por nombre + marca): `C:\Users\maxib\AppData\Local\Temp\opencode\cargar_productos.py`. No es un cambio de código versionado.
+
+### Adaptación mayorista M0–M5 + UI de pedido — 03–04/12/2026
+
+- **M0 (`9c4693b6`):** modelos y tablas nuevas, migraciones, seed de Lista general + backfill de precios, helper de numeración, `busy_timeout`.
+- **M1 (`83e0bfd8`):** precios por lista (`precio_unidad`/`precio_bulto`), venta por bulto, aumento masivo con preview.
+- **M2 (`87941c9c`):** zonas y clientes geolocalizados; luego subzonas, reasignación masiva por zona (`72c58092`).
+- **M3 (`f7372b69`):** pedidos de preventa, estados, ATP (`comprometido`/`disponible`), promociones, visita cliente y pedidos colgados.
+- **M4 (`284908df`):** repartos y consolidado de carga con aviso de faltantes.
+- **M5 (`2e573597`):** entrega total/parcial/rechazo, `Venta` generada, caja de reparto/rendición, boleta/remito/consolidado PDF y devoluciones/canje.
+- **UI de pedido (`e3825104` y siguientes):** subzonas, código de cliente, habitual, WhatsApp; ajustes de clientes (documento opcional, alta rápida de zona/subzona, modales, teléfono `+549`, 409 claro por documento duplicado). Pestañas Etiquetas y Precios Online ocultas en el menú (`ffe9074d`).
+- Documentación de referencia: `FASE_MAYORISTA.md`, `PROMPT_M0.md`–`PROMPT_M5.md`, `PROMPT_UI_PEDIDO.md`.
 
 ### Cargar Mercadería: proveedor al vuelo, pago desde la caja y bandeja de etiquetas — 29/11/2026
 
