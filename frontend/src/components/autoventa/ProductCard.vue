@@ -108,24 +108,29 @@ function set(unidad, cantidad) {
     </div>
 
     <div class="p-2 flex flex-col flex-1 gap-1">
-      <p class="text-[11px] font-semibold text-slate-800 dark:text-slate-100 leading-tight line-clamp-2 min-h-[2rem]">
-        {{ producto.nombre }}
-      </p>
-      <p class="text-[10px] text-slate-400 truncate">{{ producto.marca || producto.categoria_nombre || '\u00A0' }}</p>
-
-      <div class="text-slate-600 dark:text-slate-300">
-        <p class="text-[10px] leading-none">
-          u <strong class="font-mono-data text-[13px] text-slate-900 dark:text-white">{{ fc(producto.precio_unidad) }}</strong>
+      <div class="min-w-0">
+        <p class="text-[11px] font-semibold text-slate-800 dark:text-slate-100 leading-tight line-clamp-2">
+          {{ producto.nombre }}
         </p>
-        <p v-if="hayBulto" class="text-[10px] leading-none mt-0.5">
-          b×{{ factor }} <strong class="font-mono-data text-[11px]">{{ fc(producto.precio_bulto) }}</strong>
-        </p>
-        <p v-else-if="producto.grupo_bulto_id" class="text-[10px] leading-tight mt-0.5 text-brand-600 dark:text-brand-400 font-semibold">
-          Bulto mixto {{ producto.grupo_bulto_nombre || '' }} · {{ producto.grupo_bulto_unidades || factor }} u.
+        <p class="text-[10px] text-slate-400 leading-tight truncate mt-0.5">
+          {{ producto.marca || producto.categoria_nombre || '\u00A0' }}
         </p>
       </div>
 
-      <p class="text-[10px]" :class="stockClass">{{ stockTexto }}</p>
+      <!-- Precios: unidad y bulto en la misma fila -->
+      <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-slate-600 dark:text-slate-300 min-w-0">
+        <p class="text-[10px] leading-none whitespace-nowrap">
+          u <strong class="font-mono-data text-[12px] text-slate-900 dark:text-white">{{ fc(producto.precio_unidad) }}</strong>
+        </p>
+        <p v-if="hayBulto" class="text-[10px] leading-none whitespace-nowrap">
+          b×{{ factor }} <strong class="font-mono-data text-[10px] text-slate-700 dark:text-slate-200">{{ fc(producto.precio_bulto) }}</strong>
+        </p>
+        <p v-else-if="producto.grupo_bulto_id" class="text-[9px] leading-tight text-brand-600 dark:text-brand-400 font-semibold truncate">
+          Mixto {{ producto.grupo_bulto_nombre || '' }} · {{ producto.grupo_bulto_unidades || factor }} u.
+        </p>
+      </div>
+
+      <p class="text-[10px] leading-none" :class="stockClass">{{ stockTexto }}</p>
 
       <div class="mt-auto pt-1 space-y-1.5">
         <!-- Selector de unidad -->
