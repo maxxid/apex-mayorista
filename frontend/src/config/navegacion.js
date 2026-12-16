@@ -1,6 +1,7 @@
 // Configuración central del menú de navegación (sidebar, bottom nav y editor de Ajustes).
 // La configuración persistida solo guarda la referencia (path `to`) y el orden;
 // icono/etiqueta/roles/muted se resuelven acá para no duplicar datos.
+import { POS_HABILITADO } from './features'
 
 export const LINK_META = {
   '/dashboard': { icon: 'fa-chart-pie', label: 'Dashboard' },
@@ -77,6 +78,7 @@ export const DEFAULT_BLOCKS = [
 // Pestañas heredadas del ERP minorista que no se muestran en el MVP mayorista.
 // Las rutas siguen existiendo: para recuperar una pestaña alcanza con quitarla de acá.
 export const HIDDEN_MVP_LINKS = [
+  ...(POS_HABILITADO ? [] : ['/pos']),
   '/calendario',
   '/recategorizar',
   '/etiquetas-precios',

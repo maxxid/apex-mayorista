@@ -111,6 +111,26 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### POS y calculadora flotante desactivados por flags (reversibles) — 15/12/2026
+
+Se agregó `frontend/src/config/features.js` con dos flags para el MVP mayorista, sin borrar código:
+
+- **`POS_HABILITADO = false`**
+  - `/pos` agregado a `HIDDEN_MVP_LINKS` (se oculta del sidebar, bottom nav y editor de menú de Ajustes).
+  - Guard en el router: entrar a `/pos` por URL redirige a `/dashboard`.
+  - Se quitaron/ocultaron: atajo **F2**, comandos “Abrir POS de Ventas” y “Nueva venta” de la paleta, tarjetas de Ajustes **POS — Preferencias Visuales** y **Carritos del POS**, y bloque de ayuda “POS de Ventas — Escáner”.
+  - Al reactivarlo: `POS_HABILITADO = true` vuelve a mostrar todo (el código de `POSView` queda intacto).
+- **`CALCULADORA_HABILITADA = false`**
+  - `mostrarCalculadora` en `App.vue` devuelve `false`: no se monta `CalculadoraFlotante` aunque el alcance guardado sea `global`.
+  - Se oculta la sección **Calculadora Flotante** en Ajustes.
+  - El fix de render/acciones de la calculadora queda en el código para cuando se quieran terminar los detalles y reactivarla con `CALCULADORA_HABILITADA = true`.
+- **Verificación en navegador (con calculadora configurada global):**
+  - Sidebar sin POS; bottom nav mobile solo muestra Caja.
+  - F2 no navega; paleta sin POS (sí Pipeline); `/app/pos` redirige a `/app/dashboard`.
+  - Ajustes sin “Preferencias Visuales”, “Carritos del POS” ni “Calculadora Flotante”.
+  - Ayuda sin bloque de POS; calculadora no montada; consola sin errores ni warnings propios.
+  - Build OK y `tests/test_permisos.py` verde.
+
 ### Autoventa: catálogo visible sin cliente + imágenes de productos en el ABM — 15/12/2026
 
 **1 · Autoventa muestra productos antes de elegir cliente**

@@ -11,7 +11,7 @@
         </div>
         <div class="p-5 space-y-4 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
 
-          <div class="p-3 bg-brand-50 dark:bg-brand-900/20 border border-brand-100 dark:border-brand-800 rounded-xl">
+          <div v-if="POS_HABILITADO" class="p-3 bg-brand-50 dark:bg-brand-900/20 border border-brand-100 dark:border-brand-800 rounded-xl">
             <h4 class="font-bold text-brand-700 dark:text-brand-300 text-sm mb-2"><i class="fa-solid fa-cash-register mr-1"></i> POS de Ventas — Escáner</h4>
             <ul class="space-y-1.5 list-disc pl-4">
               <li><strong>Código de barras:</strong> escaneá o tipeá y presioná <kbd class="bg-slate-200 dark:bg-slate-700 px-1.5 py-0.5 rounded font-mono text-[10px]">Enter</kbd>. Busca en BD local, catálogo central y Carrefour/Vea/Masonline.</li>
@@ -69,6 +69,8 @@
 </template>
 
 <script setup>
+import { POS_HABILITADO } from '@/config/features'
+
 defineProps({ show: Boolean })
 defineEmits(['close'])
 </script>

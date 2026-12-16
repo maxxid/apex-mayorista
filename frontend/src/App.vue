@@ -5,6 +5,7 @@ import { useToastStore } from '@/stores/toasts'
 import { useCajaStore } from '@/stores/caja'
 import { useNotificacionesStore } from '@/stores/notificaciones'
 import { useCalculadoraStore } from '@/stores/calculadora'
+import { POS_HABILITADO, CALCULADORA_HABILITADA } from '@/config/features'
 import { pageLoading } from '@/router'
 import router from '@/router'
 import api from '@/services/api'
@@ -41,7 +42,7 @@ const TOKEN_RECHECK_MS = 5 * 60 * 1000
 
 const globalShortcuts = [
   { key: 'Ctrl+K', description: 'Abrir búsqueda global' },
-  { key: 'F2', description: 'Ir al POS de Ventas' },
+  ...(POS_HABILITADO ? [{ key: 'F2', description: 'Ir al POS de Ventas' }] : []),
   { key: '?', description: 'Ver atajos de teclado' },
   { key: 'Esc', description: 'Cerrar modales / búsqueda' }
 ]
@@ -49,6 +50,8 @@ const globalShortcuts = [
 const calculadoraStore = useCalculadoraStore()
 
 const mostrarCalculadora = computed(() => {
+  // Desactivada por ahora (faltan detalles); reactivar con CALCULADORA_HABILITADA.
+  if (!CALCULADORA_HABILITADA) return false
   // Nunca en login / pantallas públicas ni antes de autenticarse.
   if (!auth.authenticated) return false
   const current = router.currentRoute.value
@@ -88,7 +91,7 @@ function onKeydown(e) {
     e.preventDefault()
     commandPaletteOpen.value = true
   }
-  if (e.key === 'F2' && auth.authenticated) {
+  if (e.key === 'F2' && auth.authenticated && POS_HABILITADO) {
     e.preventDefault()
     router.push('/pos')
   }

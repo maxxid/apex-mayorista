@@ -1,6 +1,7 @@
 ﻿import { createRouter, createWebHistory } from 'vue-router'
 import { ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
+import { POS_HABILITADO } from '@/config/features'
 
 export const pageLoading = ref(false)
 let loadTimer = null
@@ -61,6 +62,10 @@ router.beforeEach((to, from) => {
     if (!to.meta.roles.includes(userRole)) {
       return '/dashboard'
     }
+  }
+  // POS desactivado en el MVP mayorista (ver config/features.js).
+  if (to.path === '/pos' && !POS_HABILITADO) {
+    return '/dashboard'
   }
 
   if (from.name && to.name !== from.name) {

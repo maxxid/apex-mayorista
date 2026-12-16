@@ -6,6 +6,7 @@ import api from '@/services/api'
 import { colorDeCategoria } from '@/services/categorias'
 import { formatCurrency as fc } from '@/composables/useUtils'
 import { LINK_META, DEFAULT_BLOCKS, esLinkOculto, prepararBloques } from '@/config/navegacion'
+import { POS_HABILITADO, CALCULADORA_HABILITADA } from '@/config/features'
 import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
@@ -1362,7 +1363,7 @@ onMounted(async () => {
       </div>
     </BaseCard>
 
-    <BaseCard v-if="!loading">
+    <BaseCard v-if="!loading && POS_HABILITADO">
       <button class="w-full text-left" @click="carritosDefaultExpanded = !carritosDefaultExpanded">
         <div class="flex items-center justify-between">
           <h3 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -2068,7 +2069,7 @@ onMounted(async () => {
       </div>
     </BaseCard>
 
-    <BaseCard v-if="!loading">
+    <BaseCard v-if="!loading && POS_HABILITADO">
       <button class="w-full text-left" @click="posExpanded = !posExpanded">
         <div class="flex items-center justify-between">
           <h3 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
@@ -2127,7 +2128,7 @@ onMounted(async () => {
           </div>
         </div>
 
-        <div class="space-y-4">
+        <div v-if="CALCULADORA_HABILITADA" class="space-y-4">
           <h4 class="text-sm font-bold text-slate-900 dark:text-white mb-2">Calculadora Flotante</h4>
           <p class="text-xs text-slate-500 dark:text-slate-400">Configurá dónde aparece y cuánto historial guarda</p>
 
