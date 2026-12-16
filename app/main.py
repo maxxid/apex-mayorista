@@ -88,6 +88,18 @@ def crear_app() -> FastAPI:
     app.include_router(notificaciones.router)
     app.include_router(avisos.router)
 
+    # Imágenes de productos (se guardan en data/productos_imagenes)
+    @app.get("/media/productos/{filename}")
+    async def serve_producto_imagen(filename: str):
+        import mimetypes
+        import os
+        from app.services import producto_imagen_service
+        ruta = producto_imagen_service.ruta_archivo(filename)
+        if not ruta or not os.path.isfile(ruta):
+            raise HTTPException(status_code=404, detail="Imagen no encontrada")
+        media_type = mimetypes.guess_type(ruta)[0] or "application/octet-stream"
+        return FileResponse(ruta, media_type=media_type)
+
     # Servir el frontend Vue 3 (producción)
     @app.get("/app")
     async def serve_frontend():

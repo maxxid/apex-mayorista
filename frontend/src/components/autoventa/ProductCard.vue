@@ -83,7 +83,7 @@ function set(unidad, cantidad) {
 <template>
   <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col shadow-sm transition-all hover:border-brand-300 dark:hover:border-brand-700 hover:shadow-md active:scale-[0.99]">
     <!-- Visual -->
-    <div class="relative aspect-square" :class="tileColor">
+    <div class="relative h-28 sm:h-32 overflow-hidden" :class="tileColor">
       <img
         v-if="producto.imagen_url && !imgError"
         :src="producto.imagen_url"
@@ -92,7 +92,7 @@ function set(unidad, cantidad) {
         class="absolute inset-0 w-full h-full object-cover"
         @error="imgError = true"
       />
-      <span v-else class="absolute inset-0 flex items-center justify-center text-[2.5rem] leading-none select-none">{{ emoji }}</span>
+      <span v-else class="absolute inset-0 flex items-center justify-center text-3xl leading-none select-none">{{ emoji }}</span>
       <span
         v-if="!tieneStock"
         class="absolute top-1.5 left-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-red-500 text-white"

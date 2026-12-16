@@ -202,6 +202,14 @@ function onScrollVentana() {
 onMounted(async () => {
   store.initOffline()
   await store.cargarRuta()
+  if (store.ruta) {
+    // Mostrar catálogo aunque todavía no se eligió cliente (lista general).
+    await Promise.all([
+      store.cargarCategorias(),
+      store.cargarMarcas(),
+      store.cargarCatalogo({ reset: true }),
+    ])
+  }
 })
 
 function volver() {
@@ -213,6 +221,11 @@ async function onIniciarRuta(monto) {
   try {
     await store.iniciarRuta(monto)
     toast.success('Ruta iniciada')
+    await Promise.all([
+      store.cargarCategorias(),
+      store.cargarMarcas(),
+      store.cargarCatalogo({ reset: true }),
+    ])
   } catch (e) {
     toast.error(e?.message || 'No se pudo iniciar la ruta')
   } finally {
@@ -225,6 +238,11 @@ async function onSeleccionarCliente(c) {
 }
 
 function onSet(prod, { unidad, cantidad }) {
+  if (!store.cliente) {
+    toast.info('Elegí un cliente para agregar productos')
+    showCliente.value = true
+    return
+  }
   store.setCantidad(prod, unidad, cantidad)
 }
 
@@ -336,12 +354,12 @@ function cancelarReintento() {
   store.cancelarIntento()
 }
 
-function nuevaVenta() {
+async function nuevaVenta() {
   showExito.value = false
   showTicket.value = false
   store.limpiarResultado()
-  store.limpiarCliente()
   ultimoPago.value = null
+  await store.limpiarCliente()
   window.scrollTo({ top: 0 })
 }
 
@@ -634,14 +652,29 @@ function cerrarSesionMenu() {
 
     <!-- ═══ CONTENIDO ═══ -->
     <main class="flex-1 max-w-3xl md:max-w-6xl mx-auto w-full px-3 pt-3 pb-36 md:px-0 md:pt-0 md:pb-6">
+      <!-- Cargando ruta -->
+      <div v-if="store.cargandoRuta" class="text-center py-16 space-y-3">
+        <i class="fa-solid fa-circle-notch animate-spin text-brand-600 text-2xl"></i>
+        <p class="text-xs text-slate-400">Cargando ruta…</p>
+      </div>
+
       <!-- Sin ruta: estado bloqueado -->
-      <div v-if="!store.ruta && !store.cargandoRuta" class="text-center py-16 space-y-3">
+      <div v-else-if="!store.ruta" class="text-center py-16 space-y-3">
         <span class="w-16 h-16 mx-auto rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-2xl">🚐</span>
         <p class="text-sm font-bold text-slate-700 dark:text-slate-200">No hay ruta activa</p>
         <p class="text-xs text-slate-400">Iniciá la ruta del día para poder vender.</p>
       </div>
 
       <template v-else>
+        <!-- Aviso sin cliente: se muestra el catálogo con la lista general -->
+        <p
+          v-if="!store.cliente"
+          class="mb-3 flex items-start gap-2 rounded-2xl border border-brand-200/80 dark:border-brand-900/50 bg-brand-50/70 dark:bg-brand-900/20 px-3 py-2 text-[11px] font-semibold text-brand-800 dark:text-brand-200"
+        >
+          <i class="fa-solid fa-circle-info mt-0.5"></i>
+          <span>Mostrando precios de la lista general y stock disponible. Elegí un cliente para aplicar su lista y poder agregar productos.</span>
+        </p>
+
         <!-- Bento resumen desktop -->
         <div v-if="store.ruta" class="hidden md:grid grid-cols-3 gap-3 mb-4">
           <button
@@ -737,18 +770,7 @@ function cerrarSesionMenu() {
         </div>
 
         <!-- Estados -->
-        <div v-if="!store.cliente" class="text-center py-16 space-y-3">
-          <span class="w-16 h-16 mx-auto rounded-full bg-brand-50 dark:bg-brand-900/30 text-brand-500 flex items-center justify-center text-2xl">👤</span>
-          <p class="text-sm font-bold text-slate-700 dark:text-slate-200">Elegí un cliente</p>
-          <p class="text-xs text-slate-400 max-w-xs mx-auto">Los precios y el stock se muestran según la lista del cliente.</p>
-          <button
-            type="button"
-            class="mt-1 px-5 py-2.5 rounded-xl bg-brand-600 text-white text-xs font-bold hover:bg-brand-700 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
-            @click="showCliente = true"
-          >Elegir cliente</button>
-        </div>
-
-        <div v-else-if="store.cargandoCatalogo" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 md:gap-3">
+        <div v-if="store.cargandoCatalogo" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 md:gap-3">
           <div v-for="i in 6" :key="i" class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
             <div class="aspect-square bg-slate-200/70 dark:bg-slate-800 animate-pulse"></div>
             <div class="p-2 space-y-1.5">

@@ -95,6 +95,10 @@ watch(mostrarBorrados, async (encendido) => {
 
 const showModal = ref(false)
 const editingProduct = ref(null)
+const imagenArchivo = ref(null)
+const imagenPreviewLocal = ref('')
+const imagenInputRef = ref(null)
+const imagenRota = ref(false)
 // Valores con los que se abrió el modal de edición: sirven para saber si el
 // usuario tocó Precio Venta o el precio de lista, y no mandar un precio de
 // lista viejo que pise el Precio Venta recién escrito.
@@ -287,6 +291,7 @@ const defaultForm = () => ({
   precio_costo: 0,
   precio_unidad: null,
   precio_bulto: null,
+  imagen_url: null,
   unidades_por_bulto: 1,
   categoria_id: null,
   sector_id: null,
@@ -302,6 +307,45 @@ const defaultForm = () => ({
 })
 
 const form = reactive(defaultForm())
+const imagenPreview = computed(() => imagenPreviewLocal.value || form.imagen_url || '')
+
+function limpiarImagenLocal() {
+  if (imagenPreviewLocal.value) URL.revokeObjectURL(imagenPreviewLocal.value)
+  imagenPreviewLocal.value = ''
+  imagenArchivo.value = null
+  if (imagenInputRef.value) imagenInputRef.value.value = ''
+}
+
+function onImagenSeleccionada(e) {
+  const file = e.target.files?.[0]
+  if (!file) return
+  formError.value = ''
+  if (!String(file.type || '').startsWith('image/')) {
+    formError.value = 'Elegí un archivo de imagen (JPG, PNG, WebP o GIF)'
+    if (imagenInputRef.value) imagenInputRef.value.value = ''
+    return
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    formError.value = 'La imagen no puede superar 5 MB'
+    if (imagenInputRef.value) imagenInputRef.value.value = ''
+    return
+  }
+  limpiarImagenLocal()
+  imagenArchivo.value = file
+  imagenPreviewLocal.value = URL.createObjectURL(file)
+  imagenRota.value = false
+}
+
+function onUrlImagenInput() {
+  if (imagenArchivo.value) limpiarImagenLocal()
+  imagenRota.value = false
+}
+
+function quitarImagen() {
+  limpiarImagenLocal()
+  form.imagen_url = null
+  imagenRota.value = false
+}
 
 const tableColumns = [
   { key: 'image', label: '', width: 'w-10' },
@@ -523,6 +567,8 @@ function openCreateModal(codigoBarras = null) {
   editingProduct.value = null
   precioOriginal.value = { venta: null, unidad: null }
   formError.value = ''
+  limpiarImagenLocal()
+  imagenRota.value = false
   Object.assign(form, defaultForm())
   if (codigoBarras) {
     form.codigo_barras = codigoBarras
@@ -551,6 +597,7 @@ function openEditModal(product) {
     precio_costo: product.precio_costo,
     precio_unidad: product.precio_unidad ?? product.precio_venta,
     precio_bulto: product.precio_bulto ?? null,
+    imagen_url: product.imagen_url || null,
     unidades_por_bulto: product.unidades_por_bulto || 1,
     categoria_id: product.categoria_id,
     sector_id: product.sector_id || null,
@@ -565,6 +612,8 @@ function openEditModal(product) {
     etiqueta_propia: !!product.etiqueta_propia,
   })
   precioOriginal.value = { venta: form.precio_venta, unidad: form.precio_unidad }
+  limpiarImagenLocal()
+  imagenRota.value = false
   showModal.value = true
 }
 
@@ -573,6 +622,8 @@ function closeModal() {
   editingProduct.value = null
   formError.value = ''
   showBarcodeHint.value = false
+  limpiarImagenLocal()
+  imagenRota.value = false
 }
 
 function openViewModal(product) {
@@ -673,6 +724,11 @@ async function lookupBarcode() {
   lookingUp.value = false
 }
 
+function formularioImagenUrl(valor) {
+  const limpio = typeof valor === 'string' ? valor.trim() : ''
+  return limpio || null
+}
+
 function mismaCifra(a, b) {
   const vacioA = a === null || a === undefined || a === ''
   const vacioB = b === null || b === undefined || b === ''
@@ -712,6 +768,7 @@ async function saveProduct() {
     if (payload.precio_bulto === '' || payload.precio_bulto === undefined) {
       payload.precio_bulto = null
     }
+    payload.imagen_url = formularioImagenUrl(payload.imagen_url)
     payload.unidades_por_bulto = Math.max(1, Number(form.unidades_por_bulto) || 1)
     if (form.tipo_venta === 'kilo') {
       payload.precio_por_kilo = form.precio_venta
@@ -745,8 +802,26 @@ async function saveProduct() {
       }
     }
 
+    let imagenError = null
+    if (productoId && imagenArchivo.value) {
+      try {
+        const fd = new FormData()
+        fd.append('archivo', imagenArchivo.value)
+        const up = await api.postForm(`/api/productos/${productoId}/imagen`, fd)
+        const url = up?.imagen_url || up?.data?.imagen_url || null
+        if (url) {
+          form.imagen_url = url
+          const idxImg = products.value.findIndex(p => p.id === productoId)
+          if (idxImg !== -1) products.value[idxImg] = { ...products.value[idxImg], imagen_url: url }
+        }
+      } catch (e) {
+        imagenError = e?.data?.detail || e?.message || 'error desconocido'
+      }
+    }
+
     closeModal()
     productosStore.refreshProductos()
+    if (imagenError) toast.error(`Producto guardado, pero no se pudo subir la imagen: ${imagenError}`)
   } catch (e) {
     formError.value = e.message || 'Error al guardar'
   }
@@ -1256,7 +1331,14 @@ function formatFecha(fechaStr) {
       empty-icon="fa-box-open"
     >
       <template #image="{ row }">
-        <div class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 dark:text-slate-500">
+        <img
+          v-if="row.imagen_url"
+          :src="row.imagen_url"
+          :alt="row.nombre"
+          loading="lazy"
+          class="w-8 h-8 rounded-lg object-cover border border-slate-200 dark:border-slate-700"
+        />
+        <div v-else class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 dark:text-slate-500">
           <i class="fa-solid fa-box text-[10px]"></i>
         </div>
       </template>
@@ -1481,6 +1563,61 @@ function formatFecha(fechaStr) {
         </div>
 
         <BaseInput v-model="form.nombre" label="Nombre del Producto" placeholder="Nombre del producto" required />
+
+        <!-- Imagen del producto -->
+        <div class="rounded-2xl border border-slate-200 dark:border-slate-800 p-3 flex flex-col sm:flex-row sm:items-center gap-3">
+          <div class="w-20 h-20 rounded-xl bg-slate-100 dark:bg-slate-800 overflow-hidden flex items-center justify-center shrink-0 border border-slate-200 dark:border-slate-700">
+            <img
+              v-if="imagenPreview && !imagenRota"
+              :src="imagenPreview"
+              alt="Vista previa"
+              class="w-full h-full object-cover"
+              @error="imagenRota = true"
+            />
+            <i v-else class="fa-solid fa-image text-slate-400 text-xl"></i>
+          </div>
+          <div class="flex-1 min-w-0 space-y-1.5">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Imagen del producto
+            </p>
+            <div class="flex flex-wrap gap-2">
+              <input
+                ref="imagenInputRef"
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                class="hidden"
+                @change="onImagenSeleccionada"
+              />
+              <button
+                type="button"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-brand-300 hover:text-brand-600 dark:hover:text-brand-400 transition-colors"
+                @click="imagenInputRef?.click()"
+              >
+                <i class="fa-solid fa-upload text-[11px]"></i>
+                {{ imagenPreview ? 'Cambiar imagen' : 'Subir imagen' }}
+              </button>
+              <button
+                v-if="imagenPreview"
+                type="button"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/20 transition-colors"
+                @click="quitarImagen"
+              >
+                <i class="fa-solid fa-trash-can text-[11px]"></i>
+                Quitar
+              </button>
+            </div>
+            <input
+              v-model="form.imagen_url"
+              type="text"
+              placeholder="O pegá una URL: https://..."
+              class="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 outline-none focus:border-brand-500"
+              @input="onUrlImagenInput"
+            />
+            <p class="text-[10px] text-slate-400">
+              JPG, PNG, WebP o GIF hasta 5 MB. También podés usar una URL externa.
+            </p>
+          </div>
+        </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <BaseInput

@@ -77,13 +77,15 @@ function buildQuery(params) {
 }
 
 async function request(method, path, body = null, params = null, fetchOptions = {}, unwrap = true) {
-  const headers = { 'Content-Type': 'application/json' }
+  const esFormData = typeof FormData !== 'undefined' && body instanceof FormData
+  const headers = esFormData ? {} : { 'Content-Type': 'application/json' }
   const token = getToken()
   if (token) headers['Authorization'] = `Bearer ${token}`
 
   const options = { method, headers, ...fetchOptions }
   if (body && method !== 'GET') {
-    options.body = JSON.stringify(body)
+    // FormData: el navegador pone el Content-Type con boundary; no serializar.
+    options.body = esFormData ? body : JSON.stringify(body)
   }
   if (!options.signal && typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
     options.signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
@@ -146,6 +148,7 @@ export default {
   // Igual que get(), pero devuelve el sobre completo (data + total + page).
   getFull(path, params) { return request('GET', path, null, params, {}, false) },
   post(path, body) { return request('POST', path, body) },
+  postForm(path, formData) { return request('POST', path, formData) },
   put(path, body) { return request('PUT', path, body) },
   patch(path, body) { return request('PATCH', path, body) },
   delete(path) { return request('DELETE', path) }

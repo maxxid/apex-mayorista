@@ -111,6 +111,27 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Autoventa: catálogo visible sin cliente + imágenes de productos en el ABM — 15/12/2026
+
+**1 · Autoventa muestra productos antes de elegir cliente**
+- **Backend:** `GET /api/pedidos/catalogo`, `/catalogo/marcas` y `/catalogo/precios` aceptan `cliente_id` opcional; sin cliente usan la **lista de precios default** (`precio_service`) y el stock general. Servicio `catalogo_para_cliente`/`catalogo_por_ids`/`_catalogo_filas` aceptan `cliente=None`.
+- **Store Autoventa:** `cargarCatalogo` ya no retorna sin cliente; `_catParams` omite `cliente_id` si no hay cliente; `cargarMarcas` también funciona sin cliente; `limpiarCliente()` ahora es async y recarga catálogo/categorías/marcas con la lista general (para “Nueva venta”).
+- **UI Autoventa:** al iniciar/entrar con ruta activa carga el catálogo sin cliente; aviso “Mostrando precios de la lista general y stock disponible…”. Se eliminó el estado que ocultaba los productos (“Elegí un cliente”). Si se toca **Agregar** sin cliente, se abre el selector de cliente con toast “Elegí un cliente para agregar productos”. La barra de cliente sin cliente ahora dice “Elegir cliente para vender con su lista de precios”.
+- **Verificación:** desktop y mobile con ruta activa sin cliente → 40 cards visibles, banner, imagen cargada y selector de cliente al tocar Agregar; consola sin errores.
+
+**2 · Imágenes de producto desde el ABM (no solo por código)**
+- **Backend:**
+  - Nuevo `producto_imagen_service.py`: guarda en `data/productos_imagenes`, valida MIME + firma mágica (JPG/JPEG/PNG/WebP/GIF) y tamaño máximo **5 MB**; devuelve URL `/media/productos/<archivo>`; permite borrar archivos locales.
+  - `POST /api/productos/{id}/imagen` (admin/encargado, multipart `archivo`): sube/reemplaza la imagen, actualiza `producto.imagen_url`, borra la anterior local y audita `producto_imagen_actualizada`.
+  - `GET /media/productos/{filename}` sirve la imagen (con protección de path traversal); `main.py` monta la ruta. Vite proxy agregado para `/media` en desarrollo.
+  - `PUT /api/productos/{id}` ahora permite **setear, cambiar o quitar** `imagen_url` (antes ignoraba `null`).
+- **Frontend Productos:**
+  - Modal de alta/edición con sección **Imagen del producto**: preview 80×80, botón **Subir imagen** (input file), **Quitar**, campo opcional de **URL externa**; valida tipo y 5 MB; al guardar sube el archivo con `api.postForm` (FormData) y actualiza la fila.
+  - La tabla de Productos muestra la miniatura real en la columna de imagen (antes era siempre un ícono genérico).
+  - `api.js` soporta `FormData` sin `Content-Type` manual y nuevo método `postForm`.
+- **Autoventa:** `ProductCard` achica la imagen de `aspect-square` a `h-28 sm:h-32` (112/128 px) con `object-cover`; el fallback de emoji baja a `text-3xl`. La imagen se ve en card, detalle y tabla.
+- **Tests:** `tests/test_catalogo_sin_cliente.py` (precio de lista default sin cliente + router) y `tests/test_producto_imagen.py` (validación/guardado/servido/borrado + set/clear de `imagen_url`). Verificación real de subida, `/media` por backend y Vite, quitar imagen desde el modal y miniaturas en tabla; producto de prueba limpiado (`integrity_check = ok`).
+
 ### Autoventa: shell en desktop + restyle alineado al Pipeline — 15/12/2026
 
 - **Mobile-first intacto:** en pantallas `< 768px` Autoventa sigue siendo una ruta `bare` full-screen (sin sidebar/header del shell ni bottom nav), pensada para vender en la calle.

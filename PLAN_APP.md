@@ -36,6 +36,7 @@ Leyenda: ✅ completo · 🟡 parcial · ⏳ pendiente
 | Módulo | Estado | Notas |
 |---|---|---|
 | Productos, categorías, sectores, ofertas, etiquetas | ✅ | Búsqueda, filtros, alta/edición, etiquetas con bandeja de sugerencias, agrupación por etiqueta |
+| Imágenes de producto | ✅ | Subida desde el ABM de Productos (`POST /api/productos/{id}/imagen`, JPG/PNG/WebP/GIF hasta 5 MB), URL externa opcional, preview y quitar; se guardan en `data/productos_imagenes`, se sirven en `/media/productos/...` y se muestran en tabla, detalle y cards de Autoventa (imagen compacta `h-28`/`h-32`) |
 | POS (`POSView`) y Cobro Móvil | ✅ | Medios de pago, descuentos, tickets en pantalla/preview; offline nivel 1–3 (catálogo, cobro, caja) con cola e idempotencia |
 | Caja, arqueo, denominaciones, historial | ✅ | Apertura con efectivo contado, cierre por medio, egresos externos, historial corregido con hora AR |
 | Stock por lotes + FEFO | ✅ | Ledger de movimientos, lotes, vencimientos; FEFO opcional para el piloto |
@@ -78,6 +79,7 @@ Leyenda: ✅ completo · 🟡 parcial · ⏳ pendiente
 | Modo offline fase 1: cache IndexedDB, cola local, precios congelados, alta de cliente offline, ticket provisional, sync idempotente, `forzar_stock`, cierre de ruta bloqueado con pendientes | ✅ (`926bdba6`) |
 | Grupos de bulto combinables (muchos-a-uno) en catálogo, carrito, venta, ticket/boleta y offline | ✅ (`9fd91c6a`, `f47d985a`) |
 | Shell e integración visual con el resto de la app | ✅ | En mobile sigue full-screen (`bare`); en desktop se muestra dentro del shell (sidebar + header + footer) con hero, bento (caja/catálogo/carrito), rail segmentado, grilla 3–4 columnas y barra de carrito sticky, alineado al estilo del Pipeline |
+| Catálogo visible sin cliente | ✅ | Antes de elegir cliente muestra los productos con precios de la lista general y stock (`GET /api/pedidos/catalogo` con `cliente_id` opcional), con aviso “lista general”; al tocar Agregar abre el selector de cliente. Al elegir cliente recarga con su lista y reprecía el carrito |
 | Limitaciones conocidas | Cache offline se actualiza manualmente; si la ruta se cerró en otro dispositivo la venta queda en revisión; no hay botón para descartar venta encolada |
 
 ### 2.4 Precios y bultos

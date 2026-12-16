@@ -487,11 +487,12 @@ export const useAutoventaStore = defineStore('autoventa', () => {
 
   function _catParams(page) {
     const params = {
-      cliente_id: cliente.value.id,
       page,
       page_size: PAGE_SIZE,
       orden: orden.value,
     }
+    // Sin cliente, el backend devuelve los precios de la lista general.
+    if (cliente.value?.id != null) params.cliente_id = cliente.value.id
     if (busqueda.value.trim()) params.search = busqueda.value.trim()
     if (categoriaActiva.value !== 'todo' && categoriaActiva.value !== 'habituales') {
       params.categoria_id = Number(categoriaActiva.value)
@@ -561,7 +562,6 @@ export const useAutoventaStore = defineStore('autoventa', () => {
   }
 
   async function cargarCatalogo({ reset = true } = {}) {
-    if (!cliente.value) return
     if (!online.value || esClienteLocal.value) {
       return _cargarCatalogoOffline(reset)
     }
@@ -632,10 +632,10 @@ export const useAutoventaStore = defineStore('autoventa', () => {
   }
 
   async function cargarMarcas() {
-    if (!cliente.value) { marcas.value = []; return }
     if (online.value && !esClienteLocal.value) {
       try {
-        const data = await api.get('/api/pedidos/catalogo/marcas', { cliente_id: cliente.value.id })
+        const params = cliente.value?.id != null ? { cliente_id: cliente.value.id } : {}
+        const data = await api.get('/api/pedidos/catalogo/marcas', params)
         marcas.value = Array.isArray(data) ? data : []
         return
       } catch (e) {
@@ -676,14 +676,8 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     await repreciar()
   }
 
-  function limpiarCliente() {
+  async function limpiarCliente() {
     cliente.value = null
-    catalogo.value = []
-    catalogoTotal.value = 0
-    catalogoPagina.value = 1
-    catalogoHayMas.value = false
-    categorias.value = []
-    marcas.value = []
     habituales.value = []
     carrito.value = []
     busqueda.value = ''
@@ -693,6 +687,12 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     filtros.stockBajo = false
     filtros.marca = ''
     persistirCarrito()
+    // Volver a mostrar el catálogo con la lista general (sin cliente).
+    await Promise.all([
+      cargarCategorias(),
+      cargarMarcas(),
+      cargarCatalogo({ reset: true }),
+    ])
   }
 
   function _repreciarConFilas(filas) {

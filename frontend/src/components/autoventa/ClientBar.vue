@@ -41,7 +41,7 @@ const usoCredito = computed(() => {
     @click="$emit('elegir')"
   >
     <i class="fa-solid fa-user-plus text-sm"></i>
-    <span class="min-w-0 flex-1 text-left text-xs font-bold truncate">Elegir cliente para ver precios y stock</span>
+    <span class="min-w-0 flex-1 text-left text-xs font-bold truncate">Elegir cliente para vender con su lista de precios</span>
     <i class="fa-solid fa-chevron-right text-[10px] opacity-60"></i>
   </button>
 

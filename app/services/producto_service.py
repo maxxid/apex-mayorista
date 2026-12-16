@@ -267,10 +267,11 @@ def actualizar_producto(db: Session, producto: Producto, data: dict) -> Producto
     precio_unidad = data.pop("precio_unidad", None)
     precio_bulto = data.pop("precio_bulto", None)
     precio_venta_anterior = producto.precio_venta
+    imagen_anterior = producto.imagen_url
 
     updatable = [
         "nombre", "marca", "descripcion", "codigo_barras", "precio_referencia", "precio_costo",
-        "precio_venta", "precio_etiqueta", "imagen_url", "sku", "propiedades", "fuente",
+        "precio_venta", "precio_etiqueta", "sku", "propiedades", "fuente",
         "categoria_id", "stock_minimo", "observaciones", "fecha_vencimiento",
         "tipo_venta", "unidades_por_bulto", "precio_por_kilo", "precio_por_unidad",
         "controla_stock", "es_recarga", "etiqueta_propia",
@@ -302,6 +303,11 @@ def actualizar_producto(db: Session, producto: Producto, data: dict) -> Producto
     # que el resto de los campos ignora los None para no pisar valores.
     if "sector_id" in data:
         producto.sector_id = data["sector_id"]
+
+    # La imagen sí se puede quitar: null/"" la deja sin imagen.
+    if "imagen_url" in data:
+        valor = data.get("imagen_url")
+        producto.imagen_url = str(valor).strip() if isinstance(valor, str) and valor.strip() else None
 
     producto.stock_actual = _suma_lotes_activos(db, producto.id)
 
@@ -339,6 +345,12 @@ def actualizar_producto(db: Session, producto: Producto, data: dict) -> Producto
 
     db.commit()
     db.refresh(producto)
+    if imagen_anterior and imagen_anterior != producto.imagen_url:
+        try:
+            from app.services import producto_imagen_service
+            producto_imagen_service.eliminar_si_local(imagen_anterior)
+        except Exception:
+            pass
     return producto
 
 

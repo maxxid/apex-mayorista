@@ -1,7 +1,7 @@
 """Router de Productos: CRUD, lookup por código de barras."""
 
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -20,6 +20,7 @@ from app.auth.dependencies import get_current_user, require_role
 from app.models.usuario import Usuario
 from app.models.producto import Producto, producto_proveedor
 from app.services import producto_service
+from app.services import producto_imagen_service
 from app.services import precio_service
 from app.services import lookup_service as lk
 from app.services import stock_service
@@ -798,6 +799,39 @@ def actualizar(
     # devolvía precio_unidad/precio_bulto en null y el frontend los pisaba).
     precio_service.adjuntar_precios_default(db, [producto])
     return RespuestaData(data=producto, message="Producto actualizado")
+
+
+@router.post("/{producto_id}/imagen", response_model=RespuestaData)
+async def subir_imagen_producto(
+    producto_id: int,
+    archivo: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role("admin", "encargado")),
+):
+    """Sube/reemplaza la imagen de un producto (JPG, PNG, WebP o GIF hasta 5 MB)."""
+    producto = producto_service.obtener_producto(db, producto_id)
+    if not producto:
+        raise HTTPException(status_code=404, detail="Producto no encontrado")
+    try:
+        contenido = await archivo.read(producto_imagen_service.MAX_BYTES + 1)
+        url = producto_imagen_service.guardar_imagen(
+            producto_id, contenido, archivo.content_type
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    anterior = producto.imagen_url
+    producto.imagen_url = url
+    db.commit()
+    db.refresh(producto)
+    if anterior and anterior != url:
+        producto_imagen_service.eliminar_si_local(anterior)
+    auditoria_service.registrar(db, user.id, "producto_imagen_actualizada", None, None, {
+        "producto_id": producto.id, "imagen_url": url,
+    })
+    return RespuestaData(
+        data={"producto_id": producto.id, "imagen_url": url},
+        message="Imagen actualizada",
+    )
 
 
 @router.delete("/{producto_id}", response_model=RespuestaData)

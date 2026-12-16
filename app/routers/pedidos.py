@@ -169,7 +169,7 @@ def _cliente_o_404(db: Session, cliente_id: int) -> Cliente:
 
 @router.get("/catalogo", response_model=RespuestaLista)
 def catalogo(
-    cliente_id: int = Query(...),
+    cliente_id: Optional[int] = Query(None),
     search: Optional[str] = None,
     categoria_id: Optional[int] = None,
     marca: Optional[str] = None,
@@ -181,8 +181,12 @@ def catalogo(
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
 ):
-    """Catálogo paginado del cliente con precios de su lista y stock."""
-    cliente = _cliente_o_404(db, cliente_id)
+    """Catálogo paginado con precios de la lista del cliente y stock.
+
+    ``cliente_id`` es opcional: sin cliente devuelve el catálogo con la lista
+    de precios default para que la UI muestre productos antes de elegirlo.
+    """
+    cliente = _cliente_o_404(db, cliente_id) if cliente_id is not None else None
     filas, total = pedido_service.catalogo_para_cliente(
         db,
         cliente,
@@ -203,14 +207,15 @@ def catalogo(
 
 @router.get("/catalogo/marcas", response_model=RespuestaLista)
 def catalogo_marcas(
-    cliente_id: int = Query(...),
+    cliente_id: Optional[int] = Query(None),
     search: Optional[str] = None,
     categoria_id: Optional[int] = None,
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
 ):
     """Marcas distintas para el filtro del catálogo."""
-    _cliente_o_404(db, cliente_id)
+    if cliente_id is not None:
+        _cliente_o_404(db, cliente_id)
     marcas = pedido_service.marcas_catalogo(
         db, search=search, categoria_id=categoria_id
     )
@@ -219,13 +224,13 @@ def catalogo_marcas(
 
 @router.get("/catalogo/precios", response_model=RespuestaLista)
 def catalogo_precios(
-    cliente_id: int = Query(...),
+    cliente_id: Optional[int] = Query(None),
     producto_ids: str = Query(...),
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
 ):
     """Precios puntuales de un conjunto de productos (reprecio del carrito)."""
-    cliente = _cliente_o_404(db, cliente_id)
+    cliente = _cliente_o_404(db, cliente_id) if cliente_id is not None else None
     ids = [int(p.strip()) for p in producto_ids.split(",") if p.strip().isdigit()]
     filas = pedido_service.catalogo_por_ids(db, cliente, ids)
     return RespuestaLista(data=filas, total=len(filas), message=f"{len(filas)} producto(s)")

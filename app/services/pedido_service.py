@@ -531,12 +531,14 @@ def _filtros_catalogo(
     return query
 
 
-def _catalogo_filas(db: Session, cliente: Cliente, productos) -> list:
+def _catalogo_filas(db: Session, cliente: Optional[Cliente], productos) -> list:
     if not productos:
         return []
 
     ids = [p.id for p in productos]
-    precios = precio_service.precios_de_lista(db, ids, cliente.lista_precio_id)
+    # Sin cliente (mostrar catálogo antes de elegirlo) usa la lista default.
+    lista_id = cliente.lista_precio_id if cliente is not None else None
+    precios = precio_service.precios_de_lista(db, ids, lista_id)
     disp = stock_service.disponible_bulk(db, ids)
 
     filas = []
@@ -578,7 +580,7 @@ def _catalogo_filas(db: Session, cliente: Cliente, productos) -> list:
 
 def catalogo_para_cliente(
     db: Session,
-    cliente: Cliente,
+    cliente: Optional[Cliente],
     search: Optional[str] = None,
     limite: Optional[int] = None,
     *,
@@ -592,6 +594,8 @@ def catalogo_para_cliente(
 ) -> Tuple[list, int]:
     """Catálogo paginado con el precio de la lista del cliente y su stock.
 
+    Si ``cliente`` es ``None`` (la UI muestra el catálogo antes de elegir
+    cliente) se usan los precios de la lista default y el stock general.
     Devuelve ``(filas, total)``. ``limite`` queda por compatibilidad con el
     caller viejo y pisa ``page_size``.
     """
@@ -613,7 +617,9 @@ def catalogo_para_cliente(
     total = query.count()
 
     if orden in ("precio_asc", "precio_desc"):
-        lista_id = precio_service._resolver_lista_id(db, cliente, cliente.lista_precio_id)
+        lista_id = precio_service._resolver_lista_id(
+            db, cliente, getattr(cliente, "lista_precio_id", None)
+        )
         precio_subq = (
             db.query(PrecioProducto.precio_unidad)
             .filter(
@@ -641,7 +647,7 @@ def catalogo_para_cliente(
     return _catalogo_filas(db, cliente, productos), total
 
 
-def catalogo_por_ids(db: Session, cliente: Cliente, producto_ids: List[int]) -> list:
+def catalogo_por_ids(db: Session, cliente: Optional[Cliente], producto_ids: List[int]) -> list:
     """Filas del catálogo para un conjunto puntual de productos (reprecio)."""
     if not producto_ids:
         return []
