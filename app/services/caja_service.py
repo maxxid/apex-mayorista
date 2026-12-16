@@ -948,6 +948,56 @@ def cerrar_metodo_sesion(
     return movimiento, esperado, diferencia
 
 
+def cajas_ruta_abiertas(db: Session, sucursal_id: int = 1) -> list:
+    """Cajas de ruta (preventistas/repartidores) abiertas en la sucursal.
+
+    La caja central no se puede cerrar mientras quede plata sin rendir en la
+    calle: si se cerrara, la rendición fallaría y el arqueo quedaría sin esos
+    cobros. Devuelve una lista liviana para nombrarlas en el mensaje.
+    """
+    from app.models.caja_reparto import CajaReparto
+    from app.models.reparto import Reparto
+
+    filas = (
+        db.query(CajaReparto, Reparto)
+        .join(Reparto, CajaReparto.reparto_id == Reparto.id)
+        .filter(
+            CajaReparto.estado == "ABIERTA",
+            Reparto.sucursal_id == sucursal_id,
+        )
+        .order_by(Reparto.id.asc())
+        .all()
+    )
+    salida = []
+    for caja, reparto in filas:
+        nombre = None
+        if caja.repartidor is not None:
+            nombre = caja.repartidor.nombre
+        elif reparto.repartidor is not None:
+            nombre = reparto.repartidor.nombre
+        totales = dict(caja.totales_por_medio or {})
+        salida.append({
+            "reparto_id": reparto.id,
+            "origen": reparto.origen,
+            "repartidor_nombre": nombre,
+            "total": round(sum(float(v or 0) for v in totales.values()), 2),
+        })
+    return salida
+
+
+def _exigir_sin_cajas_ruta_abiertas(db: Session, sucursal_id: int = 1) -> None:
+    abiertas = cajas_ruta_abiertas(db, sucursal_id)
+    if not abiertas:
+        return
+    nombres = ", ".join(
+        sorted({c["repartidor_nombre"] or f"reparto #{c['reparto_id']}" for c in abiertas})
+    )
+    raise ValueError(
+        f"No se puede cerrar la caja central: hay {len(abiertas)} caja(s) de ruta "
+        f"sin rendir ({nombres}). Rendilas desde 'Cajas en la calle' antes de cerrar."
+    )
+
+
 def cerrar_metodo(
     db: Session,
     medio_pago: str,
@@ -963,6 +1013,7 @@ def cerrar_metodo(
     """
     if not caja_abierta(db, sucursal_id):
         raise ValueError("No hay caja abierta para cerrar.")
+    _exigir_sin_cajas_ruta_abiertas(db, sucursal_id)
 
     arqueo = _construir_arqueo_por_medio(db, sucursal_id)
     fila = next((f for f in arqueo if f["medio_pago"] == medio_pago), None)
@@ -1020,6 +1071,7 @@ def cerrar_todo(
     """
     if not caja_abierta(db, sucursal_id):
         raise ValueError("No hay caja abierta para cerrar.")
+    _exigir_sin_cajas_ruta_abiertas(db, sucursal_id)
 
     desglose = obtener_resumen_por_medio_pago(db, sucursal_id)
     total = desglose.get("saldo_medios_total", desglose.get("saldo_total"))

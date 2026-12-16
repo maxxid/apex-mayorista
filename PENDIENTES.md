@@ -111,6 +111,25 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Caja central para mayorista con preventistas: cajas en la calle, rendición y permisos — 15/12/2026
+
+Adaptación de **Arqueos y Caja** al modelo de un mayorista: caja central + cajas de ruta (preventistas en Autoventa y repartidores en Hoja de Ruta) que rinden contra la central. El preventista sigue pudiendo cobrar en mano (Autoventa no se restringió).
+
+- **Backend:**
+  - `caja_reparto_service.listar_abiertas()` + `GET /api/caja-reparto/abiertas` (admin/encargado/cajero): devuelve las `CajaReparto` en estado `ABIERTA` de la sucursal con origen (`AUTOVENTA`/`REPARTO`), repartidor, fecha, fondo inicial, cobros por medio, total y `abierta_desde`.
+  - `POST /api/caja-reparto/reparto/{id}/cerrar` ahora permite también a **cajero** (además de admin/encargado/repartidor) y registra auditoría `rendicion_caja_reparto` con reparto, origen, total y medios.
+  - `caja_service.cajas_ruta_abiertas()` y `_exigir_sin_cajas_ruta_abiertas()`: `cerrar_metodo()` y `cerrar_todo()` rechazan el cierre de la caja central si hay cajas de ruta abiertas, nombrando a los responsables y pidiendo rendirlas desde “Cajas en la calle”. Los arqueos de sesiones ya auto-cerradas (`cerrar_metodo_sesion`) no se bloquean.
+  - **Permisos alineados:** `encargado` puede abrir/cerrar caja, hacer arqueos, movimientos, retiros, pagos a proveedores, confirmar/conciliar y rendir cajas de ruta; `cajero` puede ver calendario, día, movimientos, reportes, diferencias, arqueos de sesión y leer la config de caja. Matriz de `app/auth/permisos.py` actualizada (incluye nueva acción “Ver y rendir cajas de ruta”).
+- **Frontend (`CajaView.vue`):**
+  - Título “Caja central, rendiciones y arqueo” y avisos acordes.
+  - Nuevo panel **“Cajas en la calle”**: cantidad sin rendir, total en la calle, tarjetas por caja con nombre, origen (`Autoventa`/`Reparto #id`), badge “Día anterior” si quedó abierta de otro día, hora de apertura, fondo inicial, cobros por medio y botón **Rendir** con confirmación. El botón se deshabilita si la caja central está cerrada y hay cobros para ingresar.
+  - Al intentar cerrar la caja central con cajas de ruta abiertas se avisa con toast, se hace scroll al panel y no se abre el modal de cierre (además de la validación del backend).
+  - Tras rendir se refrescan cajas, movimientos, resumen, historial y diferencias.
+  - Al cerrar la caja central **ya no se cierra la sesión** del usuario (tesorería/encargado sigue operando); se refresca el estado en pantalla.
+  - Ruta `/caja`, enlace del sidebar y bottom nav habilitados para `encargado` (además de admin/cajero).
+- **Tests:** `tests/test_caja_mayorista.py` (8): listado de rutas abiertas con fondo/cobros, cierre y desaparición del listado, aislamiento por sucursal, bloqueo de `cerrar_todo` y `cerrar_metodo`, cierre normal tras rendir, endpoint de abiertas y rendición por encargado con auditoría. Suite completa: solo las 3 fallas preexistentes de fechas hardcodeadas.
+- **Verificación en navegador:** `/app/caja` muestra “Cajas en la calle” con las 3 cajas reales abiertas (2 de días anteriores con $1.100 y una de hoy sin cobros), botones deshabilitados cuando corresponde, sin errores de consola y sin overflow horizontal en 390 px. No se rindió ninguna caja real desde la prueba.
+
 ### Fix: error al entrar a Caja y Arqueo + warnings de consola — 15/12/2026
 
 - **`ContadorBilletesModal.vue`:** `onMounted` registraba `onKeydown` pero la función no existía (se había reemplazado por `onInputKeydown` en un commit anterior), lo que tiraba `ReferenceError: onKeydown is not defined` al montar el modal dentro de CajaView. Se restauró el handler de Escape en fase capture (mismo patrón que `ContadorTransferenciasModal`), porque el BaseModal tiene `close-on-esc="false"`.

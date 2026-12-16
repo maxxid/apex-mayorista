@@ -61,6 +61,37 @@ def resumen(db: Session, reparto: Reparto) -> dict:
     }
 
 
+def listar_abiertas(db: Session, sucursal_id: int = 1) -> list:
+    """Cajas de ruta (preventistas y repartidores) todavía sin rendir.
+
+    Son las que tienen plata cobrada en la calle y fondo de cambio afuera.
+    La caja central las muestra para poder rendirlas antes de cerrar.
+    """
+    filas = (
+        db.query(CajaReparto, Reparto)
+        .join(Reparto, CajaReparto.reparto_id == Reparto.id)
+        .filter(
+            CajaReparto.estado == "ABIERTA",
+            Reparto.sucursal_id == sucursal_id,
+        )
+        .order_by(Reparto.fecha.asc(), Reparto.id.asc())
+        .all()
+    )
+    salida = []
+    for caja, reparto in filas:
+        datos = resumen(db, reparto)
+        datos.update({
+            "origen": reparto.origen,
+            "estado_reparto": reparto.estado,
+            "repartidor_id": reparto.repartidor_id,
+            "repartidor_nombre": reparto.repartidor.nombre if reparto.repartidor else None,
+            "fecha": reparto.fecha.isoformat() if reparto.fecha else None,
+            "abierta_desde": caja.created_at.isoformat() if caja.created_at else None,
+        })
+        salida.append(datos)
+    return salida
+
+
 def cerrar(db: Session, reparto: Reparto, usuario_id: int) -> dict:
     """Rinde la caja de reparto contra la caja de la sucursal."""
     if reparto.estado != "EN_RUTA":

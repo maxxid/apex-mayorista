@@ -95,9 +95,10 @@ MATRIZ = (
         "area": "Caja",
         "icono": "fa-solid fa-vault",
         "acciones": (
-            {"accion": "Abrir y cerrar caja, ingresos y egresos", "roles": ("admin", "cajero")},
-            {"accion": "Ver el calendario, el día y los movimientos de caja", "roles": ("admin", "encargado"), "permiso": "ver_caja"},
-            {"accion": "Ver los arqueos y configurar la caja", "roles": ("admin", "encargado")},
+            {"accion": "Abrir y cerrar caja, ingresos y egresos", "roles": ("admin", "encargado", "cajero")},
+            {"accion": "Ver el calendario, el día y los movimientos de caja", "roles": ("admin", "encargado", "cajero"), "permiso": "ver_caja"},
+            {"accion": "Ver los arqueos y configurar la caja", "roles": ("admin", "encargado", "cajero")},
+            {"accion": "Ver y rendir cajas de ruta (preventistas y repartidores)", "roles": ("admin", "encargado", "cajero")},
         ),
     },
     {

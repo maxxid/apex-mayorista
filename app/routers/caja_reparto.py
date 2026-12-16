@@ -8,11 +8,12 @@ from app.database import get_db
 from app.models.reparto import Reparto
 from app.models.usuario import Usuario
 from app.schemas.common import RespuestaData
-from app.services import caja_reparto_service
+from app.services import auditoria_service, caja_reparto_service
 
 router = APIRouter(prefix="/api/caja-reparto", tags=["Caja de Reparto"])
 
-ROLES = ("admin", "encargado", "repartidor")
+ROLES_GESTION = ("admin", "encargado", "cajero")
+ROLES = ROLES_GESTION + ("repartidor",)
 
 
 def _reparto_o_404(db: Session, reparto_id: int) -> Reparto:
@@ -25,6 +26,15 @@ def _reparto_o_404(db: Session, reparto_id: int) -> Reparto:
 def _autorizar(user: Usuario, reparto: Reparto) -> None:
     if (user.rol or "").lower() == "repartidor" and reparto.repartidor_id != user.id:
         raise HTTPException(status_code=403, detail="Solo podés operar tus repartos")
+
+
+@router.get("/abiertas", response_model=RespuestaData)
+def abiertas(
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_GESTION)),
+):
+    """Cajas de ruta abiertas (preventistas y repartidores) para rendir desde caja central."""
+    return RespuestaData(data=caja_reparto_service.listar_abiertas(db))
 
 
 @router.get("/reparto/{reparto_id}", response_model=RespuestaData)
@@ -50,4 +60,13 @@ def cerrar(
         resumen = caja_reparto_service.cerrar(db, reparto, user.id)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    try:
+        auditoria_service.registrar(db, user.id, "rendicion_caja_reparto", None, None, {
+            "reparto_id": reparto_id,
+            "origen": reparto.origen,
+            "total": resumen.get("total", 0),
+            "totales_por_medio": resumen.get("totales_por_medio", {}),
+        })
+    except Exception:
+        pass
     return RespuestaData(data=resumen, message="Caja de reparto cerrada y rendida")

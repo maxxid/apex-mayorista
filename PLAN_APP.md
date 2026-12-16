@@ -38,7 +38,7 @@ Leyenda: ✅ completo · 🟡 parcial · ⏳ pendiente
 | Productos, categorías, sectores, ofertas, etiquetas | ✅ | Búsqueda, filtros, alta/edición, etiquetas con bandeja de sugerencias, agrupación por etiqueta |
 | Imágenes de producto | ✅ | Subida desde el ABM de Productos (`POST /api/productos/{id}/imagen`, JPG/PNG/WebP/GIF hasta 5 MB), URL externa opcional, preview y quitar; se guardan en `data/productos_imagenes`, se sirven en `/media/productos/...` y se muestran en tabla, detalle y cards de Autoventa (imagen compacta `h-28`/`h-32`) |
 | POS (`POSView`) y Cobro Móvil | ✅ | Medios de pago, descuentos, tickets en pantalla/preview; offline nivel 1–3 (catálogo, cobro, caja) con cola e idempotencia |
-| Caja, arqueo, denominaciones, historial | ✅ | Apertura con efectivo contado, cierre por medio, egresos externos, historial corregido con hora AR |
+| Caja central, arqueo, denominaciones, historial | ✅ | Apertura con efectivo contado, cierre por medio, egresos externos, historial corregido con hora AR. **Cajas en la calle**: panel de cajas de ruta abiertas (Autoventa de preventistas y repartos) con fondo, cobros por medio y rendición desde la caja central (`GET /api/caja-reparto/abiertas`, `POST /api/caja-reparto/reparto/{id}/cerrar`); bloqueo del cierre central si quedan cajas de ruta sin rendir; encargado/cajero pueden operar caja y ver historial; al cerrar no se fuerza logout |
 | Stock por lotes + FEFO | ✅ | Ledger de movimientos, lotes, vencimientos; FEFO opcional para el piloto |
 | Compras y proveedores | ✅ | Recepción, pago desde caja, proveedor al vuelo, comparación de precios, PDF de reposición |
 | Clientes y cuenta corriente | ✅ | Límite de crédito, saldos, teléfono `+549`, WhatsApp, zonas/subzonas, código de cliente |

@@ -16,7 +16,7 @@ export const LINK_META = {
   '/pedidos/colgados': { icon: 'fa-hourglass-half', label: 'Pedidos Colgados', roles: ['admin', 'encargado'], muted: true },
   '/repartos': { icon: 'fa-route', label: 'Repartos', roles: ['admin', 'encargado'] },
   '/hoja-ruta': { icon: 'fa-truck-fast', label: 'Hoja de Ruta', roles: ['admin', 'encargado', 'repartidor'] },
-  '/caja': { icon: 'fa-vault', label: 'Arqueos y Caja', roles: ['admin', 'cajero'] },
+  '/caja': { icon: 'fa-vault', label: 'Arqueos y Caja', roles: ['admin', 'encargado', 'cajero'] },
   '/ventas': { icon: 'fa-receipt', label: 'Ventas' },
   '/calendario': { icon: 'fa-calendar', label: 'Calendario' },
   '/compras': { icon: 'fa-truck-ramp-box', label: 'Compras / Stock', roles: ['admin', 'encargado', 'repositor'] },

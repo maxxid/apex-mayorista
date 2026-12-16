@@ -2,7 +2,7 @@
   <div class="space-y-6">
     <div class="flex items-center justify-between">
       <div>
-        <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">Gestión de caja registradora</p>
+        <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">Caja central, rendiciones y arqueo</p>
       </div>
       <div class="flex items-center gap-2">
         <BaseButton :loading="syncing" :disabled="syncing" variant="secondary" size="sm" @click="syncData">
@@ -53,7 +53,100 @@
 
     <div v-if="!cajaStore.abierta" class="bg-amber-50 border border-amber-200 p-4 rounded-2xl text-sm text-amber-700 font-semibold flex items-center gap-2">
       <i class="fa-solid fa-triangle-exclamation"></i>
-      La caja está cerrada. Abrila para registrar operaciones.
+      La caja central está cerrada. Abrila para registrar rendiciones, cobros y gastos.
+    </div>
+
+    <!-- Cajas de ruta: preventistas y repartidores que todavía no rindieron -->
+    <div ref="panelCajasRuta">
+      <BaseCard padding="none">
+        <div class="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between flex-wrap gap-2">
+          <div class="flex items-center gap-2">
+            <h3 class="font-bold text-slate-900 dark:text-white text-sm">
+              <i class="fa-solid fa-route text-brand-500 mr-1"></i>Cajas en la calle
+            </h3>
+            <BaseBadge v-if="cajasRuta.length" variant="warning" size="xs">
+              {{ cajasRuta.length }} sin rendir
+            </BaseBadge>
+          </div>
+          <div class="flex items-center gap-3">
+            <span v-if="cajasRuta.length" class="text-xs text-slate-500 dark:text-slate-400">
+              En la calle: <strong class="font-mono-data text-slate-800 dark:text-slate-100">{{ fc(totalEnLaCalle) }}</strong>
+            </span>
+            <BaseButton variant="ghost" size="xs" :loading="loadingCajasRuta" :disabled="loadingCajasRuta" title="Actualizar cajas en la calle" @click="fetchCajasRuta">
+              <i :class="loadingCajasRuta ? 'fa-solid fa-circle-notch animate-spin' : 'fa-solid fa-arrows-rotate'"></i>
+            </BaseButton>
+          </div>
+        </div>
+        <div class="p-5 space-y-3">
+          <p class="text-[11px] text-slate-500 dark:text-slate-400">
+            Fondos de cambio y cobros de preventistas (Autoventa) y repartidores que todavía no se rindieron contra la caja central.
+            Al rendir, los cobros entran como ingreso por medio de pago y el fondo de cambio vuelve al cajón.
+          </p>
+
+          <div v-if="cajasRuta.length && cajaStore.abierta" class="rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 px-3 py-2 text-[11px] text-amber-700 dark:text-amber-300 flex items-start gap-2">
+            <i class="fa-solid fa-triangle-exclamation mt-0.5"></i>
+            <span>Para poder cerrar la caja central primero tenés que rendir {{ cajasRuta.length === 1 ? 'la caja de ruta pendiente' : `las ${cajasRuta.length} cajas de ruta pendientes` }}.</span>
+          </div>
+
+          <div v-if="loadingCajasRuta && !cajasRuta.length" class="py-5 text-center text-slate-400 text-sm">
+            <i class="fa-solid fa-circle-notch animate-spin mr-2"></i>Cargando cajas en la calle...
+          </div>
+
+          <div v-else-if="!cajasRuta.length" class="rounded-xl border border-dashed border-slate-200 dark:border-slate-700 px-4 py-5 text-center text-xs text-slate-400">
+            <i class="fa-solid fa-circle-check text-emerald-500 mr-1"></i>
+            No hay cajas de ruta abiertas. Todo lo de preventistas y repartidores está rendido.
+          </div>
+
+          <div v-else class="space-y-2">
+            <div
+              v-for="caja in cajasRuta"
+              :key="caja.reparto_id"
+              class="rounded-xl border p-3 flex flex-col sm:flex-row sm:items-center gap-3"
+              :class="esCajaDeOtroDia(caja) ? 'border-amber-300 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-900/10' : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40'"
+            >
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="text-sm font-bold text-slate-900 dark:text-white">{{ caja.repartidor_nombre || 'Sin nombre' }}</span>
+                  <BaseBadge :variant="caja.origen === 'AUTOVENTA' ? 'info' : 'default'" size="xs">
+                    {{ caja.origen === 'AUTOVENTA' ? 'Autoventa' : 'Reparto' }} #{{ caja.reparto_id }}
+                  </BaseBadge>
+                  <BaseBadge v-if="esCajaDeOtroDia(caja)" variant="warning" size="xs">Día anterior</BaseBadge>
+                </div>
+                <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Abierta {{ formatFechaHora(caja.fecha) }}
+                  <span v-if="Number(caja.monto_inicial) > 0"> · cambio inicial {{ fc(caja.monto_inicial) }}</span>
+                </div>
+                <div class="flex flex-wrap gap-1.5 mt-1.5">
+                  <span
+                    v-for="[medio, monto] in mediosDeCaja(caja)"
+                    :key="medio"
+                    class="px-2 py-0.5 text-[10px] font-mono-data rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                  >
+                    {{ MEDIO_LABELS[medio] || medio }}: {{ fc(monto) }}
+                  </span>
+                  <span v-if="!mediosDeCaja(caja).length" class="text-[10px] text-slate-400">Sin cobros todavía</span>
+                </div>
+              </div>
+              <div class="flex items-center justify-between sm:justify-end gap-3">
+                <div class="text-right">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Cobrado</div>
+                  <div class="font-mono-data font-bold text-base text-emerald-600 dark:text-emerald-400">{{ fc(caja.total) }}</div>
+                </div>
+                <BaseButton
+                  variant="primary"
+                  size="sm"
+                  :loading="rindiendoId === caja.reparto_id"
+                  :disabled="rindiendoId === caja.reparto_id || (!cajaStore.abierta && Number(caja.total) > 0)"
+                  :title="!cajaStore.abierta && Number(caja.total) > 0 ? 'Abrí la caja central para rendir los cobros' : 'Rendir contra la caja central'"
+                  @click="rendirCajaRuta(caja)"
+                >
+                  <i class="fa-solid fa-check"></i> Rendir
+                </BaseButton>
+              </div>
+            </div>
+          </div>
+        </div>
+      </BaseCard>
     </div>
 
     <!-- Diferencias de arqueo: plata que se cobró y no quedó como venta -->
@@ -1151,11 +1244,9 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted, watch } from 'vue'
-import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toasts'
 import { useCajaStore } from '@/stores/caja'
 import { useCarritoStore } from '@/stores/carrito'
-import router from '@/router'
 import api from '@/services/api'
 import { formatCurrency as fc, formatDateShort, formatTimeShort, formatDateTime, esHoy, fechaLocalAR } from '@/composables/useUtils'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -1176,7 +1267,6 @@ import { useOfflineSync } from '@/composables/useOfflineSync'
 import { useOfflineCaja } from '@/composables/useOfflineCaja'
 import { useRefrescoPeriodico } from '@/composables/useRefrescoPeriodico'
 
-const auth = useAuthStore()
 const toast = useToastStore()
 const cajaStore = useCajaStore()
 const carritoStore = useCarritoStore()
@@ -1194,6 +1284,63 @@ const opening = ref(false)
 const closing = ref(false)
 const saving = ref(false)
 const guardandoRetiroActual = ref(false)
+
+// Cajas de ruta (preventistas y repartidores) todavía sin rendir.
+const cajasRuta = ref([])
+const loadingCajasRuta = ref(false)
+const rindiendoId = ref(null)
+const panelCajasRuta = ref(null)
+const totalEnLaCalle = computed(() =>
+  cajasRuta.value.reduce((s, c) => s + (Number(c.total) || 0), 0)
+)
+
+function mediosDeCaja(caja) {
+  return Object.entries(caja.totales_por_medio || {})
+    .filter(([, monto]) => Number(monto) > 0)
+    .map(([medio, monto]) => [medio, Number(monto)])
+}
+
+function esCajaDeOtroDia(caja) {
+  return !!caja.fecha && !esHoy(caja.fecha)
+}
+
+async function fetchCajasRuta() {
+  loadingCajasRuta.value = true
+  try {
+    const resp = await api.get('/api/caja-reparto/abiertas')
+    cajasRuta.value = Array.isArray(resp) ? resp : []
+  } catch (e) {
+    // Si falla la consulta no se pisa la lista que ya se tenía.
+    console.error('Error al cargar cajas en la calle:', e)
+  } finally {
+    loadingCajasRuta.value = false
+  }
+}
+
+async function rendirCajaRuta(caja) {
+  if (rindiendoId.value) return
+  const tipo = caja.origen === 'AUTOVENTA' ? 'Autoventa' : 'Reparto'
+  const nombre = caja.repartidor_nombre || `reparto #${caja.reparto_id}`
+  const ok = confirm(
+    `¿Rendir la caja de ${nombre} (${tipo} #${caja.reparto_id})?\n\n` +
+    `Cobrado: ${fc(caja.total)}\n` +
+    `Fondo de cambio: ${fc(caja.monto_inicial)}\n\n` +
+    'Los cobros entran a la caja central por medio de pago y el fondo vuelve al cajón.'
+  )
+  if (!ok) return
+
+  rindiendoId.value = caja.reparto_id
+  try {
+    const res = await api.post(`/api/caja-reparto/reparto/${caja.reparto_id}/cerrar`, {})
+    toast.success(`Caja rendida: ${fc(res?.total ?? caja.total)}`)
+    await Promise.all([fetchCajasRuta(), fetchMovimientos(), fetchResumen(), fetchReportes()])
+    if (panelDiferencias.value) await fetchDiferencias()
+  } catch (e) {
+    toast.error('Error al rendir la caja: ' + (e?.data?.detail || e?.message || ''))
+  } finally {
+    rindiendoId.value = null
+  }
+}
 
 const showNuevoMovimiento = ref(false)
 
@@ -1888,6 +2035,7 @@ onMounted(async () => {
   await fetchMovimientos()
   await fetchResumen()
   await cajaStore.fetchUltimoCierre()
+  await fetchCajasRuta()
   await fetchReportes()
   if (panelDiferencias.value) await fetchDiferencias()
 })
@@ -1934,6 +2082,7 @@ async function syncData() {
   try {
     await fetchMovimientos()
     await fetchResumen()
+    await fetchCajasRuta()
     await fetchReportes()
     if (panelDiferencias.value) await fetchDiferencias()
     toast.success('Datos sincronizados')
@@ -1999,6 +2148,16 @@ async function confirmarAperturaCaja(payload) {
 }
 
 async function initCierreCaja() {
+  // Primero: si quedó plata en la calle (preventistas/repartidores sin rendir),
+  // no se puede cerrar la caja central. El backend también lo valida.
+  await fetchCajasRuta()
+  if (cajasRuta.value.length) {
+    const n = cajasRuta.value.length
+    toast.warning(`No se puede cerrar la caja central: hay ${n} caja${n === 1 ? '' : 's'} de ruta sin rendir. Rendila${n === 1 ? '' : 's'} desde “Cajas en la calle”.`)
+    panelCajasRuta.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    return
+  }
+
   // Los carritos con productos sin cobrar son los que hay que resolver antes de
   // bajar la caja. Los vacios se ignoran: no son nada pendiente.
   const abiertos = carritoStore.carritosConItems
@@ -2168,11 +2327,14 @@ async function confirmarCierreCaja() {
     await cajaStore.fetchEstado()
     showCierreModal.value = false
     toast.success(encolada
-      ? 'Jornada finalizada sin conexión — el cierre se registra al volver. Hasta luego.'
-      : 'Jornada finalizada. Hasta luego.')
+      ? 'Caja central cerrada sin conexión — el cierre se registra al volver.'
+      : 'Caja central cerrada. Jornada finalizada.')
     playCloseCash()
-    auth.logout()
-    router.push('/login')
+    // En un mayorista la caja la cierra tesorería/encargado y puede seguir
+    // operando en el sistema: no se fuerza el logout como en el POS minorista.
+    if (!encolada) {
+      await Promise.all([fetchMovimientos(), fetchResumen(), fetchCajasRuta(), fetchReportes()])
+    }
   } catch (e) {
     toast.error('Error al cerrar caja: ' + (e?.data?.detail || e?.message || ''))
     await cajaStore.fetchEstado()

@@ -10,7 +10,7 @@ const items = [
   { to: '/cobrar', icon: 'fa-mobile-screen', label: 'Cobrar' },
   { to: '/cargar-mercaderia', icon: 'fa-box-open', label: 'Cargar', roles: ['admin', 'encargado', 'repositor'] },
   { to: '/control-stock', icon: 'fa-clipboard-list', label: 'Stock', roles: ['admin', 'encargado', 'repositor'] },
-  { to: '/caja', icon: 'fa-vault', label: 'Caja', roles: ['admin', 'cajero'] }
+  { to: '/caja', icon: 'fa-vault', label: 'Caja', roles: ['admin', 'encargado', 'cajero'] }
 ]
 
 function allowed(item) {

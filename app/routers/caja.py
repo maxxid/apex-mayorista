@@ -139,7 +139,7 @@ class RetiroCierreRequest(BaseModel):
 def arqueo_cierre(
     cierre_id: int,
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "encargado")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero")),
 ):
     """Arqueo por medio de una sesión, con las extracciones y arqueos ya cargados."""
     try:
@@ -174,7 +174,7 @@ def cierre_metodo_sesion(
     cierre_id: int,
     data: CierreMetodoRequest,
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "cajero")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero")),
 ):
     """Arquea un medio de pago de una sesión que el sistema ya cerró sola."""
     try:
@@ -209,7 +209,7 @@ def cierre_metodo_sesion(
 def retiro_cierre(
     data: RetiroCierreRequest,
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "cajero")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero")),
 ):
     """Registra la plata que se saca del cajón al cerrar la jornada."""
     try:
@@ -239,7 +239,7 @@ def retiro_cierre(
 def borrar_retiro_cierre(
     retiro_id: int,
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "cajero")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero")),
 ):
     """Da de baja una extracción mal cargada."""
     try:
@@ -255,7 +255,7 @@ def confirmar_cierre(
     cierre_id: int,
     data: ConfirmarCierreRequest,
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "cajero")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero")),
 ):
     """Confirma o ajusta un cierre (auto o manual) con el monto real contado."""
     try:
@@ -293,7 +293,7 @@ def confirmar_cierre(
 def apertura(
     data: AperturaRequest,
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "cajero")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero")),
 ):
     try:
         mov = caja_service.abrir_caja(
@@ -337,7 +337,7 @@ def saldos_cuentas_sugeridos(
 def cierre_metodo(
     data: CierreMetodoRequest,
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "cajero")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero")),
 ):
     """Cierra un medio de pago específico con su propio arqueo."""
     try:
@@ -364,7 +364,7 @@ def cierre_metodo(
 def cierre_total(
     data: CierreTotalRequest,
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "cajero")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero")),
 ):
     """Cierra la caja completamente. Fin de la sesión."""
     try:
@@ -399,7 +399,7 @@ def cierre_total(
 def ingreso(
     data: MovimientoRequest,
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "cajero")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero")),
 ):
     if not caja_service.caja_abierta(db):
         raise HTTPException(status_code=400, detail="La caja no está abierta")
@@ -417,7 +417,7 @@ def ingreso(
 def egreso(
     data: MovimientoRequest,
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "cajero")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero")),
 ):
     if not caja_service.caja_abierta(db):
         raise HTTPException(status_code=400, detail="La caja no está abierta")
@@ -439,7 +439,7 @@ def egreso(
 def egreso_especial(
     data: EgresoEspecialRequest,
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "cajero")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero")),
 ):
     """Registra un egreso especial (pago a proveedor o extracción del dueño) con notificación WhatsApp."""
     if not caja_service.caja_abierta(db):
@@ -486,7 +486,7 @@ def egreso_especial(
 def pago_proveedor(
     data: PagoProveedorRequest,
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "cajero")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero")),
 ):
     """Registra el pago a un proveedor con plata de la caja.
 
@@ -528,7 +528,7 @@ def pago_proveedor(
 def borrar_pago_proveedor(
     pago_id: int,
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "cajero")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero")),
 ):
     """Da de baja un pago a proveedor mal cargado."""
     try:
@@ -543,7 +543,7 @@ def borrar_pago_proveedor(
 def calendario_caja(
     mes: Optional[str] = Query(None, description="Mes en formato YYYY-MM. Si viene vacío usa el mes actual"),
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "encargado", permiso="ver_caja")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero", permiso="ver_caja")),
 ):
     """Resumen por día del mes (semáforo): verde ok, amarillo corrección, rojo sin conciliar."""
     import calendar as _cal
@@ -662,7 +662,7 @@ def calendario_caja(
 def dia_caja(
     fecha: str = Query(..., description="Fecha en formato YYYY-MM-DD"),
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "encargado", permiso="ver_caja")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero", permiso="ver_caja")),
 ):
     """Detalle de un día: sesiones, desglose por medio y ventas (tickets)."""
     from datetime import datetime, timedelta
@@ -795,7 +795,7 @@ def movimientos(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "encargado", permiso="ver_caja")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero", permiso="ver_caja")),
 ):
     movs, total = caja_service.listar_movimientos(db, page=page, page_size=page_size)
     data = [{
@@ -835,7 +835,7 @@ def reportes_caja(
     fecha_inicio: Optional[str] = Query(None, description="Fecha inicio (YYYY-MM-DD)"),
     fecha_fin: Optional[str] = Query(None, description="Fecha fin (YYYY-MM-DD)"),
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "encargado", permiso="ver_caja")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero", permiso="ver_caja")),
 ):
     """Reporte de sesiones de caja con aperturas, cierres y discrepancias."""
     from datetime import datetime, timedelta
@@ -1023,7 +1023,7 @@ def diferencias_arqueo(
     fecha_inicio: Optional[str] = Query(None, description="Fecha inicio local AR (YYYY-MM-DD)"),
     fecha_fin: Optional[str] = Query(None, description="Fecha fin local AR (YYYY-MM-DD)"),
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "encargado", permiso="ver_caja")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero", permiso="ver_caja")),
 ):
     """Diferencias entre lo esperado y lo contado en cada cierre de caja.
 
@@ -1053,7 +1053,7 @@ def diferencias_arqueo(
 @router.get("/config", response_model=RespuestaData)
 def get_caja_config(
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin", "encargado")),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero")),
 ):
     """Obtiene la configuración de caja (auto-cierre, etc.)."""
     return RespuestaData(data={
