@@ -253,7 +253,11 @@ onUnmounted(() => {
       </div>
 
       <template v-else key="app">
-        <router-view v-if="!usarShell" />
+        <div v-if="!usarShell" class="flex-1 flex flex-col w-full min-h-screen">
+          <router-view v-slot="{ Component }">
+            <component :is="Component" />
+          </router-view>
+        </div>
         <div v-else class="flex-1 flex w-full min-h-screen">
           <TheSidebar
             :mobile-open="menuAbierto"

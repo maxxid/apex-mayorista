@@ -133,6 +133,13 @@ function onInputKeydown(e, denominacion) {
   }
 }
 
+// El BaseModal tiene :close-on-esc="false" para que este manejo no pelee con
+// el suyo. Se registra en fase capture, como en ContadorTransferenciasModal.
+function onKeydown(e) {
+  if (e.key !== 'Escape' || !props.modelValue) return
+  e.stopImmediatePropagation()
+  cerrar()
+}
 onMounted(() => document.addEventListener('keydown', onKeydown, true))
 onUnmounted(() => document.removeEventListener('keydown', onKeydown, true))
 </script>

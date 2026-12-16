@@ -111,6 +111,13 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Fix: error al entrar a Caja y Arqueo + warnings de consola — 15/12/2026
+
+- **`ContadorBilletesModal.vue`:** `onMounted` registraba `onKeydown` pero la función no existía (se había reemplazado por `onInputKeydown` en un commit anterior), lo que tiraba `ReferenceError: onKeydown is not defined` al montar el modal dentro de CajaView. Se restauró el handler de Escape en fase capture (mismo patrón que `ContadorTransferenciasModal`), porque el BaseModal tiene `close-on-esc="false"`.
+- **`BaseModal.vue`:** acepta la prop `hideFooter` (la usaban CajaView, AperturaCajaModal y POSView, pero al no estar declarada caía como atributo al root `Teleport` y generaba warnings de Vue).
+- **`App.vue`:** el `router-view` de rutas `bare` se envolvió en un `div` con slot props para que no quede como hijo directo del `Transition` (warning de Vue Router).
+- Verificado en navegador: entrar a `/app/caja`, abrir Apertura de Caja y el contador de billetes sin errores ni warnings de consola. Build OK.
+
 ### POS y calculadora flotante desactivados por flags (reversibles) — 15/12/2026
 
 Se agregó `frontend/src/config/features.js` con dos flags para el MVP mayorista, sin borrar código:

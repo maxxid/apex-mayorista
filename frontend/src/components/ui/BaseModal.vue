@@ -9,7 +9,8 @@ const props = defineProps({
   closeOnOverlay: { type: Boolean, default: true },
   closeOnEsc: { type: Boolean, default: true },
   persistent: { type: Boolean, default: false },
-  padding: { type: Boolean, default: true }
+  padding: { type: Boolean, default: true },
+  hideFooter: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['update:modelValue', 'close', 'open'])
@@ -149,7 +150,7 @@ onUnmounted(() => {
                 <slot />
               </div>
               <div
-                v-if="$slots.footer"
+                v-if="$slots.footer && !hideFooter"
                 class="px-4 sm:px-6 py-3 sm:py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 shrink-0 rounded-b-2xl"
               >
                 <slot name="footer" />
