@@ -34,6 +34,7 @@ from app.models.reparto import Reparto, RepartoPedido
 from app.models.comprobante import Comprobante
 from app.models.devolucion import Devolucion
 from app.models.caja_reparto import CajaReparto
+from app.models.cobro_saldo import CobroSaldo
 from app.models.subzona import Subzona
 
 __all__ = [
@@ -75,5 +76,6 @@ __all__ = [
     "Comprobante",
     "Devolucion",
     "CajaReparto",
+    "CobroSaldo",
     "Subzona",
 ]

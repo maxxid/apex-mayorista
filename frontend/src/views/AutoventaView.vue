@@ -13,6 +13,7 @@ import PrinterSheet from '@/components/autoventa/PrinterSheet.vue'
 import TicketPreview from '@/components/autoventa/TicketPreview.vue'
 import SaleSuccessSheet from '@/components/autoventa/SaleSuccessSheet.vue'
 import CajaSheet from '@/components/autoventa/CajaSheet.vue'
+import CobrarSaldoSheet from '@/components/autoventa/CobrarSaldoSheet.vue'
 import RouteModal from '@/components/autoventa/RouteModal.vue'
 import FilterSortSheet from '@/components/autoventa/FilterSortSheet.vue'
 import OfflineSheet from '@/components/autoventa/OfflineSheet.vue'
@@ -44,6 +45,7 @@ const showImpresora = ref(false)
 const showTicket = ref(false)
 const showFiltros = ref(false)
 const showCaja = ref(false)
+const showCobrarSaldo = ref(false)
 const showExito = ref(false)
 const showOffline = ref(false)
 const showStockConfirm = ref(false)
@@ -235,6 +237,23 @@ async function onIniciarRuta(monto) {
 
 async function onSeleccionarCliente(c) {
   await store.seleccionarCliente(c)
+}
+
+function abrirCobroSaldo() {
+  if (!store.cliente) return
+  if (String(store.cliente.id || '').startsWith('local-')) {
+    toast.info('El cliente es offline: cuando se sincronice podés cobrar su saldo')
+    return
+  }
+  if (!(Number(store.cliente.saldo_cta_corriente) > 0)) {
+    toast.info('Este cliente no tiene saldo pendiente')
+    return
+  }
+  if (!store.online) {
+    toast.warning('Necesitás conexión para cobrar un saldo pendiente')
+    return
+  }
+  showCobrarSaldo.value = true
 }
 
 function onSet(prod, { unidad, cantidad }) {
@@ -637,7 +656,7 @@ function cerrarSesionMenu() {
             ><i class="fa-solid fa-xmark"></i></button>
           </div>
           <div class="mt-2 md:mt-0">
-            <ClientBar class="md:h-full" :cliente="store.cliente" @elegir="showCliente = true" />
+            <ClientBar class="md:h-full" :cliente="store.cliente" @elegir="showCliente = true" @cobrar-saldo="abrirCobroSaldo" />
           </div>
         </div>
 
@@ -874,6 +893,7 @@ function cerrarSesionMenu() {
       @close="showCarrito = false"
       @confirmar="onConfirmarVenta"
       @elegir-cliente="showCliente = true"
+      @cobrar-saldo="abrirCobroSaldo"
     />
 
     <PrinterSheet :open="showImpresora" @close="showImpresora = false" />
@@ -881,6 +901,12 @@ function cerrarSesionMenu() {
     <OfflineSheet :open="showOffline" @close="showOffline = false" />
 
     <CajaSheet :open="showCaja" @close="showCaja = false" @cerrada="showCaja = false" />
+
+    <CobrarSaldoSheet
+      :open="showCobrarSaldo"
+      :online="store.online"
+      @close="showCobrarSaldo = false"
+    />
 
     <TicketPreview
       :open="showTicket"

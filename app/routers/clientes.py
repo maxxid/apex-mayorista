@@ -17,7 +17,7 @@ from app.models.zona import Zona
 from app.schemas.common import RespuestaData, RespuestaLista
 from app.auth.dependencies import get_current_user, require_role
 from app.models.usuario import Usuario
-from app.services import auditoria_service, precio_service, stock_service, telefono_service, wa_service
+from app.services import auditoria_service, caja_service, precio_service, stock_service, telefono_service, wa_service
 
 router = APIRouter(prefix="/api/clientes", tags=["Clientes"])
 
@@ -113,6 +113,8 @@ class ClienteUpdate(BaseModel):
 class AbonoCreate(BaseModel):
     monto: float = Field(..., gt=0)
     notas: Optional[str] = None
+    medio_pago: Optional[str] = None
+    registrar_en_caja: bool = False
 
 
 class RenumerarRequest(BaseModel):
@@ -647,7 +649,11 @@ def abonar(
     db: Session = Depends(get_db),
     user: Usuario = Depends(get_current_user),
 ):
-    """Registra un pago/abono a cuenta corriente del cliente. Reduce su deuda."""
+    """Registra un pago/abono a cuenta corriente del cliente. Reduce su deuda.
+
+    Si `registrar_en_caja` es True, además registra el ingreso en la caja
+    central con el medio indicado (para que el arqueo no pierda ese dinero).
+    """
     cliente = db.query(Cliente).filter(Cliente.id == cliente_id).first()
     if not cliente:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
@@ -656,10 +662,34 @@ def abonar(
             status_code=400,
             detail=f"El monto ({data.monto}) no puede superar el saldo deuda ({cliente.saldo_cta_corriente})"
         )
+
+    medio = (data.medio_pago or "efectivo").strip().lower()
+    if data.registrar_en_caja:
+        if medio not in caja_service.MEDIOS_INGRESO:
+            raise HTTPException(status_code=400, detail=f"Medio de pago inválido: {data.medio_pago}")
+        if not caja_service.caja_abierta(db):
+            raise HTTPException(
+                status_code=400,
+                detail="La caja central está cerrada. Abrila para registrar el ingreso o desmarcá 'Registrar en caja central'.",
+            )
+
     cliente.saldo_cta_corriente = round(cliente.saldo_cta_corriente - data.monto, 2)
-    db.commit()
+    mensaje = f"Abono de {data.monto} registrado. Nuevo saldo: {cliente.saldo_cta_corriente}"
+    if data.registrar_en_caja:
+        desc = f"Abono cuenta corriente - {cliente.nombre}"
+        if data.notas:
+            desc += f" - {data.notas}"
+        caja_service.registrar_ingreso(
+            db,
+            monto=data.monto,
+            descripcion=desc,
+            usuario_id=user.id,
+            referencia_tipo="abono_cliente",
+            referencia_id=cliente.id,
+            medio_pago=medio,
+        )
+        mensaje += " (ingreso registrado en caja central)"
+    else:
+        db.commit()
     db.refresh(cliente)
-    return RespuestaData(
-        data=_cli_to_dict(cliente),
-        message=f"Abono de {data.monto} registrado. Nuevo saldo: {cliente.saldo_cta_corriente}"
-    )
+    return RespuestaData(data=_cli_to_dict(cliente), message=mensaje)

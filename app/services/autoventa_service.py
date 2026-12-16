@@ -18,11 +18,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.cliente import Cliente
+from app.models.cobro_saldo import CobroSaldo
 from app.models.pedido import Pedido, PedidoItem
 from app.models.producto import Producto
 from app.models.reparto import Reparto
 from app.models.venta import Venta
 from app.services import (
+    auditoria_service,
     bulto_service,
     caja_reparto_service,
     comprobante_service,
@@ -60,6 +62,10 @@ CONDICION_MEDIO = {
 }
 
 CONDICIONES_CTA_CORRIENTE = {"CUENTA_CORRIENTE", "CTA_CORRIENTE"}
+
+# Medios con los que se puede cobrar un saldo pendiente en la ruta.
+# Cuenta corriente no: es justamente la deuda que se está cobrando.
+MEDIOS_COBRO_SALDO = MEDIOS_PAGO - {"cta_corriente"}
 
 
 class RequiereConfirmacionStock(Exception):
@@ -144,6 +150,141 @@ def cerrar_ruta(db: Session, reparto_id: int, usuario_id: int) -> dict:
     if reparto.origen != "AUTOVENTA":
         raise ValueError("Este reparto no es de autoventa")
     return caja_reparto_service.cerrar(db, reparto, usuario_id)
+
+
+def _resultado_cobro_saldo(db: Session, cobro: CobroSaldo, reparto: Reparto, cliente: Cliente, idempotente: bool) -> dict:
+    return {
+        "cobro": {
+            "id": cobro.id,
+            "cliente_id": cliente.id,
+            "cliente_nombre": cliente.nombre,
+            "monto": float(cobro.monto or 0),
+            "medio_pago": cobro.medio_pago,
+            "saldo_anterior": float(cobro.saldo_anterior or 0),
+            "saldo_nuevo": float(cobro.saldo_nuevo or 0),
+            "descripcion": cobro.descripcion,
+            "fecha": cobro.created_at.isoformat() if cobro.created_at else None,
+        },
+        "cliente": {
+            "id": cliente.id,
+            "nombre": cliente.nombre,
+            "saldo_cta_corriente": round(float(cliente.saldo_cta_corriente or 0), 2),
+        },
+        "caja": caja_reparto_service.resumen(db, reparto),
+        "idempotente": idempotente,
+    }
+
+
+def cobrar_saldo(
+    db: Session,
+    *,
+    cliente_id: int,
+    monto: float,
+    medio_pago: str = "efectivo",
+    preventista_id: Optional[int] = None,
+    reparto_id: Optional[int] = None,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+    idempotency_key: Optional[str] = None,
+) -> dict:
+    """Cobra un saldo pendiente (cuenta corriente) en la ruta de Autoventa.
+
+    - Baja `Cliente.saldo_cta_corriente` por el monto cobrado.
+    - Suma el cobro a la `CajaReparto` de la ruta (se rinde al cerrar).
+    - Registra el detalle en `CobroSaldo` y en Auditoría.
+    - Es idempotente por `idempotency_key`: reintentar no cobra dos veces.
+    """
+    clave = (idempotency_key or "").strip() or None
+    if clave:
+        existente = db.query(CobroSaldo).filter(CobroSaldo.idempotency_key == clave).first()
+        if existente is not None:
+            reparto_ex = db.query(Reparto).filter(Reparto.id == existente.reparto_id).first()
+            cliente_ex = db.query(Cliente).filter(Cliente.id == existente.cliente_id).first()
+            if reparto_ex is not None and cliente_ex is not None:
+                return _resultado_cobro_saldo(db, existente, reparto_ex, cliente_ex, True)
+
+    medio = (medio_pago or "efectivo").strip().lower()
+    if medio not in MEDIOS_COBRO_SALDO:
+        raise ValueError(f"Medio de pago inválido: {medio_pago}")
+    monto_num = round(float(monto or 0), 2)
+    if monto_num <= 0:
+        raise ValueError("El monto a cobrar debe ser mayor a 0")
+
+    cliente = db.query(Cliente).filter(Cliente.id == cliente_id).first()
+    if cliente is None:
+        raise ValueError("Cliente no encontrado")
+
+    reparto = None
+    if reparto_id:
+        reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
+    else:
+        ruta = obtener_ruta_activa(db, preventista_id) if preventista_id else None
+        if ruta:
+            reparto = db.query(Reparto).filter(Reparto.id == ruta["reparto_id"]).first()
+    if reparto is None or reparto.origen != "AUTOVENTA" or reparto.estado != "EN_RUTA":
+        raise ValueError("No hay una ruta de autoventa activa. Iniciá una ruta primero.")
+
+    caja = caja_reparto_service.asegurar_abierta(db, reparto)
+    if caja.estado != "ABIERTA":
+        raise ValueError("La caja de la ruta ya está cerrada. Iniciá una nueva ruta.")
+
+    saldo_anterior = round(float(cliente.saldo_cta_corriente or 0), 2)
+    if monto_num > saldo_anterior + 0.005:
+        raise ValueError(
+            f"El monto (${monto_num:,.2f}) no puede superar el saldo pendiente "
+            f"(${saldo_anterior:,.2f})"
+        )
+    saldo_nuevo = round(max(0.0, saldo_anterior - monto_num), 2)
+
+    cobro = CobroSaldo(
+        cliente_id=cliente.id,
+        reparto_id=reparto.id,
+        preventista_id=preventista_id,
+        sucursal_id=reparto.sucursal_id,
+        monto=monto_num,
+        medio_pago=medio,
+        saldo_anterior=saldo_anterior,
+        saldo_nuevo=saldo_nuevo,
+        descripcion=f"Cobro saldo cuenta corriente - {cliente.nombre}",
+        lat=lat,
+        lng=lng,
+        idempotency_key=clave,
+    )
+    db.add(cobro)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        existente = db.query(CobroSaldo).filter(CobroSaldo.idempotency_key == clave).first() if clave else None
+        if existente is not None:
+            reparto_ex = db.query(Reparto).filter(Reparto.id == existente.reparto_id).first()
+            cliente_ex = db.query(Cliente).filter(Cliente.id == existente.cliente_id).first()
+            if reparto_ex is not None and cliente_ex is not None:
+                return _resultado_cobro_saldo(db, existente, reparto_ex, cliente_ex, True)
+        raise ValueError("No se pudo registrar el cobro; reintentá")
+
+    cliente.saldo_cta_corriente = saldo_nuevo
+
+    # registrar_cobro comitea: persiste el cobro, el nuevo saldo y el total de
+    # la caja de la ruta en la misma transacción.
+    caja_reparto_service.registrar_cobro(db, reparto, medio, monto_num)
+    db.refresh(cobro)
+    db.refresh(cliente)
+
+    try:
+        auditoria_service.registrar(db, preventista_id or 1, "cobro_saldo_ruta", None, None, {
+            "cobro_id": cobro.id,
+            "cliente_id": cliente.id,
+            "reparto_id": reparto.id,
+            "monto": monto_num,
+            "medio_pago": medio,
+            "saldo_anterior": saldo_anterior,
+            "saldo_nuevo": saldo_nuevo,
+        })
+    except Exception as e:
+        logger.warning(f"No se pudo auditar el cobro de saldo {cobro.id}: {e}")
+
+    return _resultado_cobro_saldo(db, cobro, reparto, cliente, False)
 
 
 def _normalizar_cobros(cobros: Optional[List[dict]], medio_default: str) -> List[dict]:

@@ -41,7 +41,7 @@ Leyenda: ✅ completo · 🟡 parcial · ⏳ pendiente
 | Caja central, arqueo, denominaciones, historial | ✅ | Apertura con efectivo contado, cierre por medio, egresos externos, historial corregido con hora AR. **Cajas en la calle**: panel de cajas de ruta abiertas (Autoventa de preventistas y repartos) con fondo, cobros por medio y rendición desde la caja central (`GET /api/caja-reparto/abiertas`, `POST /api/caja-reparto/reparto/{id}/cerrar`); bloqueo del cierre central si quedan cajas de ruta sin rendir; encargado/cajero pueden operar caja y ver historial; al cerrar no se fuerza logout |
 | Stock por lotes + FEFO | ✅ | Ledger de movimientos, lotes, vencimientos; FEFO opcional para el piloto |
 | Compras y proveedores | ✅ | Recepción, pago desde caja, proveedor al vuelo, comparación de precios, PDF de reposición |
-| Clientes y cuenta corriente | ✅ | Límite de crédito, saldos, teléfono `+549`, WhatsApp, zonas/subzonas, código de cliente |
+| Clientes y cuenta corriente | ✅ | Límite de crédito, saldos, teléfono `+549`, WhatsApp, zonas/subzonas, código de cliente. **Cobrar deuda** puede registrar el ingreso en la caja central (medio de pago + `registrar_en_caja`; si la caja está cerrada solo baja la deuda) |
 | Facturación ARCA/AFIP y MercadoPago | ✅ | Facturación electrónica y QR/Smart Point; falta endurecer clave privada AFIP y ciudad MP |
 | Notificaciones y avisos Telegram | ✅ | Campana con dedup y aviso diario de stock bajo |
 | Auditoría, usuarios, permisos, licencias | ✅ | Roles base + nuevos roles mayorista; protecciones de admin y licencia vigente |
@@ -80,6 +80,7 @@ Leyenda: ✅ completo · 🟡 parcial · ⏳ pendiente
 | Grupos de bulto combinables (muchos-a-uno) en catálogo, carrito, venta, ticket/boleta y offline | ✅ (`9fd91c6a`, `f47d985a`) |
 | Shell e integración visual con el resto de la app | ✅ | En mobile sigue full-screen (`bare`); en desktop se muestra dentro del shell (sidebar + header + footer) con hero, bento (caja/catálogo/carrito), rail segmentado, grilla 3–4 columnas y barra de carrito sticky, alineado al estilo del Pipeline |
 | Catálogo visible sin cliente | ✅ | Antes de elegir cliente muestra los productos con precios de la lista general y stock (`GET /api/pedidos/catalogo` con `cliente_id` opcional), con aviso “lista general”; al tocar Agregar abre el selector de cliente. Al elegir cliente recarga con su lista y reprecía el carrito |
+| Cobro de saldos pendientes en ruta | ✅ | Con cliente con deuda, botón **Cobrar saldo** en la barra del cliente y en el carrito: monto parcial o total, medio de pago, baja `Cliente.saldo_cta_corriente`, suma a la `CajaReparto` de la ruta (se rinde contra la caja central) y queda auditado. `POST /api/autoventa/cobro-saldo` idempotente + tabla `cobros_saldo`; online (sin cola offline por ahora). En **Clientes → Cobrar deuda** se puede marcar “Registrar ingreso en caja central” con medio de pago |
 | Limitaciones conocidas | Cache offline se actualiza manualmente; si la ruta se cerró en otro dispositivo la venta queda en revisión; no hay botón para descartar venta encolada |
 
 ### 2.4 Precios y bultos

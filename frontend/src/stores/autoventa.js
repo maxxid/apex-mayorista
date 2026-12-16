@@ -952,6 +952,54 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     }
   }
 
+  // ── Cobro de saldo pendiente (cuenta corriente) en la ruta ─────────────
+  // Online: baja la deuda en el servidor y suma el cobro a la caja de la ruta.
+  async function cobrarSaldo({ monto, medio_pago = 'efectivo' }) {
+    if (!cliente.value) throw new Error('Elegí un cliente primero')
+    if (!ruta.value) throw new Error('Iniciá una ruta primero')
+    if (!online.value) throw new Error('Necesitás conexión para cobrar un saldo pendiente.')
+    const montoNum = _round2(monto)
+    if (!(montoNum > 0)) throw new Error('Ingresá un monto válido')
+    const saldo = _round2(cliente.value.saldo_cta_corriente || 0)
+    if (montoNum > saldo + 0.005) throw new Error('El monto no puede superar el saldo pendiente')
+
+    let data
+    try {
+      data = _obj(await api.post('/api/autoventa/cobro-saldo', {
+        cliente_id: cliente.value.id,
+        monto: montoNum,
+        medio_pago,
+        idempotency_key: nuevaKey(),
+        reparto_id: ruta.value.reparto_id,
+      }))
+    } catch (e) {
+      if (esErrorDeRed(e)) _marcarSinRed()
+      throw e
+    }
+
+    const nuevoSaldo = Number(
+      data?.cobro?.saldo_nuevo ?? data?.cliente?.saldo_cta_corriente ?? (saldo - montoNum)
+    )
+    if (cliente.value) {
+      cliente.value = { ...cliente.value, saldo_cta_corriente: nuevoSaldo }
+    }
+    if (data?.caja) {
+      ruta.value = { ...ruta.value, caja: data.caja }
+      await offlineSet('ruta', ruta.value)
+    }
+    try {
+      const cache = await offlineGet('clientes')
+      if (Array.isArray(cache) && cache.length && cliente.value) {
+        const idx = cache.findIndex(c => String(c.id) === String(cliente.value.id))
+        if (idx !== -1) {
+          cache[idx] = { ...cache[idx], saldo_cta_corriente: nuevoSaldo }
+          await offlineSet('clientes', cache)
+        }
+      }
+    } catch { /* el cache offline es opcional */ }
+    return data
+  }
+
   // ── Preparar modo offline ──────────────────────────────────────────────
   async function _fetchAllClientes() {
     const out = []
@@ -1215,7 +1263,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     seleccionarCliente, limpiarCliente,
     cargarCatalogo, cargarMasCatalogo, cargarCategorias, cargarMarcas, repreciar,
     cantidadDe, setCantidad, cambiar, vaciar,
-    confirmarVenta, cancelarIntento, limpiarResultado,
+    confirmarVenta, cobrarSaldo, cancelarIntento, limpiarResultado,
     ticketDe, persistirCarrito,
   }
 })

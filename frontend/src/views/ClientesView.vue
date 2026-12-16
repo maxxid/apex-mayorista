@@ -518,6 +518,39 @@
           El monto no puede superar la deuda. Podés cobrar en partes.
         </p>
 
+        <div
+          class="rounded-xl border p-3 space-y-3"
+          :class="cobroCajaAbierta
+            ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-900/10'
+            : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40'"
+        >
+          <label class="flex items-start gap-2" :class="cobroCajaAbierta ? 'cursor-pointer' : 'cursor-not-allowed'">
+            <input
+              v-model="cobroRegistrarCaja"
+              type="checkbox"
+              class="mt-0.5 accent-brand-600"
+              :disabled="!cobroCajaAbierta || cobrando"
+            />
+            <span>
+              <span class="block text-xs font-bold text-slate-800 dark:text-slate-100">Registrar ingreso en caja central</span>
+              <span class="block text-[10px] text-slate-500 dark:text-slate-400">
+                {{ cobroCajaAbierta
+                  ? 'El cobro entra al arqueo del día con el medio elegido.'
+                  : 'La caja central está cerrada: el cobro solo baja la deuda del cliente.' }}
+              </span>
+            </span>
+          </label>
+          <BaseSelect
+            v-if="cobroRegistrarCaja"
+            v-model="cobroMedio"
+            label="Medio de pago"
+            :options="MEDIOS_ABONO"
+            option-value="value"
+            option-label="label"
+            :disabled="cobrando"
+          />
+        </div>
+
         <BaseInput
           v-model="cobroNotas"
           label="Notas (opcional)"
@@ -723,6 +756,20 @@ const cobroTarget = ref(null)
 const cobroMonto = ref(0)
 const cobroNotas = ref('')
 const cobrando = ref(false)
+const cobroMedio = ref('efectivo')
+const cobroRegistrarCaja = ref(false)
+const cobroCajaAbierta = ref(false)
+
+const MEDIOS_ABONO = [
+  { value: 'efectivo', label: 'Efectivo' },
+  { value: 'transferencia', label: 'Transferencia' },
+  { value: 'debito', label: 'Débito' },
+  { value: 'credito', label: 'Crédito' },
+  { value: 'mercadopago_qr', label: 'QR MercadoPago' },
+  { value: 'mercadopago_pos', label: 'POS MercadoPago' },
+  { value: 'smartpoint', label: 'SmartPoint' },
+  { value: 'qr_interop', label: 'QR BCRA' },
+]
 
 const form = reactive({
   name: '',
@@ -1038,7 +1085,22 @@ function openCobroModal(client) {
   cobroTarget.value = client
   cobroMonto.value = 0
   cobroNotas.value = ''
+  cobroMedio.value = 'efectivo'
+  cobroRegistrarCaja.value = false
+  cobroCajaAbierta.value = false
   showCobroModal.value = true
+  cargarEstadoCajaCobro()
+}
+
+async function cargarEstadoCajaCobro() {
+  try {
+    const estado = await api.get('/api/caja/estado')
+    cobroCajaAbierta.value = !!estado?.abierta
+    cobroRegistrarCaja.value = cobroCajaAbierta.value
+  } catch {
+    cobroCajaAbierta.value = false
+    cobroRegistrarCaja.value = false
+  }
 }
 
 async function confirmarCobro() {
@@ -1055,16 +1117,18 @@ async function confirmarCobro() {
     const resp = await api.post(`/api/clientes/${cobroTarget.value.id}/abonar`, {
       monto: parseFloat(cobroMonto.value),
       notas: cobroNotas.value || null,
+      medio_pago: cobroMedio.value,
+      registrar_en_caja: cobroRegistrarCaja.value,
     })
     const updatedClient = apiToClient(resp?.data || resp)
     const idx = clients.value.findIndex(c => c.id === cobroTarget.value.id)
     if (idx !== -1) {
       clients.value[idx] = { ...clients.value[idx], ...updatedClient }
     }
-    toast.success(`Cobro registrado: ${formatCurrency(cobroMonto.value)}`)
+    toast.success(`Cobro registrado: ${formatCurrency(cobroMonto.value)}${cobroRegistrarCaja.value ? ' · ingreso en caja central' : ''}`)
     showCobroModal.value = false
   } catch (e) {
-    toast.error(e.message || 'Error al registrar el cobro')
+    toast.error(e.data?.detail || e.message || 'Error al registrar el cobro')
   } finally {
     cobrando.value = false
   }

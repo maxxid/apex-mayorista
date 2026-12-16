@@ -7,7 +7,7 @@ const props = defineProps({
   compact: { type: Boolean, default: false },
 })
 
-defineEmits(['elegir'])
+defineEmits(['elegir', 'cobrar-saldo'])
 
 const PALETA = [
   'bg-brand-100 text-brand-700 dark:bg-brand-900/50 dark:text-brand-300',
@@ -46,32 +46,44 @@ const usoCredito = computed(() => {
   </button>
 
   <!-- Con cliente -->
-  <button
-    v-else
-    type="button"
-    class="w-full flex items-center gap-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 transition-colors hover:border-brand-300 dark:hover:border-brand-700"
-    :class="compact ? 'py-1.5' : 'py-2'"
-    @click="$emit('elegir')"
-  >
-    <span
-      class="w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-sm font-bold"
-      :class="color"
-    >{{ inicial }}</span>
-    <span class="min-w-0 flex-1 text-left">
-      <span class="flex items-center gap-1.5">
-        <span class="text-sm font-bold text-slate-900 dark:text-white truncate">{{ cliente.nombre }}</span>
-        <span v-if="cliente.codigo_cliente" class="shrink-0 text-[10px] font-mono-data text-slate-400">{{ cliente.codigo_cliente }}</span>
-      </span>
-      <span class="flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400 truncate">
-        <span class="truncate">{{ cliente.zona_nombre || cliente.subzona_nombre || 'Sin zona' }}</span>
-        <span v-if="cliente.lista_precio_nombre" class="shrink-0">· {{ cliente.lista_precio_nombre }}</span>
-        <span v-if="saldo > 0 && limite > 0" class="shrink-0 font-semibold" :class="usoCredito">
-          · Saldo {{ fc(saldo) }}
+  <div v-else class="w-full flex items-stretch gap-1.5">
+    <button
+      type="button"
+      class="min-w-0 flex-1 flex items-center gap-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 transition-colors hover:border-brand-300 dark:hover:border-brand-700"
+      :class="compact ? 'py-1.5' : 'py-2'"
+      @click="$emit('elegir')"
+    >
+      <span
+        class="w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-sm font-bold"
+        :class="color"
+      >{{ inicial }}</span>
+      <span class="min-w-0 flex-1 text-left">
+        <span class="flex items-center gap-1.5">
+          <span class="text-sm font-bold text-slate-900 dark:text-white truncate">{{ cliente.nombre }}</span>
+          <span v-if="cliente.codigo_cliente" class="shrink-0 text-[10px] font-mono-data text-slate-400">{{ cliente.codigo_cliente }}</span>
+        </span>
+        <span class="flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400 truncate">
+          <span class="truncate">{{ cliente.zona_nombre || cliente.subzona_nombre || 'Sin zona' }}</span>
+          <span v-if="cliente.lista_precio_nombre" class="shrink-0">· {{ cliente.lista_precio_nombre }}</span>
+          <span v-if="saldo > 0" class="shrink-0 font-semibold" :class="usoCredito || 'text-rose-600 dark:text-rose-400'">
+            · Saldo {{ fc(saldo) }}
+          </span>
         </span>
       </span>
-    </span>
-    <span class="shrink-0 text-[11px] font-bold text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-900/30 px-2 py-1 rounded-lg">
-      Cambiar
-    </span>
-  </button>
+      <span class="shrink-0 text-[11px] font-bold text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-900/30 px-2 py-1 rounded-lg">
+        Cambiar
+      </span>
+    </button>
+    <button
+      v-if="saldo > 0"
+      type="button"
+      class="shrink-0 flex items-center gap-1 rounded-2xl bg-emerald-50 dark:bg-emerald-900/30 border border-emerald-200 dark:border-emerald-800 px-2.5 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 whitespace-nowrap"
+      :title="`Cobrar saldo pendiente ${fc(saldo)}`"
+      :aria-label="`Cobrar saldo pendiente ${fc(saldo)}`"
+      @click="$emit('cobrar-saldo')"
+    >
+      <i class="fa-solid fa-hand-holding-dollar"></i>
+      <span>{{ compact ? 'Cobrar' : 'Cobrar saldo' }}</span>
+    </button>
+  </div>
 </template>

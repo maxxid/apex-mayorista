@@ -49,6 +49,16 @@ class IniciarRutaRequest(BaseModel):
     monto_inicial: float = 0
 
 
+class CobroSaldoRequest(BaseModel):
+    cliente_id: int
+    monto: float = Field(..., gt=0)
+    medio_pago: str = "efectivo"
+    idempotency_key: Optional[str] = Field(None, max_length=64)
+    reparto_id: Optional[int] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+
+
 @router.get("/ruta", response_model=RespuestaData)
 def ruta_activa(
     db: Session = Depends(get_db),
@@ -84,6 +94,40 @@ def cerrar(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     return RespuestaData(data=resumen, message="Ruta cerrada y rendida")
+
+
+@router.post("/cobro-saldo", response_model=RespuestaData)
+def cobrar_saldo(
+    body: CobroSaldoRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES)),
+):
+    """Cobra en la ruta un saldo pendiente (cuenta corriente) del cliente."""
+    if body.reparto_id is not None:
+        reparto = db.query(Reparto).filter(Reparto.id == body.reparto_id).first()
+        if reparto is None or reparto.origen != "AUTOVENTA" or reparto.estado != "EN_RUTA":
+            raise HTTPException(
+                status_code=400,
+                detail="La ruta del cobro ya no está activa. Iniciá una ruta para cobrar el saldo.",
+            )
+        if (user.rol or "").lower() != "admin" and reparto.repartidor_id != user.id:
+            raise HTTPException(status_code=403, detail="La ruta no te pertenece")
+
+    try:
+        resultado = autoventa_service.cobrar_saldo(
+            db,
+            cliente_id=body.cliente_id,
+            monto=body.monto,
+            medio_pago=body.medio_pago,
+            preventista_id=user.id,
+            reparto_id=body.reparto_id,
+            lat=body.lat,
+            lng=body.lng,
+            idempotency_key=body.idempotency_key,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return RespuestaData(data=resultado, message="Cobro de saldo registrado")
 
 
 @router.post("", response_model=RespuestaData)

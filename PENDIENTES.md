@@ -111,6 +111,23 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Cobro de saldos pendientes en la ruta de Autoventa + Abonar con caja central — 16/12/2026
+
+Cierra el círculo de cobranza del preventista: además de vender, puede cobrar deuda de cuenta corriente de un cliente en la calle y ese dinero entra a la caja de su ruta.
+
+- **Backend:**
+  - Tabla nueva `cobros_saldo` (`CobroSaldo`, se crea con `Base.metadata.create_all`): cliente, reparto, preventista, sucursal, monto, medio, saldo anterior/nuevo, descripción, coords, `idempotency_key` única y fecha.
+  - `autoventa_service.cobrar_saldo()`: valida medio (no acepta `cta_corriente`), monto > 0 y ≤ saldo pendiente, ruta AUTOVENTA `EN_RUTA` y caja de ruta `ABIERTA`; baja `Cliente.saldo_cta_corriente`, suma el cobro a `CajaReparto` con `caja_reparto_service.registrar_cobro` (misma transacción), guarda `CobroSaldo`, audita `cobro_saldo_ruta` y es idempotente por clave (devuelve `idempotente: true`). Respuesta con `cobro`, `cliente` y `caja` actualizada.
+  - `POST /api/autoventa/cobro-saldo` (admin/preventista), valida que el `reparto_id` opcional sea del preventista (si no es admin) y que siga activo; si no se manda, usa la ruta activa.
+  - `POST /api/clientes/{id}/abonar` ampliado: campos opcionales `medio_pago` y `registrar_en_caja` (default `false`). Si se marca, valida medio y **caja central abierta** y registra `MovimientoCaja` ingreso con `referencia_tipo="abono_cliente"` (sin abrir caja rechaza sin tocar el saldo). Sin marcar, comportamiento anterior.
+- **Frontend:**
+  - `ClientBar.vue`: muestra el saldo pendiente aunque el cliente no tenga límite de crédito y agrega botón **Cobrar saldo** (también en `CartSheet`).
+  - Nuevo `CobrarSaldoSheet.vue`: deuda actual, monto editable con atajo “Cobrar todo”, queda debiendo / saldo saldado, medios (efectivo, transferencia, débito, crédito, QR/MP), aviso sin conexión y confirmación. Actualiza el saldo del cliente en el store, la caja de la ruta y el cache offline de clientes.
+  - `stores/autoventa.js`: método `cobrarSaldo()` con `idempotency_key`, guardado de la caja actualizada y actualización del cache de clientes. Solo online (no encola cobros offline).
+  - `ClientesView.vue`: modal **Cobrar deuda** consulta `/api/caja/estado`; si la caja central está abierta muestra checkbox **Registrar ingreso en caja central** (marcado por defecto) y selector de medio de pago; si está cerrada el checkbox queda deshabilitado y solo baja la deuda.
+- **Tests:** `tests/test_cobro_saldo.py` (15): cobro parcial/total, ruta activa implícita, idempotencia, montos inválidos, medio `cta_corriente` rechazado, sin ruta, rendición al cerrar la ruta junto con los cobros, endpoint y ruta ajena 403, Abonar con/sin caja y con caja cerrada. Suite completa: solo las 3 fallas preexistentes.
+- **Verificación en navegador (mobile 390 px):** con cliente de prueba y ruta de prueba, “Cobrar saldo” abrió el modal, cobró $400 por transferencia, actualizó la barra a saldo $600 y la caja de la ruta a $400, sin errores de consola ni overflow. Datos de prueba eliminados de la base (`integrity_check = ok`).
+
 ### Caja central para mayorista con preventistas: cajas en la calle, rendición y permisos — 15/12/2026
 
 Adaptación de **Arqueos y Caja** al modelo de un mayorista: caja central + cajas de ruta (preventistas en Autoventa y repartidores en Hoja de Ruta) que rinden contra la central. El preventista sigue pudiendo cobrar en mano (Autoventa no se restringió).
