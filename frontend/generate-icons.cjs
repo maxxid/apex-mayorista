@@ -1,104 +1,96 @@
+// Genera los íconos PWA de Apex Mayorista (fondo verde + letra M blanca).
+// Se ejecuta a mano con `node generate-icons.cjs`; los PNG quedan en public/icons.
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 
 const iconsDir = path.join(__dirname, 'public', 'icons');
-if (!fs.existsSync(iconsDir)) {
-  fs.mkdirSync(iconsDir, { recursive: true });
-}
+fs.mkdirSync(iconsDir, { recursive: true });
 
-// Minimal 1x1 transparent PNG (valid PNG)
-const transparent1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-
-// Create a simple colored PNG using a more complete approach
-// For a proper colored square PNG, we need to construct it properly
-// Here's a minimal 32x32 purple PNG
-function createColoredPNG(size, hexColor) {
-  // Remove # from hex
-  const hex = hexColor.replace('#', '');
-  const r = parseInt(hex.substr(0, 2), 16);
-  const g = parseInt(hex.substr(2, 2), 16);
-  const b = parseInt(hex.substr(4, 2), 16);
-  
-  // Create raw pixel data (RGBA)
-  const pixelData = Buffer.alloc(size * size * 4);
-  for (let i = 0; i < size * size; i++) {
-    pixelData[i * 4] = r;
-    pixelData[i * 4 + 1] = g;
-    pixelData[i * 4 + 2] = b;
-    pixelData[i * 4 + 3] = 255;
+function crc32(buf) {
+  const table = [];
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let j = 0; j < 8; j++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    table[i] = c;
   }
-  
-  // PNG signature
-  const signature = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
-  
-  // IHDR chunk
-  const ihdrData = Buffer.alloc(13);
-  ihdrData.writeUInt32BE(size, 0);   // width
-  ihdrData.writeUInt32BE(size, 4);   // height
-  ihdrData[8] = 8;                    // bit depth
-  ihdrData[9] = 6;                    // color type (RGBA)
-  ihdrData[10] = 0;                   // compression
-  ihdrData[11] = 0;                   // filter
-  ihdrData[12] = 0;                   // interlace
-  
-  const ihdrChunk = createChunk('IHDR', ihdrData);
-  
-  // IDAT chunk (compressed pixel data with filter bytes)
-  const zlib = require('zlib');
-  const rawData = Buffer.alloc(size * (size * 4 + 1));
-  for (let y = 0; y < size; y++) {
-    rawData[y * (size * 4 + 1)] = 0; // filter type 0 (none)
-    pixelData.copy(rawData, y * (size * 4 + 1) + 1, y * size * 4, (y + 1) * size * 4);
-  }
-  const compressed = zlib.deflateSync(rawData);
-  const idatChunk = createChunk('IDAT', compressed);
-  
-  // IEND chunk
-  const iendChunk = createChunk('IEND', Buffer.alloc(0));
-  
-  return Buffer.concat([signature, ihdrChunk, idatChunk, iendChunk]);
+  let crc = 0xFFFFFFFF;
+  for (let i = 0; i < buf.length; i++) crc = table[(crc ^ buf[i]) & 0xFF] ^ (crc >>> 8);
+  return (crc ^ 0xFFFFFFFF) >>> 0;
 }
 
 function createChunk(type, data) {
   const len = Buffer.alloc(4);
   len.writeUInt32BE(data.length, 0);
   const typeBuf = Buffer.from(type);
-  const crc = crc32(Buffer.concat([typeBuf, data]));
   const crcBuf = Buffer.alloc(4);
-  crcBuf.writeUInt32BE(crc, 0);
+  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
   return Buffer.concat([len, typeBuf, data, crcBuf]);
 }
 
-function crc32(buf) {
-  const table = [];
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let j = 0; j < 8; j++) {
-      c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
-    }
-    table[i] = c;
-  }
-  let crc = 0xFFFFFFFF;
-  for (let i = 0; i < buf.length; i++) {
-    crc = table[(crc ^ buf[i]) & 0xFF] ^ (crc >>> 8);
-  }
-  return (crc ^ 0xFFFFFFFF) >>> 0;
+function segDist(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay;
+  const len2 = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+  const x = ax + t * dx, y = ay + t * dy;
+  return Math.hypot(px - x, py - y);
 }
 
-// Generate icons
-const purple = '#6366f1';
-const dark = '#0f172a';
+const FONDO = [5, 150, 105]; // emerald-600 #059669
+const BLANCO = [255, 255, 255];
 
-const sizes = [
-  { name: 'icon-180.png', size: 180, color: purple },  // iOS apple-touch-icon
-  { name: 'icon-192.png', size: 192, color: purple },  // PWA
-  { name: 'icon-512.png', size: 512, color: purple },  // PWA splash
-];
+function colorAt(nx, ny) {
+  const grosor = 0.105;
+  const dist = Math.min(
+    segDist(nx, ny, 0.25, 0.73, 0.25, 0.27),
+    segDist(nx, ny, 0.25, 0.27, 0.50, 0.58),
+    segDist(nx, ny, 0.50, 0.58, 0.75, 0.27),
+    segDist(nx, ny, 0.75, 0.27, 0.75, 0.73),
+  );
+  return dist <= grosor / 2 ? BLANCO : FONDO;
+}
 
-for (const { name, size, color } of sizes) {
-  const png = createColoredPNG(size, color);
-  fs.writeFileSync(path.join(iconsDir, name), png);
+function createIconPNG(size) {
+  const signature = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 8; ihdr[9] = 6; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+
+  const raw = Buffer.alloc(size * (size * 4 + 1));
+  const ss = 3; // supersampling para bordes suaves
+  for (let y = 0; y < size; y++) {
+    const rowStart = y * (size * 4 + 1);
+    raw[rowStart] = 0;
+    for (let x = 0; x < size; x++) {
+      let r = 0, g = 0, b = 0;
+      for (let sy = 0; sy < ss; sy++) {
+        for (let sx = 0; sx < ss; sx++) {
+          const nx = (x + (sx + 0.5) / ss) / size;
+          const ny = (y + (sy + 0.5) / ss) / size;
+          const c = colorAt(nx, ny);
+          r += c[0]; g += c[1]; b += c[2];
+        }
+      }
+      const n = ss * ss;
+      const p = rowStart + 1 + x * 4;
+      raw[p] = Math.round(r / n);
+      raw[p + 1] = Math.round(g / n);
+      raw[p + 2] = Math.round(b / n);
+      raw[p + 3] = 255;
+    }
+  }
+  const idat = createChunk('IDAT', zlib.deflateSync(raw));
+  return Buffer.concat([
+    signature,
+    createChunk('IHDR', ihdr),
+    idat,
+    createChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+for (const [name, size] of [['icon-180.png', 180], ['icon-192.png', 192], ['icon-512.png', 512]]) {
+  fs.writeFileSync(path.join(iconsDir, name), createIconPNG(size));
   console.log(`Created ${name} (${size}x${size})`);
 }
-
-console.log('All icons created successfully!');
+console.log('Apex Mayorista icons created successfully!');

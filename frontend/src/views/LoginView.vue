@@ -23,7 +23,7 @@ onMounted(() => {
 
 const title = computed(() => {
   if (!auth.licenseChecked) return 'Cargando...'
-  if (auth.hasLicense && auth.licenseValid) return 'Ingresar a ApexERP'
+  if (auth.hasLicense && auth.licenseValid) return 'Ingresar a Apex Mayorista'
   return 'Activar Licencia'
 })
 
@@ -58,8 +58,8 @@ function copyMachineId() {
     >
       <div class="glass rounded-3xl p-8 w-full shadow-2xl shadow-brand-900/20">
         <div class="text-center mb-8">
-          <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-brand-500 to-brand-700 text-white flex items-center justify-center text-3xl mx-auto shadow-lg shadow-brand-600/30 mb-4 ring-4 ring-brand-500/10">
-            <i class="fa-solid fa-cubes-stacked"></i>
+          <div class="w-16 h-16 rounded-2xl bg-gradient-to-br from-emerald-500 to-emerald-700 text-white flex items-center justify-center text-3xl mx-auto shadow-lg shadow-emerald-600/30 mb-4 ring-4 ring-emerald-500/10">
+            <i class="fa-solid fa-truck-fast"></i>
           </div>
           <h2 class="text-2xl font-bold text-slate-900 dark:text-white font-display">
             {{ title }}
@@ -69,7 +69,7 @@ function copyMachineId() {
             Verificando licencia...
           </p>
           <p v-if="auth.licenseChecked && auth.hasLicense && auth.licenseValid" class="text-sm text-slate-500 dark:text-slate-400 mt-2">
-            Sistema comercial unificado
+            Preventa, Autoventa, reparto y caja
           </p>
           <p v-if="auth.licenseChecked && auth.hasLicense && !auth.licenseValid" class="text-sm text-red-500 mt-2 font-semibold flex items-center justify-center gap-2">
             <i class="fa-solid fa-triangle-exclamation"></i>

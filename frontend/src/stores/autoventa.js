@@ -837,7 +837,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     const descuento = descuentoBulto.value
     const total = Math.max(0, _round2(subtotal - descuento))
     const ticket = {
-      negocio_nombre: base.negocio_nombre || 'ApexERP',
+      negocio_nombre: base.negocio_nombre || 'Apex Mayorista',
       negocio_direccion: base.negocio_direccion || '',
       negocio_telefono: base.negocio_telefono || '',
       fecha: new Date().toISOString(),

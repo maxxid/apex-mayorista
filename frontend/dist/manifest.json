@@ -1,11 +1,12 @@
 {
-  "name": "ApexERP",
-  "short_name": "ApexERP",
+  "name": "Apex Mayorista",
+  "short_name": "Apex Mayorista",
   "start_url": "/app/",
+  "scope": "/app/",
   "display": "standalone",
-  "theme_color": "#6366f1",
-  "background_color": "#0f172a",
-  "description": "Sistema ERP — Punto de Venta y gestión comercial",
+  "theme_color": "#059669",
+  "background_color": "#064e3b",
+  "description": "ERP mayorista — preventa, Autoventa, reparto y caja",
   "icons": [
     {
       "src": "/app/icons/icon-192.png",
@@ -24,17 +25,24 @@
   "screenshots": [],
   "shortcuts": [
     {
-      "name": "Cobro Móvil",
-      "short_name": "Cobrar",
-      "description": "Vender desde el celular",
-      "url": "/app/cobrar",
+      "name": "Autoventa",
+      "short_name": "Autoventa",
+      "description": "Vender y cobrar en la calle",
+      "url": "/app/autoventa",
       "icons": [{ "src": "/app/icons/icon-192.png", "sizes": "192x192" }]
     },
     {
-      "name": "Control Stock",
-      "short_name": "Stock",
-      "description": "Ver stock y vencimientos",
-      "url": "/app/control-stock",
+      "name": "Pipeline de pedidos",
+      "short_name": "Pipeline",
+      "description": "Tablero de pedidos",
+      "url": "/app/pipeline",
+      "icons": [{ "src": "/app/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Arqueos y Caja",
+      "short_name": "Caja",
+      "description": "Caja central y rendiciones",
+      "url": "/app/caja",
       "icons": [{ "src": "/app/icons/icon-192.png", "sizes": "192x192" }]
     }
   ]
