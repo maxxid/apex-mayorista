@@ -1,0 +1,47 @@
+"""Contratos de impresión ESC/POS de Autoventa.
+
+No hay arnés JS, así que se verifican las invariantes críticas del generador y
+de la integración, las que rompen tickets en una impresora real.
+"""
+
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+PRINTER = RAIZ / "frontend" / "src" / "composables" / "useBluetoothPrinter.js"
+SHEET = RAIZ / "frontend" / "src" / "components" / "autoventa" / "PrinterSheet.vue"
+PREVIEW = RAIZ / "frontend" / "src" / "components" / "autoventa" / "TicketPreview.vue"
+
+
+def _texto(path):
+    return path.read_text(encoding="utf-8")
+
+
+def test_no_usa_doble_ancho_que_desborda_el_papel():
+    """GS ! 0x11 duplica el ancho y parte en dos líneas de 32/48 columnas."""
+    texto = _texto(PRINTER)
+    assert "0x11" not in texto, "volvió el modo 2x2 que desborda el ticket"
+    assert "0x1D, 0x21, on ? 0x01 : 0x00" in texto, "doble altura sin cambiar ancho"
+    assert "0x01" in texto
+
+
+def test_chunks_ble_seguros_y_pagina_cp850():
+    texto = _texto(PRINTER)
+    assert "const CHUNK_BYTES = 20" in texto, "BLE default MTU exige chunks chicos"
+    assert "0x1B, 0x74, 0x02" in texto, "sin ESC t 2 los acentos salen raros"
+    assert "0000ffe0-0000-1000-8000-00805f9b34fb" in texto, "falta servicio BLE común (HM-10)"
+    assert "PREFERRED_CHAR_UUIDS" in texto, "no prioriza características de escritura conocidas"
+
+
+def test_cola_pendiente_se_imprime_al_conectar():
+    texto = _texto(SHEET)
+    assert "flushPendientes" in texto
+    assert "await printer.connect()" in texto
+    assert "printer.printPending()" in texto
+    assert "printer.setEnabled(true)" in texto, "conectar debería dejar la impresora activa"
+
+
+def test_ticket_preview_tiene_fallback_sistema():
+    texto = _texto(PREVIEW)
+    assert "imprimirSistema" in texto, "falta impresión por diálogo del sistema para USB/red/PDF"
+    assert "window.print()" in texto or "w.print()" in texto
+    assert "emit('imprimir')" in texto, "sigue estando el botón Bluetooth"

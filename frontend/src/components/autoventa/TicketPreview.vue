@@ -81,6 +81,29 @@ const texto = computed(() => {
   center('¡Gracias por su compra!')
   return out.join('\n')
 })
+
+// Fallback para impresoras USB/red o PDF: usa el diálogo de impresión del
+// sistema con el mismo texto del ticket (no requiere Bluetooth).
+function imprimirSistema() {
+  const w = window.open('', '_blank', 'width=340,height=640')
+  if (!w) return
+  const seguro = String(texto.value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Ticket</title>
+<style>
+  @page { size: 58mm auto; margin: 2mm; }
+  body { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.25; margin: 0; padding: 4mm; white-space: pre-wrap; }
+  @media screen { body { width: 58mm; margin: 0 auto; background: #fff; color: #000; } }
+</style></head><body>${seguro}</body></html>`
+  w.document.open()
+  w.document.write(html)
+  w.document.close()
+  setTimeout(() => {
+    try { w.focus(); w.print() } catch { /* el usuario puede imprimir manualmente */ }
+  }, 250)
+}
 </script>
 
 <template>
@@ -111,18 +134,27 @@ const texto = computed(() => {
             <p class="text-center text-[10px] text-slate-400 py-2">Vista previa del ticket térmico</p>
           </div>
 
-          <div class="p-4 pt-2 pb-[calc(1rem+env(safe-area-inset-bottom))] grid grid-cols-2 gap-2">
+          <div class="p-4 pt-2 pb-[calc(1rem+env(safe-area-inset-bottom))] grid grid-cols-3 gap-2">
             <button
               type="button"
-              class="py-3 rounded-2xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-sm font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+              class="py-3 px-2 rounded-2xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-xs sm:text-sm font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
               @click="emit('close')"
             >Cerrar</button>
             <button
               type="button"
-              class="py-3 rounded-2xl bg-brand-600 text-white text-sm font-bold hover:bg-brand-700 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
+              title="Impresora térmica Bluetooth (ESC/POS)"
+              class="py-3 px-2 rounded-2xl bg-brand-600 text-white text-xs sm:text-sm font-bold hover:bg-brand-700 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
               @click="emit('imprimir')"
             >
-              <i class="fa-solid fa-print mr-1"></i> Bluetooth
+              <i class="fa-solid fa-bluetooth mr-1"></i>Bluetooth
+            </button>
+            <button
+              type="button"
+              title="Diálogo de impresión del sistema (USB, red o PDF)"
+              class="py-3 px-2 rounded-2xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-xs sm:text-sm font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+              @click="imprimirSistema"
+            >
+              <i class="fa-solid fa-print mr-1"></i>Sistema
             </button>
           </div>
         </div>

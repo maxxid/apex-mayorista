@@ -48,7 +48,7 @@ Leyenda: ✅ completo · 🟡 parcial · ⏳ pendiente
 | Recategorización con IA | ✅ | Panel, escaneo incremental y precisión medida (~85 %) |
 | Respaldos y salud | ✅ | Snapshot local cada 15 min, R2 cada hora, chequeo de integridad y alertas Telegram |
 | Reportes | 🟡 | En pantalla; falta exportación CSV/PDF |
-| Impresión de tickets | 🟡 | Preview 80/58 mm; Autoventa imprime por Bluetooth ESC/POS; falta PDF descargable y térmica en POS/Cobro |
+| Impresión de tickets | 🟡 | Preview 80/58 mm; Autoventa imprime por Bluetooth ESC/POS (58/80 mm, acentos CP850, cola de pendientes y fallback por diálogo del sistema para USB/red/PDF) y tiene impresión de prueba; falta PDF descargable y térmica en POS/Cobro |
 | Menú / navegación MVP | 🟡 | Ocultas las pestañas minoristas (Calendario, Recategorizar, Etiquetas, Precios Online y Vista Móvil: Cobro Móvil, Cargar Mercadería, Control Stock, Sectores) desde una lista central reversible; rutas conservadas. **POS de Ventas desactivado** (`POS_HABILITADO=false` en `frontend/src/config/features.js`: oculto del menú/atajos/Ajustes/paleta y `/pos` redirige a `/dashboard`) y **calculadora flotante apagada** (`CALCULADORA_HABILITADA=false`, pendiente de detalles). Código conservado para reactivar con un flag |
 | Pipeline de pedidos (Kanban) | ✅ | Vista `/pipeline` estilo CRM: columnas por estado, KPIs, filtros (todos/míos/atrasados/colgados), búsqueda, zona, drag & drop y panel de detalle. Movimientos directos validados: confirmar (con warnings de ATP/crédito), preparar, volver a confirmado y anular; `EN_RUTA`/entrega se gestionan en Repartos/Hoja de Ruta. Endpoints `GET /api/pedidos/pipeline` y `POST /api/pedidos/{id}/estado` |
 
@@ -73,7 +73,7 @@ Leyenda: ✅ completo · 🟡 parcial · ⏳ pendiente
 |---|---|
 | Backend venta directa + caja/ruta flotante + ticket config | ✅ (`9853d7a2`, `9c80d268`) |
 | Pantalla mobile-first (buscador, slider categorías, filtros/orden, stepper, carrito, pago, cierre de ruta) | ✅ (`ae7e87dc`) |
-| Impresora térmica Bluetooth 58 mm (Web Bluetooth + ESC/POS, cola, fallback) | ✅ |
+| Impresora térmica Bluetooth 58/80 mm (Web Bluetooth + ESC/POS, cola, fallback sistema) | ✅ | Chunks BLE de 20 bytes, CP850 y doble altura sin desborde; impresión de prueba; tickets pendientes se imprimen al conectar; fallback por diálogo del sistema en TicketPreview |
 | Selector de cliente siempre visible con filtro por zona | ✅ (`29ee784d`) |
 | Búsqueda y paginación server-side de clientes y catálogo | ✅ (`ccdfbb85`) |
 | Modo offline fase 1: cache IndexedDB, cola local, precios congelados, alta de cliente offline, ticket provisional, sync idempotente, `forzar_stock`, cierre de ruta bloqueado con pendientes | ✅ (`926bdba6`) |

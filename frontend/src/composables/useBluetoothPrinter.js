@@ -24,11 +24,24 @@ const SERVICE_UUIDS = [
   '000018f0-0000-1000-8000-00805f9b34fb',
   '49535343-fe7d-4ae5-8fa9-9fafd205e455',
   '0000ff00-0000-1000-8000-00805f9b34fb',
+  '0000ffe0-0000-1000-8000-00805f9b34fb',
   'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+  '0000fee7-0000-1000-8000-00805f9b34fb',
 ]
 
-const CHUNK_BYTES = 180
-const CHUNK_DELAY_MS = 25
+// Las características de escritura más comunes en impresoras ESC/POS BLE.
+const PREFERRED_CHAR_UUIDS = [
+  '00002af1',
+  '0000ff02',
+  '0000ffe1',
+  '49535343-8841-43f4-a8d4-ecbe34729bb3',
+  'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f',
+]
+
+// 20 bytes = payload seguro para el MTU por defecto de BLE (23). Con chunks
+// más grandes algunas impresoras baratas truncan o cortan la conexión.
+const CHUNK_BYTES = 20
+const CHUNK_DELAY_MS = 20
 const MAX_PENDIENTES = 50
 
 const CP850 = {
@@ -146,15 +159,18 @@ export function buildEscPos(ticket, { ancho: cols = 32, acentos: conAcentos = tr
   const center = () => push(0x1B, 0x61, 0x01)
   const left = () => push(0x1B, 0x61, 0x00)
   const bold = (on) => push(0x1B, 0x45, on ? 1 : 0)
-  const big = (on) => push(0x1D, 0x21, on ? 0x11 : 0x00)
+  // Doble altura (mantiene el ancho de columna). El modo 2x2 reduce el ancho
+  // a la mitad y hacía que las líneas de 32/48 columnas se corten en dos.
+  const tall = (on) => push(0x1D, 0x21, on ? 0x01 : 0x00)
   const line = () => text('-'.repeat(cols) + '\n')
 
   push(0x1B, 0x40) // init
+  if (conAcentos) push(0x1B, 0x74, 0x02) // ESC t 2: página de códigos CP850
 
   center()
-  bold(true); big(true)
+  bold(true); tall(true)
   text(`${(ticket.negocio_nombre || 'VENTA').toUpperCase().slice(0, cols)}\n`)
-  big(false); bold(false)
+  tall(false); bold(false)
   if (ticket.negocio_direccion) text(`${String(ticket.negocio_direccion).slice(0, cols)}\n`)
   if (ticket.negocio_telefono) text(`Tel. ${String(ticket.negocio_telefono).slice(0, cols)}\n`)
 
@@ -188,10 +204,17 @@ export function buildEscPos(ticket, { ancho: cols = 32, acentos: conAcentos = tr
   line()
   text(_padLine('Subtotal', money(ticket.subtotal), cols) + '\n')
   if (Number(ticket.descuento) > 0) text(_padLine('Descuento', `-${money(ticket.descuento)}`, cols) + '\n')
+  for (const d of ticket.descuento_detalle || []) {
+    const monto = Number(d.monto) || 0
+    if (monto <= 0) continue
+    const nombre = d.grupo_nombre || d.grupo || 'Bulto'
+    const bultos = d.bultos ? ` (${d.bultos} compl.)` : ''
+    text(_padLine(`  ${nombre}${bultos}`, `-${money(monto)}`, cols) + '\n')
+  }
 
-  center(); bold(true); big(true)
+  center(); bold(true); tall(true)
   text(_padLine('TOTAL', money(ticket.total), cols) + '\n')
-  big(false); bold(false); left()
+  tall(false); bold(false); left()
 
   const total = Number(ticket.total) || 0
   const pagaCon = Number(ticket.paga_con)
@@ -213,16 +236,24 @@ export function buildEscPos(ticket, { ancho: cols = 32, acentos: conAcentos = tr
 
 // ── Conexión / escritura ──────────────────────────────────────────────────
 async function _buscarCharacteristic(server) {
-  try {
-    const services = await server.getPrimaryServices()
-    for (const service of services) {
-      const chars = await service.getCharacteristics()
-      for (const c of chars) {
-        if (c.properties && (c.properties.write || c.properties.writeWithoutResponse)) return c
-      }
+  const candidatos = []
+  let services = []
+  try { services = await server.getPrimaryServices() } catch { /* noop */ }
+  for (const service of services) {
+    let chars = []
+    try { chars = await service.getCharacteristics() } catch { continue }
+    for (const c of chars) {
+      if (!c.properties || !(c.properties.write || c.properties.writeWithoutResponse)) continue
+      const uuid = String(c.uuid || '').toLowerCase()
+      const preferida = PREFERRED_CHAR_UUIDS.some(p => uuid.startsWith(p))
+      candidatos.push({ c, score: preferida ? 2 : 1 })
     }
-  } catch { /* noop */ }
-  throw new Error('La impresora no expone una característica de escritura')
+  }
+  if (!candidatos.length) {
+    throw new Error('La impresora no expone una característica de escritura')
+  }
+  candidatos.sort((a, b) => b.score - a.score)
+  return candidatos[0].c
 }
 
 function _onDesconectado() {
@@ -307,12 +338,19 @@ async function disconnect() {
 
 async function _escribir(bytes) {
   if (!characteristic) throw new Error('No hay impresora conectada')
+  const props = characteristic.properties || {}
+  const puedeSinResp = Boolean(props.writeWithoutResponse) && typeof characteristic.writeValueWithoutResponse === 'function'
+  const puedeConResp = Boolean(props.write) && typeof characteristic.writeValue === 'function'
+  if (!puedeSinResp && !puedeConResp) {
+    throw new Error('La impresora no permite escribir datos')
+  }
   for (let i = 0; i < bytes.length; i += CHUNK_BYTES) {
     const chunk = bytes.subarray(i, i + CHUNK_BYTES)
-    if (typeof characteristic.writeValueWithoutResponse === 'function') {
+    if (puedeSinResp) {
       try {
         await characteristic.writeValueWithoutResponse(chunk)
-      } catch {
+      } catch (e) {
+        if (!puedeConResp) throw e
         await characteristic.writeValue(chunk)
       }
     } else {

@@ -111,6 +111,21 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Impresión de Autoventa lista para impresora real (hardening) — 17/12/2026
+
+Preparación para la impresora que llega el lunes. La impresión Bluetooth ESC/POS ya existía; se corrigieron los puntos que fallan en una térmica real y se reforzó el flujo:
+
+- **Ticket ESC/POS (`useBluetoothPrinter.js`):**
+  - Se eliminó el modo 2x2 (`GS ! 0x11`) que duplicaba el ancho y partía en dos líneas las filas de 32/48 columnas (nombre del negocio y TOTAL). Ahora usa doble altura (`GS ! 0x01`), que mantiene el ancho de columna.
+  - Selección de página CP850 (`ESC t 2`) cuando “Acentos y ñ” está activo.
+  - Impresión del detalle de descuento por grupo (`descuento_detalle`: grupo, bultos, monto).
+  - **BLE:** chunks de **20 bytes** (MTU por defecto) con 20 ms de pausa; se agregaron servicios comunes (`ffe0`, `fee7`) y se priorizan características de escritura conocidas; escritura con/sin respuesta según `properties`.
+- **PrinterSheet:** al conectar queda la impresora activada para las próximas ventas; al conectar o reconectar silenciosamente imprime automáticamente los tickets pendientes de la cola. Aviso de que requiere Chrome Android + HTTPS.
+- **TicketPreview:** nuevo botón **Sistema** con fallback de impresión por diálogo del navegador (`window.print()` formateado a 58 mm) para impresoras USB/red o PDF, además del botón Bluetooth existente.
+- **Tests:** `tests/test_impresora_autoventa.py` (4) de contrato; verificación con Node de `buildEscPos` (sin 0x11, doble altura sí, CP850 sí, líneas exactas de 32 y 48 columnas). Suite completa: solo las 3 fallas preexistentes.
+- **Navegador (390 px):** la hoja de impresora abre sin errores, muestra secciones y persiste el cambio 58/80 mm.
+- **Pendiente para el lunes:** probar con la impresora física (modelo/conexión a confirmar), emparejar, imprimir prueba y una venta real; verificar acentos y ancho de papel.
+
 ### Cobro de saldos pendientes en la ruta de Autoventa + Abonar con caja central — 16/12/2026
 
 Cierra el círculo de cobranza del preventista: además de vender, puede cobrar deuda de cuenta corriente de un cliente en la calle y ese dinero entra a la caja de su ruta.

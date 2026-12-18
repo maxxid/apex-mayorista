@@ -29,16 +29,30 @@ const estadoIcono = computed(() => {
   return 'fa-circle-xmark text-slate-400'
 })
 
+async function flushPendientes() {
+  if (!printer.connected.value || !printer.pendientes.value.length) return 0
+  const resultados = await printer.printPending()
+  const ok = resultados.filter(r => r.ok).length
+  const fail = resultados.filter(r => !r.ok).length
+  if (ok) toast.success(`${ok} ticket(s) pendiente(s) impreso(s)`)
+  if (fail) toast.warning(`${fail} ticket(s) pendiente(s) no se pudieron imprimir`)
+  return ok
+}
+
 watch(() => props.open, async (abierto) => {
   if (abierto && printer.enabled.value && !printer.connected.value) {
-    await printer.reconectar()
+    const ok = await printer.reconectar()
+    if (ok) await flushPendientes()
   }
 })
 
 async function onConnect() {
   try {
     await printer.connect()
+    // Conectar desde esta hoja implica que se quiere imprimir al confirmar ventas.
+    printer.setEnabled(true)
     toast.success(`Impresora conectada: ${printer.deviceName.value}`)
+    await flushPendientes()
   } catch (e) {
     toast.error(e?.message || 'No se pudo conectar la impresora')
   }
@@ -199,8 +213,9 @@ async function onPendientes() {
             </div>
 
             <p class="text-[10px] text-slate-400 leading-relaxed">
-              Requiere Chrome en Android, Bluetooth encendido y la impresora en modo emparejamiento.
-              Si no aparece, tocá “Conectar impresora” y elegila de la lista.
+              Requiere Chrome en Android, la app abierta por HTTPS, Bluetooth encendido y la impresora
+              en modo emparejamiento. Si no aparece, tocá “Conectar impresora” y elegila de la lista.
+              Al conectar se imprimen los tickets que hayan quedado en cola.
             </p>
           </div>
         </div>
