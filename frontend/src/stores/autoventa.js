@@ -619,7 +619,8 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     const cat = await _cacheCatalogoActual()
     const mapa = new Map()
     for (const p of cat?.rows || []) {
-      if (p.categoria_id != null && !mapa.has(p.categoria_id)) {
+      if (p.categoria_id == null) continue
+      if (!mapa.has(p.categoria_id)) {
         mapa.set(p.categoria_id, {
           id: p.categoria_id,
           nombre: p.categoria_nombre || 'Otros',
@@ -627,6 +628,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
           cantidad_productos: 0,
         })
       }
+      mapa.get(p.categoria_id).cantidad_productos += 1
     }
     categorias.value = [...mapa.values()].sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)))
   }

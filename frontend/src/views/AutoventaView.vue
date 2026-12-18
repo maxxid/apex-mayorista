@@ -90,6 +90,8 @@ const rail = computed(() => {
   const items = [{ key: 'todo', label: 'Todo' }]
   if (store.habituales.length) items.push({ key: 'habituales', label: 'Habituales' })
   for (const c of store.categorias) {
+    // La tira muestra solo categorías con productos activos.
+    if (Number(c.cantidad_productos || 0) <= 0) continue
     items.push({ key: String(c.id), label: c.nombre, n: c.cantidad_productos, color: c.color })
   }
   return items

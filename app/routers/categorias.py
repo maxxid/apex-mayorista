@@ -26,7 +26,9 @@ def listar(
         .all()
     )
     for cat in categorias:
-        cat.cantidad_productos = len(cat.productos)
+        # Solo cuentan productos activos: una categoría con todos sus productos
+        # dados de baja queda vacía para los filtros de venta.
+        cat.cantidad_productos = sum(1 for p in cat.productos if p.activo)
     return RespuestaLista(
         data=categorias, total=len(categorias),
         message=f"{len(categorias)} categoría(s)"
