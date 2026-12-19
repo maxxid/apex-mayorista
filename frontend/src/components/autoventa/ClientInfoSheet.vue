@@ -2,8 +2,10 @@
 import { computed, ref, watch } from 'vue'
 import api from '@/services/api'
 import { formatCurrency as fc } from '@/composables/useUtils'
+import { useAuthStore } from '@/stores/auth'
 import ClientAddressSheet from '@/components/autoventa/ClientAddressSheet.vue'
 import ClientCuentaCorrienteSheet from '@/components/autoventa/ClientCuentaCorrienteSheet.vue'
+import ClientEditSheet from '@/components/autoventa/ClientEditSheet.vue'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -11,7 +13,9 @@ const props = defineProps({
   online: { type: Boolean, default: true },
 })
 
-const emit = defineEmits(['close', 'cobrado'])
+const emit = defineEmits(['close', 'cobrado', 'guardado'])
+
+const auth = useAuthStore()
 
 const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
 const CATEGORIAS = {
@@ -33,7 +37,10 @@ const cargando = ref(false)
 const aviso = ref('')
 const showDireccion = ref(false)
 const showCuenta = ref(false)
+const showEditar = ref(false)
+const seccionEdicion = ref('contacto')
 
+const puedeEditar = computed(() => auth.isEncargado)
 const clienteVista = computed(() => ({ ...(props.cliente || {}), ...(detalle.value || {}) }))
 const esLocal = computed(() =>
   clienteVista.value.offline === true || String(clienteVista.value.id || '').startsWith('local-')
@@ -143,6 +150,7 @@ function reiniciarFicha() {
   cargando.value = false
   showDireccion.value = false
   showCuenta.value = false
+  showEditar.value = false
   cargarDetalle()
 }
 
@@ -162,6 +170,27 @@ function onCuentaCobrada(data) {
     detalle.value = { ...(detalle.value || {}), saldo_cta_corriente: nuevo }
   }
   emit('cobrado', data)
+}
+
+function abrirEdicion(seccion) {
+  if (!puedeEditar.value) return
+  seccionEdicion.value = seccion
+  showEditar.value = true
+}
+
+function onClienteGuardado(data) {
+  if (!data || typeof data !== 'object') return
+  const { warnings, ...datos } = data
+  detalle.value = { ...(detalle.value || {}), ...datos }
+  emit('guardado', datos)
+}
+
+function onClickDireccion() {
+  if (direccion.value || mapaUrl.value) {
+    showDireccion.value = true
+    return
+  }
+  abrirEdicion('contacto')
 }
 </script>
 
@@ -207,6 +236,16 @@ function onCuentaCobrada(data) {
                 <span class="truncate">{{ zonaTexto }}</span>
               </div>
             </div>
+            <button
+              v-if="puedeEditar"
+              type="button"
+              aria-label="Editar datos del cliente"
+              title="Editar nombre y documento"
+              class="w-8 h-8 shrink-0 rounded-lg text-slate-400 hover:text-brand-600 dark:hover:text-brand-300 hover:bg-brand-50 dark:hover:bg-brand-900/30 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+              @click="abrirEdicion('basicos')"
+            >
+              <i class="fa-solid fa-pen-to-square text-[11px]"></i>
+            </button>
             <button
               type="button"
               aria-label="Cerrar información del cliente"
@@ -266,7 +305,19 @@ function onCuentaCobrada(data) {
               </button>
 
               <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3">
-                <p class="text-[9px] uppercase tracking-wider font-bold text-slate-400">Lista de precios</p>
+                <div class="flex items-start justify-between gap-1">
+                  <p class="text-[9px] uppercase tracking-wider font-bold text-slate-400">Lista de precios</p>
+                  <button
+                    v-if="puedeEditar"
+                    type="button"
+                    aria-label="Editar lista y crédito"
+                    title="Editar lista de precios y límite de crédito"
+                    class="-mt-1 -mr-1 w-6 h-6 shrink-0 rounded-lg text-slate-400 hover:text-brand-600 dark:hover:text-brand-300 hover:bg-brand-50 dark:hover:bg-brand-900/30 flex items-center justify-center transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+                    @click="abrirEdicion('cuenta')"
+                  >
+                    <i class="fa-solid fa-pen-to-square text-[10px]"></i>
+                  </button>
+                </div>
                 <p class="text-sm font-bold text-slate-900 dark:text-white leading-tight mt-1">
                   {{ clienteVista.lista_precio_nombre || 'Lista general' }}
                 </p>
@@ -277,18 +328,28 @@ function onCuentaCobrada(data) {
             </div>
 
             <!-- Contacto -->
-            <section
-              v-if="telefono || direccion || email || mapaUrl"
-              class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-2.5"
-            >
-              <h3 class="text-[10px] uppercase tracking-wider font-bold text-slate-400">Contacto</h3>
+            <section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-[10px] uppercase tracking-wider font-bold text-slate-400">Contacto</h3>
+                <button
+                  v-if="puedeEditar"
+                  type="button"
+                  aria-label="Editar contacto"
+                  title="Editar teléfono, email y dirección"
+                  class="-mr-1 w-7 h-7 shrink-0 rounded-lg text-slate-400 hover:text-brand-600 dark:hover:text-brand-300 hover:bg-brand-50 dark:hover:bg-brand-900/30 flex items-center justify-center transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+                  @click="abrirEdicion('contacto')"
+                >
+                  <i class="fa-solid fa-pen-to-square text-[11px]"></i>
+                </button>
+              </div>
 
-              <div v-if="telefono" class="flex items-center justify-between gap-2">
+              <div class="flex items-center justify-between gap-2">
                 <div class="min-w-0">
                   <p class="text-[9px] uppercase tracking-wider text-slate-400 font-semibold">Teléfono</p>
-                  <p class="text-xs font-semibold font-mono-data text-slate-800 dark:text-slate-100 truncate">{{ telefono }}</p>
+                  <p v-if="telefono" class="text-xs font-semibold font-mono-data text-slate-800 dark:text-slate-100 truncate">{{ telefono }}</p>
+                  <p v-else class="text-xs text-slate-400">Sin cargar</p>
                 </div>
-                <div class="flex items-center gap-1.5 shrink-0">
+                <div v-if="telefono" class="flex items-center gap-1.5 shrink-0">
                   <a
                     v-if="telUrl"
                     :href="telUrl"
@@ -313,30 +374,49 @@ function onCuentaCobrada(data) {
               </div>
 
               <button
-                v-if="direccion || mapaUrl"
                 type="button"
-                class="w-full flex items-center gap-2 rounded-xl -mx-1 px-1 py-1 text-left outline-none hover:bg-slate-50 dark:hover:bg-slate-800/60 focus-visible:ring-2 focus-visible:ring-brand-500/40 transition-colors"
-                :title="direccion ? 'Ver dirección, copiar o abrir en Maps' : 'Ver ubicación en el mapa'"
+                class="w-full flex items-center gap-2 rounded-xl -mx-1 px-1 py-1 text-left outline-none hover:bg-slate-50 dark:hover:bg-slate-800/60 focus-visible:ring-2 focus-visible:ring-brand-500/40 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                :disabled="!direccion && !mapaUrl && !puedeEditar"
+                :title="direccion ? 'Ver dirección, copiar o abrir en Maps' : (mapaUrl ? 'Ver ubicación en el mapa' : 'Agregar dirección')"
                 aria-label="Ver dirección del cliente"
-                @click="showDireccion = true"
+                @click="onClickDireccion"
               >
                 <i class="fa-solid fa-location-dot text-slate-400 text-[11px] shrink-0"></i>
                 <span class="min-w-0 flex-1">
                   <span class="block text-[9px] uppercase tracking-wider text-slate-400 font-semibold">Dirección</span>
-                  <span class="block text-xs text-slate-700 dark:text-slate-200 leading-snug">{{ direccion || 'Ubicación GPS cargada' }}</span>
+                  <span
+                    class="block text-xs leading-snug"
+                    :class="direccion || mapaUrl ? 'text-slate-700 dark:text-slate-200' : 'text-slate-400'"
+                  >{{ direccion || (mapaUrl ? 'Ubicación GPS cargada' : 'Sin dirección cargada') }}</span>
                 </span>
-                <i class="fa-solid fa-chevron-right text-[9px] text-slate-300 shrink-0"></i>
+                <i v-if="direccion || mapaUrl || puedeEditar" class="fa-solid fa-chevron-right text-[9px] text-slate-300 shrink-0"></i>
               </button>
 
-              <div v-if="email" class="flex items-start gap-2">
+              <div class="flex items-start gap-2">
                 <i class="fa-solid fa-envelope text-slate-400 text-[11px] mt-0.5"></i>
-                <p class="text-xs text-slate-700 dark:text-slate-200 break-all">{{ email }}</p>
+                <div class="min-w-0">
+                  <p class="text-[9px] uppercase tracking-wider text-slate-400 font-semibold">Email</p>
+                  <p v-if="email" class="text-xs text-slate-700 dark:text-slate-200 break-all">{{ email }}</p>
+                  <p v-else class="text-xs text-slate-400">Sin cargar</p>
+                </div>
               </div>
             </section>
 
             <!-- Visita y datos -->
             <section class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-2.5">
-              <h3 class="text-[10px] uppercase tracking-wider font-bold text-slate-400">Visita y datos</h3>
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="text-[10px] uppercase tracking-wider font-bold text-slate-400">Visita y datos</h3>
+                <button
+                  v-if="puedeEditar"
+                  type="button"
+                  aria-label="Editar visita y datos"
+                  title="Editar zona, frecuencia, categoría y notas"
+                  class="-mr-1 w-7 h-7 shrink-0 rounded-lg text-slate-400 hover:text-brand-600 dark:hover:text-brand-300 hover:bg-brand-50 dark:hover:bg-brand-900/30 flex items-center justify-center transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+                  @click="abrirEdicion('visita')"
+                >
+                  <i class="fa-solid fa-pen-to-square text-[11px]"></i>
+                </button>
+              </div>
 
               <div class="grid grid-cols-2 gap-x-3 gap-y-2.5">
                 <div class="min-w-0">
@@ -380,6 +460,7 @@ function onCuentaCobrada(data) {
               >
                 <i class="fa-solid fa-note-sticky mr-1"></i>{{ notas }}
               </div>
+              <p v-else class="text-[11px] text-slate-400">Sin notas cargadas.</p>
 
             </section>
           </div>
@@ -401,7 +482,9 @@ function onCuentaCobrada(data) {
   <ClientAddressSheet
     :open="showDireccion"
     :cliente="clienteVista"
+    :puede-editar="puedeEditar"
     @close="showDireccion = false"
+    @edit="abrirEdicion('contacto')"
   />
 
   <ClientCuentaCorrienteSheet
@@ -410,5 +493,14 @@ function onCuentaCobrada(data) {
     :online="online"
     @close="showCuenta = false"
     @cobrado="onCuentaCobrada"
+  />
+
+  <ClientEditSheet
+    :open="showEditar"
+    :cliente="clienteVista"
+    :seccion="seccionEdicion"
+    :online="online"
+    @close="showEditar = false"
+    @guardado="onClienteGuardado"
   />
 </template>

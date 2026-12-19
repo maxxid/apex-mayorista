@@ -111,6 +111,14 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Autoventa: botones de edición por sección en la ficha del cliente + fila Dirección siempre visible — 19/12/2026
+
+- **Fila Dirección siempre visible:** antes se ocultaba si el cliente no tenía `direccion` ni coordenadas (`v-if`); ahora la sección Contacto se muestra siempre con “Sin cargar” / “Sin dirección cargada”. Si no hay dirección, tocar la fila abre directamente la edición de contacto para agregarla.
+- **Botones de edición (lápiz):** visibles para admin/encargado en cada segmento de la ficha: datos del cliente (nombre/documento), contacto (teléfono/email/dirección), visita y datos (zona/subzona, día, frecuencia, categoría, orden, notas) y lista/crédito (límite y lista de precios). También lápiz en el submodal de Dirección.
+- **Nuevo `ClientEditSheet.vue`:** submodal de edición por sección (z-index sobre ficha/dirección/cuenta), con formulario precargado, validación básica, estado offline/sin conexión, guardado vía `PUT /api/clientes/{id}`, avisos y actualización inmediata de la ficha.
+- **Sincronización:** al guardar se actualiza la ficha, la barra del cliente seleccionado (store), la fila del picker (`ultimaEdicion`) y los catálogos de zona/subzona/lista. Se respetan los permisos del backend (solo admin/encargado ven los lápices).
+- **Tests:** contrato ampliado en `tests/test_autoventa_info_cliente.py`; verificado en navegador desktop y mobile (agregar dirección a cliente vacío, editar visita/notas/crédito/nombre, sincronización del picker, sin errores ni desbordes). Build OK.
+
 ### Autoventa: submodal de dirección y cuenta corriente con desglose de deuda — 19/12/2026
 
 - **Submodal de dirección (`ClientAddressSheet.vue`):** al tocar la fila de dirección en la ficha del cliente se abre un sheet con la dirección completa (o “Sin dirección cargada”), coordenadas GPS si existen, botón **Copiar dirección** (Clipboard API con fallback `execCommand`, feedback “¡Copiada!”) y botón **Abrir en Maps** (Google Maps por coordenadas o por dirección). z-index sobre la ficha, mobile bottom sheet / desktop card.

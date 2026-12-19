@@ -44,6 +44,7 @@ const showCliente = ref(false)
 const showClienteInfo = ref(false)
 const clienteInfo = ref(null)
 const ultimoCobroCliente = ref(null)
+const ultimaEdicionCliente = ref(null)
 const showCarrito = ref(false)
 const showImpresora = ref(false)
 const showTicket = ref(false)
@@ -269,6 +270,20 @@ function onInfoClienteCobrado(data) {
       ts: Date.now(),
     }
   }
+}
+
+function onInfoClienteGuardado(data) {
+  if (!data || typeof data !== 'object') return
+  const { warnings, ts, ...datos } = data
+  const id = datos.id ?? clienteInfo.value?.id
+  if (id == null) return
+  if (clienteInfo.value && String(clienteInfo.value.id) === String(id)) {
+    clienteInfo.value = { ...clienteInfo.value, ...datos, id }
+  }
+  if (store.cliente && String(store.cliente.id) === String(id)) {
+    store.cliente = { ...store.cliente, ...datos, id }
+  }
+  ultimaEdicionCliente.value = { ...datos, id, ts: Date.now() }
 }
 
 function abrirCobroSaldo() {
@@ -914,6 +929,7 @@ function cerrarSesionMenu() {
       :open="showCliente"
       :online="store.online"
       :ultimo-cobro="ultimoCobroCliente"
+      :ultima-edicion="ultimaEdicionCliente"
       @close="showCliente = false"
       @seleccionar="onSeleccionarCliente"
       @info="abrirInfoCliente"
@@ -925,6 +941,7 @@ function cerrarSesionMenu() {
       :online="store.online"
       @close="showClienteInfo = false"
       @cobrado="onInfoClienteCobrado"
+      @guardado="onInfoClienteGuardado"
     />
 
     <FilterSortSheet :open="showFiltros" @close="cerrarFiltros" />

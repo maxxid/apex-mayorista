@@ -33,7 +33,7 @@ def test_picker_avatar_abre_info_sin_seleccionar_el_cliente():
 
 def test_client_info_sheet_muestra_datos_y_actualiza_online():
     t = _texto(COMPONENTES / "ClientInfoSheet.vue")
-    assert "defineEmits(['close', 'cobrado'])" in t
+    assert "defineEmits(['close', 'cobrado', 'guardado'])" in t
     assert "api.get(`/api/clientes/${id}`)" in t
     assert "saldo_cta_corriente" in t
     assert "limite_credito" in t
@@ -55,10 +55,12 @@ def test_direccion_abre_submodal_con_copiar_y_maps():
     addr = _texto(COMPONENTES / "ClientAddressSheet.vue")
     assert "import ClientAddressSheet from '@/components/autoventa/ClientAddressSheet.vue'" in info
     assert "const showDireccion = ref(false)" in info
-    assert '@click="showDireccion = true"' in info
+    assert "function onClickDireccion()" in info
+    assert "showDireccion.value = true" in info
+    assert '@click="onClickDireccion"' in info
     assert "<ClientAddressSheet" in info
     assert ':open="showDireccion"' in info
-    assert "defineEmits(['close'])" in addr
+    assert "defineEmits(['close', 'edit'])" in addr
     assert "navigator.clipboard?.writeText" in addr
     assert "document.execCommand('copy')" in addr
     assert "https://www.google.com/maps/search/?api=1&query=" in addr
@@ -101,6 +103,43 @@ def test_autoventa_actualiza_saldo_tras_cobro_en_info_y_picker():
     assert "saldo_cta_corriente: Number(cobro.saldo_cta_corriente ?? cobro.saldo ?? 0)" in picker
     assert "clienteId = null, saldoActual = null" in store
     assert "cliente_id: objetivoId" in store
+
+
+def test_fila_direccion_siempre_visible_y_botones_edicion():
+    info = _texto(COMPONENTES / "ClientInfoSheet.vue")
+    edit = _texto(COMPONENTES / "ClientEditSheet.vue")
+    # La fila de dirección ya no se oculta cuando el cliente no tiene dirección.
+    assert "Sin dirección cargada" in info
+    assert '@click="onClickDireccion"' in info
+    assert "puedeEditar" in info
+    assert 'aria-label="Editar datos del cliente"' in info
+    assert 'aria-label="Editar contacto"' in info
+    assert 'aria-label="Editar visita y datos"' in info
+    assert 'aria-label="Editar lista y crédito"' in info
+    assert "import ClientEditSheet from '@/components/autoventa/ClientEditSheet.vue'" in info
+    assert '<ClientEditSheet' in info
+    assert '@guardado="onClienteGuardado"' in info
+    assert "api.put(`/api/clientes/${id}`, payload)" in edit
+    assert "seccion === 'contacto'" in edit
+    assert "seccion === 'visita'" in edit
+    assert "seccion === 'basicos'" in edit
+    assert "Lista y crédito" in edit
+    assert "v-else" in edit
+    assert "form.direccion" in edit
+    assert "Guardar cambios" in edit
+    assert "soloLectura" in edit
+
+
+def test_edicion_cliente_actualiza_barra_y_picker():
+    vista = _texto(VISTA)
+    picker = _texto(COMPONENTES / "ClientPickerSheet.vue")
+    assert "function onInfoClienteGuardado(data)" in vista
+    assert "store.cliente = { ...store.cliente, ...datos, id }" in vista
+    assert 'ultimaEdicionCliente.value = { ...datos, id, ts: Date.now() }' in vista
+    assert ':ultima-edicion="ultimaEdicionCliente"' in vista
+    assert '@guardado="onInfoClienteGuardado"' in vista
+    assert "ultimaEdicion: { type: Object, default: null }" in picker
+    assert "watch(() => props.ultimaEdicion" in picker
 
 
 def test_autoventa_view_conecta_bar_picker_carrito_y_sheet():

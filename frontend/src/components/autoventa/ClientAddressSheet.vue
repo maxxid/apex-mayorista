@@ -4,9 +4,10 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 const props = defineProps({
   open: { type: Boolean, default: false },
   cliente: { type: Object, default: null },
+  puedeEditar: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'edit'])
 
 const copiado = ref(false)
 let copiarTimer = null
@@ -100,6 +101,16 @@ onUnmounted(() => clearTimeout(copiarTimer))
               <h2 class="font-display font-bold text-base text-slate-900 dark:text-white">Dirección</h2>
               <p class="text-[10px] text-slate-500 dark:text-slate-400 truncate">{{ nombre }}</p>
             </div>
+            <button
+              v-if="puedeEditar"
+              type="button"
+              aria-label="Editar dirección del cliente"
+              title="Editar dirección"
+              class="w-8 h-8 shrink-0 rounded-lg text-slate-400 hover:text-brand-600 dark:hover:text-brand-300 hover:bg-brand-50 dark:hover:bg-brand-900/30 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+              @click="emit('edit')"
+            >
+              <i class="fa-solid fa-pen-to-square text-[11px]"></i>
+            </button>
             <button
               type="button"
               aria-label="Cerrar dirección"

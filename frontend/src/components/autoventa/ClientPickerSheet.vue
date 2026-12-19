@@ -10,6 +10,7 @@ const props = defineProps({
   open: { type: Boolean, default: false },
   online: { type: Boolean, default: true },
   ultimoCobro: { type: Object, default: null },
+  ultimaEdicion: { type: Object, default: null },
 })
 
 const emit = defineEmits(['close', 'seleccionar', 'info'])
@@ -165,6 +166,15 @@ watch(() => props.ultimoCobro, (cobro) => {
       ...clientes.value[idx],
       saldo_cta_corriente: Number(cobro.saldo_cta_corriente ?? cobro.saldo ?? 0),
     }
+  }
+})
+
+watch(() => props.ultimaEdicion, (cambio) => {
+  if (!cambio?.id) return
+  const idx = clientes.value.findIndex(c => String(c.id) === String(cambio.id))
+  if (idx !== -1) {
+    const { warnings, ts, ...datos } = cambio
+    clientes.value[idx] = { ...clientes.value[idx], ...datos }
   }
 })
 
