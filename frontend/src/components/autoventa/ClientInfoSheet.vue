@@ -6,6 +6,7 @@ import { useAuthStore } from '@/stores/auth'
 import ClientAddressSheet from '@/components/autoventa/ClientAddressSheet.vue'
 import ClientCuentaCorrienteSheet from '@/components/autoventa/ClientCuentaCorrienteSheet.vue'
 import ClientEditSheet from '@/components/autoventa/ClientEditSheet.vue'
+import ClientHistorySheet from '@/components/autoventa/ClientHistorySheet.vue'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -38,6 +39,7 @@ const aviso = ref('')
 const showDireccion = ref(false)
 const showCuenta = ref(false)
 const showEditar = ref(false)
+const showHistorial = ref(false)
 const seccionEdicion = ref('contacto')
 
 const puedeEditar = computed(() => auth.isEncargado)
@@ -151,6 +153,7 @@ function reiniciarFicha() {
   showDireccion.value = false
   showCuenta.value = false
   showEditar.value = false
+  showHistorial.value = false
   cargarDetalle()
 }
 
@@ -465,10 +468,19 @@ function onClickDireccion() {
             </section>
           </div>
 
-          <footer class="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3">
+          <footer class="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3 flex gap-2">
             <button
               type="button"
-              class="w-full py-2.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-bold hover:bg-slate-800 dark:hover:bg-white transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+              aria-label="Ver historial de pedidos del cliente"
+              class="flex-1 py-2.5 rounded-xl bg-brand-600 text-white text-xs font-bold hover:bg-brand-700 active:bg-brand-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 flex items-center justify-center gap-1.5"
+              @click="showHistorial = true"
+            >
+              <i class="fa-solid fa-clock-rotate-left"></i>
+              Historial
+            </button>
+            <button
+              type="button"
+              class="flex-1 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-bold hover:bg-slate-800 dark:hover:bg-white transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
               @click="emit('close')"
             >
               Cerrar
@@ -502,5 +514,12 @@ function onClickDireccion() {
     :online="online"
     @close="showEditar = false"
     @guardado="onClienteGuardado"
+  />
+
+  <ClientHistorySheet
+    :open="showHistorial"
+    :cliente="clienteVista"
+    :online="online"
+    @close="showHistorial = false"
   />
 </template>

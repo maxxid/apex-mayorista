@@ -111,6 +111,16 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Autoventa: botón Historial en la ficha del cliente con pedidos, fechas, cantidades e importes — 19/12/2026
+
+- **Botón Historial:** agregado al pie de la ficha del cliente (junto a Cerrar). Abre `ClientHistorySheet.vue` (z-index sobre la ficha, bottom sheet en mobile / card en desktop).
+- **Resumen:** pedidos no anulados, importe total, ticket promedio y fecha del último pedido.
+- **Más pedidos:** top 5 productos por cantidad de pedidos e importe facturado.
+- **Lista de pedidos:** número, estado con badge (Entregado/Confirmado/Preparado/En ruta/Reprogramado/Rechazado/Anulado), fecha de pedido y entrega, origen, condición de pago, cantidad de ítems e importe total. Cada pedido se expande para ver sus productos, cantidades con unidad, precio unitario, subtotales, bonificados, descuentos y total.
+- **Backend:** nuevo `cliente_historial_service.historial_cliente` y endpoint `GET /api/clientes/{cliente_id}/historial?limite=50` (excluye borradores; incluye anulados en la lista pero no en el resumen; 404 si el cliente no existe).
+- **Offline/local:** muestra aviso claro en lugar de intentar cargar el historial. Estado vacío “Sin pedidos registrados.”
+- **Tests:** `tests/test_cliente_historial.py` (resumen, top productos, límite/hay_mas, endpoint/404) y contrato en `tests/test_autoventa_info_cliente.py`. Verificado en navegador PC y mobile sin errores ni desbordes. Build OK.
+
 ### Autoventa: botones de edición por sección en la ficha del cliente + fila Dirección siempre visible — 19/12/2026
 
 - **Fila Dirección siempre visible:** antes se ocultaba si el cliente no tenía `direccion` ni coordenadas (`v-if`); ahora la sección Contacto se muestra siempre con “Sin cargar” / “Sin dirección cargada”. Si no hay dirección, tocar la fila abre directamente la edición de contacto para agregarla.

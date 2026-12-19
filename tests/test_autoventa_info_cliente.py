@@ -142,6 +142,34 @@ def test_edicion_cliente_actualiza_barra_y_picker():
     assert "watch(() => props.ultimaEdicion" in picker
 
 
+def test_boton_historial_abre_modal_con_pedidos_resumen_y_detalles():
+    info = _texto(COMPONENTES / "ClientInfoSheet.vue")
+    hist = _texto(COMPONENTES / "ClientHistorySheet.vue")
+    assert "import ClientHistorySheet from '@/components/autoventa/ClientHistorySheet.vue'" in info
+    assert "const showHistorial = ref(false)" in info
+    assert '@click="showHistorial = true"' in info
+    assert 'aria-label="Ver historial de pedidos del cliente"' in info
+    assert "Historial" in info
+    assert "<ClientHistorySheet" in info
+    assert ':open="showHistorial"' in info
+    assert '@close="showHistorial = false"' in info
+    assert "defineEmits(['close'])" in hist
+    assert "api.get(`/api/clientes/${id}/historial`, { limite: 50 })" in hist
+    assert "resumen.importe_total" in hist
+    assert "resumen.ticket_promedio" in hist
+    assert "resumen.ultimo_pedido" in hist
+    assert "top_productos" in hist
+    assert "Más pedidos" in hist
+    assert "Pedidos" in hist
+    assert "it.producto_nombre" in hist
+    assert "it.unidad_pedido === 'bulto'" in hist
+    assert "fc(p.total)" in hist
+    assert "Sin pedidos registrados." in hist
+    assert "togglePedido(p.id)" in hist
+    assert "Number(p.descuento) > 0" in hist
+    assert "Number(p.descuento) > 301" not in hist
+
+
 def test_autoventa_view_conecta_bar_picker_carrito_y_sheet():
     t = _texto(VISTA)
     assert "import ClientInfoSheet from '@/components/autoventa/ClientInfoSheet.vue'" in t

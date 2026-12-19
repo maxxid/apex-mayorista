@@ -17,7 +17,7 @@ from app.models.zona import Zona
 from app.schemas.common import RespuestaData, RespuestaLista
 from app.auth.dependencies import get_current_user, require_role
 from app.models.usuario import Usuario
-from app.services import auditoria_service, caja_service, cuenta_corriente_service, precio_service, stock_service, telefono_service, wa_service
+from app.services import auditoria_service, caja_service, cliente_historial_service, cuenta_corriente_service, precio_service, stock_service, telefono_service, wa_service
 
 router = APIRouter(prefix="/api/clientes", tags=["Clientes"])
 
@@ -437,6 +437,23 @@ def cuenta_corriente(
     return RespuestaData(
         data=cuenta_corriente_service.desglose_deuda(db, cliente),
         message="Cuenta corriente del cliente",
+    )
+
+
+@router.get("/{cliente_id}/historial", response_model=RespuestaData)
+def historial_cliente(
+    cliente_id: int,
+    limite: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_current_user),
+):
+    """Historial de pedidos del cliente con fecha, ítems, cantidades e importes."""
+    cliente = db.query(Cliente).filter(Cliente.id == cliente_id).first()
+    if not cliente:
+        raise HTTPException(status_code=404, detail="Cliente no encontrado")
+    return RespuestaData(
+        data=cliente_historial_service.historial_cliente(db, cliente, limite=limite),
+        message="Historial del cliente",
     )
 
 
