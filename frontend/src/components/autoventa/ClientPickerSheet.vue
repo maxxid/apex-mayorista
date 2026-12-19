@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, watch, nextTick } from 'vue'
 import api from '@/services/api'
+import { useScrollLock } from '@/composables/useScrollLock'
 import { useAuthStore } from '@/stores/auth'
 import { useAutoventaStore } from '@/stores/autoventa'
 import { useToastStore } from '@/stores/toasts'
@@ -18,6 +19,7 @@ const emit = defineEmits(['close', 'seleccionar', 'info'])
 const auth = useAuthStore()
 const store = useAutoventaStore()
 const toast = useToastStore()
+useScrollLock(() => props.open)
 
 const CATEGORIAS = [
   { value: 'kiosco', label: 'Kiosco' },
@@ -307,7 +309,7 @@ async function guardar() {
           </div>
 
           <!-- Lista -->
-          <div class="flex-1 overflow-y-auto px-3 pb-4 space-y-1.5" @scroll.passive="onListaScroll">
+          <div class="flex-1 overflow-y-auto overscroll-contain px-3 pb-4 space-y-1.5" @scroll.passive="onListaScroll">
             <div v-if="cargando" class="space-y-1.5">
               <div v-for="i in 6" :key="i" class="h-12 rounded-xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse"></div>
             </div>

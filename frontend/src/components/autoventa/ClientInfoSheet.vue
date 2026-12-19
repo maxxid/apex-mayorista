@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import api from '@/services/api'
+import { useScrollLock } from '@/composables/useScrollLock'
 import { formatCurrency as fc } from '@/composables/useUtils'
 import { useAuthStore } from '@/stores/auth'
 import ClientAddressSheet from '@/components/autoventa/ClientAddressSheet.vue'
@@ -17,6 +18,7 @@ const props = defineProps({
 const emit = defineEmits(['close', 'cobrado', 'guardado'])
 
 const auth = useAuthStore()
+useScrollLock(() => props.open)
 
 const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
 const CATEGORIAS = {
@@ -259,7 +261,7 @@ function onClickDireccion() {
             </button>
           </header>
 
-          <div class="p-3 sm:p-4 space-y-3 overflow-y-auto flex-1">
+          <div class="p-3 sm:p-4 space-y-3 overflow-y-auto overscroll-contain flex-1">
             <p v-if="cargando" class="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
               <i class="fa-solid fa-circle-notch animate-spin mr-1"></i>Actualizando datos del cliente…
             </p>

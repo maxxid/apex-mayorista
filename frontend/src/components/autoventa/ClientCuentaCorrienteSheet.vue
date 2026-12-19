@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import api from '@/services/api'
+import { useScrollLock } from '@/composables/useScrollLock'
 import { useAutoventaStore } from '@/stores/autoventa'
 import { useToastStore } from '@/stores/toasts'
 import { formatCurrency as fc } from '@/composables/useUtils'
@@ -15,6 +16,7 @@ const emit = defineEmits(['close', 'cobrado'])
 
 const store = useAutoventaStore()
 const toast = useToastStore()
+useScrollLock(() => props.open)
 
 const MEDIOS = [
   { key: 'efectivo', label: 'Efectivo', icon: 'fa-money-bill' },
@@ -223,7 +225,7 @@ async function confirmarCobro() {
             </button>
           </header>
 
-          <div class="p-3 sm:p-4 space-y-3 overflow-y-auto flex-1">
+          <div class="p-3 sm:p-4 space-y-3 overflow-y-auto overscroll-contain flex-1">
             <p
               v-if="aviso"
               class="rounded-xl bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 px-3 py-2 text-[11px] font-semibold text-amber-700 dark:text-amber-300"

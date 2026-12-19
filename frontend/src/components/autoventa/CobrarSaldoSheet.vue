@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useAutoventaStore } from '@/stores/autoventa'
+import { useScrollLock } from '@/composables/useScrollLock'
 import { useToastStore } from '@/stores/toasts'
 import { formatCurrency as fc } from '@/composables/useUtils'
 
@@ -13,6 +14,7 @@ const emit = defineEmits(['close', 'cobrado'])
 
 const store = useAutoventaStore()
 const toast = useToastStore()
+useScrollLock(() => props.open)
 
 const MEDIOS = [
   { key: 'efectivo', label: 'Efectivo', icon: 'fa-money-bill' },
@@ -91,7 +93,7 @@ async function confirmar() {
             ><i class="fa-solid fa-xmark"></i></button>
           </div>
 
-          <div class="px-4 pb-4 space-y-3 overflow-y-auto">
+          <div class="px-4 pb-4 space-y-3 overflow-y-auto overscroll-contain">
             <div class="flex items-center gap-2.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-2.5">
               <span class="w-9 h-9 shrink-0 rounded-full bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300 flex items-center justify-center text-sm font-bold">
                 {{ inicial }}

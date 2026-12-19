@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useAutoventaStore } from '@/stores/autoventa'
+import { useScrollLock } from '@/composables/useScrollLock'
 import { formatCurrency as fc } from '@/composables/useUtils'
 import QuantityStepper from '@/components/autoventa/QuantityStepper.vue'
 import ClientBar from '@/components/autoventa/ClientBar.vue'
@@ -13,6 +14,7 @@ const props = defineProps({
 const emit = defineEmits(['close', 'confirmar', 'elegir-cliente', 'cobrar-saldo', 'info-cliente'])
 
 const store = useAutoventaStore()
+useScrollLock(() => props.open)
 
 const MEDIOS = [
   { key: 'efectivo', label: 'Efectivo', icon: 'fa-money-bill', condicion: 'CONTRA_ENTREGA' },
@@ -174,7 +176,7 @@ function confirmar() {
         </div>
 
         <!-- Contenido -->
-        <div class="flex-1 overflow-y-auto max-w-md mx-auto w-full">
+        <div class="flex-1 overflow-y-auto overscroll-contain max-w-md mx-auto w-full">
           <!-- Líneas -->
           <div class="p-3 space-y-2">
             <p v-if="!store.carrito.length" class="text-center text-xs text-slate-400 py-10">

@@ -111,6 +111,12 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Autoventa: bloquear scroll del fondo al abrir ficha del cliente y sheets — 19/12/2026
+
+- **Bug:** al hacer swipe con la ficha del cliente abierta en mobile, el fondo seguía scrolleando porque los sheets de Autoventa no bloqueaban el scroll de la página.
+- **Solución:** nuevo composable `frontend/src/composables/useScrollLock.js` con contador de bloqueos (soporta submodales apilados) que bloquea `html`/`body` (overflow hidden + overscroll-behavior none), bloquea los contenedores scrolleables del shell (`#app .overflow-y-auto` / `overflow-auto`) y restaura estilos/scroll al cerrar. Se aplicó a ficha, dirección, cuenta corriente, edición, historial, picker, carrito y cobro de saldo. Además las áreas scrolleables de los sheets usan `overscroll-contain` para evitar scroll chaining.
+- **Verificación:** con Chrome mobile emulado (390×600) un swipe en el fondo movió la página (0 → 310), y con la ficha abierta el `scrollY` quedó fijo en 310; al abrir/cerrar el submodal de dirección el bloqueo siguió activo y se liberó recién al cerrar la ficha (`overflow` volvió a `visible`). Sin errores de consola. Test `tests/test_scroll_lock_autoventa.py`. Build OK.
+
 ### Autoventa: botón Historial en la ficha del cliente con pedidos, fechas, cantidades e importes — 19/12/2026
 
 - **Botón Historial:** agregado al pie de la ficha del cliente (junto a Cerrar). Abre `ClientHistorySheet.vue` (z-index sobre la ficha, bottom sheet en mobile / card en desktop).

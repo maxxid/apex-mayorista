@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onUnmounted, ref, watch } from 'vue'
+import { useScrollLock } from '@/composables/useScrollLock'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -8,6 +9,7 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close', 'edit'])
+useScrollLock(() => props.open)
 
 const copiado = ref(false)
 let copiarTimer = null
@@ -121,7 +123,7 @@ onUnmounted(() => clearTimeout(copiarTimer))
             </button>
           </header>
 
-          <div class="p-4 space-y-3 overflow-y-auto">
+          <div class="p-4 space-y-3 overflow-y-auto overscroll-contain">
             <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3.5">
               <p class="text-[9px] uppercase tracking-wider font-bold text-slate-400">Dirección cargada</p>
               <p v-if="direccion" class="text-sm font-semibold text-slate-900 dark:text-white leading-snug mt-1 break-words">

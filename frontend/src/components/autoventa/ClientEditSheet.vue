@@ -1,6 +1,7 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import api from '@/services/api'
+import { useScrollLock } from '@/composables/useScrollLock'
 import { useToastStore } from '@/stores/toasts'
 
 const props = defineProps({
@@ -13,6 +14,7 @@ const props = defineProps({
 const emit = defineEmits(['close', 'guardado'])
 
 const toast = useToastStore()
+useScrollLock(() => props.open)
 
 const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
 const TIPOS_DOCUMENTO = ['DNI', 'CUIT', 'CUIL', 'Pasaporte']
@@ -267,7 +269,7 @@ async function guardar() {
             </button>
           </header>
 
-          <div class="p-4 space-y-3 overflow-y-auto flex-1">
+          <div class="p-4 space-y-3 overflow-y-auto overscroll-contain flex-1">
             <p
               v-if="soloLectura"
               class="rounded-xl bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 px-3 py-2 text-[11px] font-semibold text-amber-700 dark:text-amber-300"
