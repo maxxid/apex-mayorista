@@ -310,6 +310,13 @@ def _migrate_new_columns():
             conn.execute(sa.text("ALTER TABLE productos ADD COLUMN es_recarga BOOLEAN NOT NULL DEFAULT 0"))
             conn.execute(sa.text("CREATE INDEX IF NOT EXISTS ix_productos_es_recarga ON productos (es_recarga)"))
             conn.commit()
+        # Tipos de venta: por defecto ambos habilitados (comportamiento previo).
+        if "venta_unidad" not in existentes_prod:
+            conn.execute(sa.text("ALTER TABLE productos ADD COLUMN venta_unidad BOOLEAN NOT NULL DEFAULT 1"))
+            conn.commit()
+        if "venta_bulto" not in existentes_prod:
+            conn.execute(sa.text("ALTER TABLE productos ADD COLUMN venta_bulto BOOLEAN NOT NULL DEFAULT 1"))
+            conn.commit()
         if "grupo_etiqueta" not in existentes_prod:
             conn.execute(sa.text("ALTER TABLE productos ADD COLUMN grupo_etiqueta VARCHAR(100)"))
             conn.execute(sa.text("CREATE INDEX IF NOT EXISTS ix_productos_grupo_etiqueta ON productos (grupo_etiqueta)"))

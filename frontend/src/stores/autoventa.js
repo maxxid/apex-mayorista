@@ -705,7 +705,19 @@ export const useAutoventaStore = defineStore('autoventa', () => {
       if (!p) continue
       let unidad = linea.unidad
       let cantidad = linea.cantidad
-      if (p.grupo_bulto_id && unidad === 'bulto') {
+      const vendeUnidad = p.venta_unidad !== false
+      const vendeBulto = p.venta_bulto !== false
+      if (unidad === 'bulto' && !vendeBulto) {
+        if (!vendeUnidad) continue
+        cantidad = (Number(cantidad) || 0) * (Number(p.unidades_por_bulto) || 1)
+        unidad = 'unidad'
+      } else if (unidad === 'unidad' && !vendeUnidad) {
+        if (!vendeBulto) continue
+        const factor = Number(p.unidades_por_bulto) || 1
+        cantidad = factor > 0 ? (Number(cantidad) || 0) / factor : 0
+        unidad = 'bulto'
+      }
+      if (p.grupo_bulto_id && vendeBulto && unidad === 'bulto') {
         cantidad = (Number(cantidad) || 0) * (Number(p.unidades_por_bulto) || 1)
         unidad = 'unidad'
       }
@@ -722,9 +734,9 @@ export const useAutoventaStore = defineStore('autoventa', () => {
         precio_unidad: Number(p.precio_unidad) || 0,
         precio_bulto: p.precio_bulto != null ? Number(p.precio_bulto) : null,
         precio_bulto_unidad: p.precio_bulto_unidad != null ? Number(p.precio_bulto_unidad) : null,
-        grupo_bulto_id: p.grupo_bulto_id ?? null,
-        grupo_bulto_nombre: p.grupo_bulto_nombre ?? null,
-        grupo_bulto_unidades: p.grupo_bulto_unidades ?? null,
+        grupo_bulto_id: vendeBulto ? (p.grupo_bulto_id ?? null) : null,
+        grupo_bulto_nombre: vendeBulto ? (p.grupo_bulto_nombre ?? null) : null,
+        grupo_bulto_unidades: vendeBulto ? (p.grupo_bulto_unidades ?? null) : null,
         disponible: p.disponible,
         controla_stock: p.controla_stock,
       })
@@ -770,7 +782,10 @@ export const useAutoventaStore = defineStore('autoventa', () => {
   }
 
   function setCantidad(prod, unidad, cantidad) {
-    if (prod.grupo_bulto_id && unidad === 'bulto') {
+    if (unidad === 'unidad' && prod.venta_unidad === false) return
+    if (unidad === 'bulto' && prod.venta_bulto === false) return
+    const vendeBulto = prod.venta_bulto !== false
+    if (prod.grupo_bulto_id && vendeBulto && unidad === 'bulto') {
       cantidad = (Number(cantidad) || 0) * (Number(prod.unidades_por_bulto) || 1)
       unidad = 'unidad'
     }
@@ -793,9 +808,9 @@ export const useAutoventaStore = defineStore('autoventa', () => {
         precio_unidad: Number(prod.precio_unidad) || Number(precio) || 0,
         precio_bulto: prod.precio_bulto != null ? Number(prod.precio_bulto) : null,
         precio_bulto_unidad: prod.precio_bulto_unidad != null ? Number(prod.precio_bulto_unidad) : null,
-        grupo_bulto_id: prod.grupo_bulto_id ?? null,
-        grupo_bulto_nombre: prod.grupo_bulto_nombre ?? null,
-        grupo_bulto_unidades: prod.grupo_bulto_unidades ?? null,
+        grupo_bulto_id: vendeBulto ? (prod.grupo_bulto_id ?? null) : null,
+        grupo_bulto_nombre: vendeBulto ? (prod.grupo_bulto_nombre ?? null) : null,
+        grupo_bulto_unidades: vendeBulto ? (prod.grupo_bulto_unidades ?? null) : null,
         unidades_por_bulto: prod.unidades_por_bulto || 1,
         disponible: prod.disponible,
         controla_stock: prod.controla_stock,

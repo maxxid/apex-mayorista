@@ -151,6 +151,8 @@ def agregar_item(
     if cantidad <= 0:
         raise ValueError("La cantidad debe ser mayor a 0")
     unidad = _unidad(unidad_pedido)
+    if not es_bonificacion:
+        precio_service.validar_tipo_venta(producto, unidad)
     if es_bonificacion:
         precio = 0.0
     else:
@@ -298,8 +300,9 @@ def editar_item(
     if unidad_pedido is not None:
         nueva_unidad = _unidad(unidad_pedido)
         if nueva_unidad != item.unidad_pedido:
-            item.unidad_pedido = nueva_unidad
             producto = db.query(Producto).filter(Producto.id == item.producto_id).first()
+            precio_service.validar_tipo_venta(producto, nueva_unidad)
+            item.unidad_pedido = nueva_unidad
             item.precio_unitario = _precio_item(db, pedido, producto, nueva_unidad)
     aplicar_promos(db, pedido)
     recalcular_totales(db, pedido)
@@ -567,6 +570,8 @@ def _catalogo_filas(db: Session, cliente: Optional[Cliente], productos) -> list:
                 int(grupo.unidades_por_bulto) if grupo else None
             ),
             "tipo_venta": p.tipo_venta,
+            "venta_unidad": precio_service.venta_unidad_habilitada(p),
+            "venta_bulto": precio_service.venta_bulto_habilitada(p),
             "unidades_por_bulto": factor,
             "precio_unidad": _redondear(precio_unidad),
             "precio_bulto": _redondear(precio_bulto),

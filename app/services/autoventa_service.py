@@ -379,10 +379,12 @@ def crear_autoventa(
         if cantidad <= 0:
             raise ValueError("La cantidad debe ser mayor a 0")
 
+        precio_service.validar_tipo_venta(producto, unidad_solicitada)
         factor = float(producto.unidades_por_bulto or 1) or 1.0
         cantidad_base = cantidad * factor if unidad_solicitada == "bulto" else cantidad
+        venta_bulto_ok = precio_service.venta_bulto_habilitada(producto)
         grupo = producto.grupo_bulto if (
-            producto.grupo_bulto and producto.grupo_bulto.activo
+            venta_bulto_ok and producto.grupo_bulto and producto.grupo_bulto.activo
         ) else None
         es_grupo = grupo is not None
         precio_congelado = it.get("precio_unitario") if offline_sync else None
@@ -462,7 +464,7 @@ def crear_autoventa(
         lineas_bulto.append({
             "linea_id": idx,
             "producto_id": producto.id,
-            "grupo_bulto_id": producto.grupo_bulto_id,
+            "grupo_bulto_id": producto.grupo_bulto_id if venta_bulto_ok else None,
             "grupo_bulto_nombre": grupo_nombre,
             "grupo_unidades": grupo_unidades,
             "cantidad_base": cantidad_base,

@@ -45,6 +45,23 @@ def _unidades_por_bulto(producto: Producto) -> float:
     return factor if factor > 0 else 1.0
 
 
+def venta_unidad_habilitada(producto: Producto) -> bool:
+    return getattr(producto, "venta_unidad", True) is not False
+
+
+def venta_bulto_habilitada(producto: Producto) -> bool:
+    return getattr(producto, "venta_bulto", True) is not False
+
+
+def validar_tipo_venta(producto: Producto, unidad_pedido: str = "unidad") -> None:
+    """Rechaza vender una unidad que el producto tiene deshabilitada."""
+    unidad = "bulto" if (unidad_pedido or "unidad").lower() == "bulto" else "unidad"
+    if unidad == "bulto" and not venta_bulto_habilitada(producto):
+        raise ValueError(f"{producto.nombre} no está habilitado para venta por bulto")
+    if unidad == "unidad" and not venta_unidad_habilitada(producto):
+        raise ValueError(f"{producto.nombre} no está habilitado para venta unitaria")
+
+
 def resolver_precio(
     db: Session,
     producto: Producto,

@@ -111,6 +111,14 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Tipos de venta por producto (unitaria / bulto) + columna Precio por bulto — 19/12/2026
+
+- **Producto:** nuevas columnas `venta_unidad` y `venta_bulto` (booleanas, `NOT NULL DEFAULT 1`, migración SQLite automática). Todos los productos existentes y los nuevos arrancan con **ambos tipos prendidos**. No se permite apagar los dos a la vez.
+- **Modal Editar/Nuevo Producto:** bloque **Tipos de venta** con dos toggles (`Venta unitaria` y `Venta por bulto`), badge resumen (`Ambos` / `Solo unitaria` / `Solo por bulto`). Al apagar un tipo se deshabilitan los campos de precio que no aplican y se aclara en el hint. Se renombró el selector unidad/kilo a **Unidad de medida** para evitar confusión.
+- **Lista de productos:** nueva columna **Precio por bulto** (precio total del bulto con sufijo `xN`, o `No` si la venta por bulto está desactivada) y la columna de precio unitario se rotuló **Precio unit.**
+- **Catálogos y ventas:** `/api/pedidos/catalogo`, habituales, snapshot local y `ProductoOut` exponen los flags. Autoventa (`ProductCard`), Nuevo Pedido (habitual, grilla y detalle) ocultan las opciones de unidad/bulto deshabilitadas. Los servicios de pedidos, autoventa y ventas rechazan el tipo apagado; en productos de grupo de bulto no se permite apagar la venta unitaria.
+- **Tests:** `tests/test_tipos_venta.py` (flags, validaciones, catálogo, pedido, autoventa, contrato UI). Build OK.
+
 ### Rediseño del modal de producto (PC y celular) + precio del bulto total claro — 18/12/2026
 
 - **Modal `Editar/Nuevo Producto`:** pasa a `size=3xl` con layout en dos columnas en desktop y una en mobile, secciones en tarjetas: identidad/imagen arriba, precios + stock/control + clasificación + etiqueta y notas; tabs **Datos generales / Proveedores / Lotes** al editar (los managers se cargan al entrar a su tab). Footer fijo con Cancelar/Guardar; en tabs secundarios Volver a datos/Cerrar.

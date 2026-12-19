@@ -30,6 +30,8 @@ class ProductoBase(BaseModel):
     precio_por_kilo: Optional[float] = None
     precio_por_unidad: Optional[float] = None
     controla_stock: Optional[bool] = True
+    venta_unidad: Optional[bool] = True
+    venta_bulto: Optional[bool] = True
     es_recarga: Optional[bool] = False
 
 
@@ -67,6 +69,8 @@ class ProductoUpdate(BaseModel):
     precio_por_kilo: Optional[float] = None
     precio_por_unidad: Optional[float] = None
     controla_stock: Optional[bool] = None
+    venta_unidad: Optional[bool] = None
+    venta_bulto: Optional[bool] = None
     es_recarga: Optional[bool] = None
     grupo_etiqueta: Optional[str] = None
     etiqueta_propia: Optional[bool] = None

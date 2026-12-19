@@ -136,12 +136,14 @@ def agregar_item(
     if not producto:
         raise ValueError(f"Producto {producto_id} no encontrado")
 
+    from app.services import precio_service
+    unidad = "bulto" if (unidad_pedido or "").lower() == "bulto" else "unidad"
+    precio_service.validar_tipo_venta(producto, unidad)
+
     if precio_unitario is None:
         if por_kilo and producto.precio_por_kilo:
             precio_unitario = producto.precio_por_kilo
         else:
-            from app.services import precio_service
-            unidad = "bulto" if (unidad_pedido or "").lower() == "bulto" else "unidad"
             precio_unitario = (
                 precio_service.resolver_precio(db, producto, unidad)
                 or producto.precio_venta

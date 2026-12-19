@@ -425,6 +425,8 @@ def info_detallada_producto(
                 "stock_minimo": producto.stock_minimo,
                 "imagen_url": producto.imagen_url,
                 "tipo_venta": producto.tipo_venta,
+                "venta_unidad": producto.venta_unidad is not False,
+                "venta_bulto": producto.venta_bulto is not False,
                 "controla_stock": producto.controla_stock,
             },
             "proveedores": proveedores_data,
@@ -707,6 +709,9 @@ def _alta_producto(
         )
     try:
         producto = producto_service.crear_producto(db, payload)
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
     except IntegrityError as e:
         raise _integridad_a_409(db, e, codigo)
     auditoria_service.registrar(db, user.id, tipo_evento, None, None, {
@@ -791,6 +796,9 @@ def actualizar(
         producto = producto_service.actualizar_producto(
             db, producto, update_data
         )
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
     except IntegrityError as e:
         raise _integridad_a_409(db, e, update_data.get("codigo_barras"))
     auditoria_service.registrar(db, user.id, "producto_actualizado", None, None,

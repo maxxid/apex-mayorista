@@ -75,6 +75,11 @@ class Producto(Base):
     # campo, tipo SQL crudo o instalaciones viejas, no rompen).
     controla_stock = Column(Boolean, default=True, server_default=true(), nullable=False, index=True)
 
+    # Tipos de venta habilitados. Ambos vienen prendidos por defecto: el
+    # producto se puede vender por unidad suelta y por bulto completo.
+    venta_unidad = Column(Boolean, default=True, server_default=true(), nullable=False)
+    venta_bulto = Column(Boolean, default=True, server_default=true(), nullable=False)
+
     # True = el producto es un SERVICIO DE RECARGA (SUBE, saldo, etc.).
     # No descuenta stock y además, al confirmar la venta, registra el egreso
     # real del dinero cargado (que sale de una cuenta digital, no del cajón).

@@ -109,14 +109,15 @@
             <button type="button" class="text-slate-300 shrink-0" @click="abrirDetalle(p)"><i class="fa-solid fa-circle-info"></i></button>
           </div>
           <p class="text-[11px] text-slate-500 mt-1">
-            u <strong class="font-mono-data">{{ fc(p.precio_unidad) }}</strong>
-            <template v-if="p.unidades_por_bulto > 1"> · bulto x{{ p.unidades_por_bulto }} <strong class="font-mono-data">{{ fc(p.precio_bulto) }}</strong></template>
+            <template v-if="vendeUnidadProducto(p)">u <strong class="font-mono-data">{{ fc(p.precio_unidad) }}</strong></template>
+            <template v-if="vendeUnidadProducto(p) && vendeBultoProducto(p)"> · </template>
+            <template v-if="vendeBultoProducto(p)">bulto x{{ p.unidades_por_bulto }} <strong class="font-mono-data">{{ fc(p.precio_bulto) }}</strong></template>
           </p>
           <div class="flex items-center justify-between gap-2 mt-2">
             <span class="text-[11px]" :class="colorStock(p.disponible)">Stock {{ p.disponible == null ? '∞' : p.disponible }}</span>
             <div class="flex gap-1.5">
-              <button type="button" class="px-2.5 py-1.5 rounded-lg bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300 text-xs font-bold" @click="agregar(p.producto_id, 'unidad')">+1u</button>
-              <button v-if="p.unidades_por_bulto > 1" type="button" class="px-2.5 py-1.5 rounded-lg bg-brand-600 text-white text-xs font-bold" @click="agregar(p.producto_id, 'bulto')">+1 bulto</button>
+              <button v-if="vendeUnidadProducto(p)" type="button" class="flex-1 px-2.5 py-1.5 rounded-lg bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300 text-xs font-bold" @click="agregar(p.producto_id, 'unidad')">+1u</button>
+              <button v-if="vendeBultoProducto(p)" type="button" class="flex-1 px-2.5 py-1.5 rounded-lg bg-brand-600 text-white text-xs font-bold" @click="agregar(p.producto_id, 'bulto')">+1 bulto</button>
             </div>
           </div>
         </div>
@@ -137,13 +138,16 @@
             <span v-if="ofertaDe(p.id)" class="text-[9px] font-bold text-amber-600 bg-amber-100 dark:bg-amber-900/40 px-1 py-0.5 rounded shrink-0">🏷</span>
           </div>
           <div class="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300">
-            <p>u <strong class="font-mono-data">{{ fc(p.precio_unidad) }}</strong></p>
-            <p v-if="p.unidades_por_bulto > 1" class="text-[10px] text-slate-400">b×{{ p.unidades_por_bulto }} <strong class="font-mono-data">{{ fc(p.precio_bulto) }}</strong></p>
+            <p v-if="vendeUnidadProducto(p)">u <strong class="font-mono-data">{{ fc(p.precio_unidad) }}</strong></p>
+            <p
+              v-if="vendeBultoProducto(p)"
+              :class="vendeUnidadProducto(p) ? 'text-[10px] text-slate-400' : ''"
+            >b×{{ p.unidades_por_bulto }} <strong class="font-mono-data">{{ fc(p.precio_bulto) }}</strong></p>
           </div>
           <p class="text-[10px] mt-1" :class="colorStock(p.disponible)">Stock {{ p.disponible == null ? '∞' : p.disponible }}</p>
           <div class="mt-auto pt-1.5 flex gap-1">
-            <button type="button" class="flex-1 py-1.5 rounded-lg bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300 text-[11px] font-bold" @click="agregar(p.id, 'unidad')">+1u</button>
-            <button v-if="p.unidades_por_bulto > 1" type="button" class="flex-1 py-1.5 rounded-lg bg-brand-600 text-white text-[11px] font-bold" @click="agregar(p.id, 'bulto')">+1b</button>
+            <button v-if="vendeUnidadProducto(p)" type="button" class="flex-1 py-1.5 rounded-lg bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300 text-[11px] font-bold" @click="agregar(p.id, 'unidad')">+1u</button>
+            <button v-if="vendeBultoProducto(p)" type="button" class="flex-1 py-1.5 rounded-lg bg-brand-600 text-white text-[11px] font-bold" @click="agregar(p.id, 'bulto')">+1b</button>
           </div>
         </div>
         <p v-if="!productosGrid.length" class="col-span-2 sm:col-span-3 lg:col-span-4 text-center text-xs text-slate-400 py-10">Sin productos.</p>
@@ -215,15 +219,17 @@
         <div class="text-xs text-slate-500 space-y-0.5">
           <p v-if="detalleProducto?.marca">{{ detalleProducto.marca }}</p>
           <p v-if="detalleProducto?.veces_pedido">Pedido {{ detalleProducto.veces_pedido }} vez/veces. Última: {{ detalleProducto.ultima_cantidad }} {{ detalleProducto.ultima_unidad }}.</p>
-          <p>u <strong class="font-mono-data">{{ fc(detalleProducto?.precio_unidad) }}</strong>
-            <template v-if="detalleProducto?.unidades_por_bulto > 1"> · bulto x{{ detalleProducto.unidades_por_bulto }} <strong class="font-mono-data">{{ fc(detalleProducto?.precio_bulto) }}</strong></template>
+          <p>
+            <template v-if="vendeUnidadProducto(detalleProducto)">u <strong class="font-mono-data">{{ fc(detalleProducto?.precio_unidad) }}</strong></template>
+            <template v-if="vendeUnidadProducto(detalleProducto) && vendeBultoProducto(detalleProducto)"> · </template>
+            <template v-if="vendeBultoProducto(detalleProducto)">bulto x{{ detalleProducto?.unidades_por_bulto }} <strong class="font-mono-data">{{ fc(detalleProducto?.precio_bulto) }}</strong></template>
           </p>
           <p :class="colorStock(detalleProducto?.disponible)">Disponible {{ detalleProducto?.disponible == null ? '∞' : detalleProducto?.disponible }}</p>
         </div>
         <div class="flex items-center gap-2">
           <div class="flex rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700">
-            <button type="button" class="px-2.5 py-1.5 text-xs font-bold" :class="detalleUnidad === 'unidad' ? 'bg-brand-600 text-white' : 'text-slate-500'" @click="detalleUnidad = 'unidad'">U</button>
-            <button v-if="(detalleProducto?.unidades_por_bulto || 1) > 1" type="button" class="px-2.5 py-1.5 text-xs font-bold" :class="detalleUnidad === 'bulto' ? 'bg-brand-600 text-white' : 'text-slate-500'" @click="detalleUnidad = 'bulto'">B</button>
+            <button v-if="vendeUnidadProducto(detalleProducto)" type="button" class="px-2.5 py-1.5 text-xs font-bold" :class="detalleUnidad === 'unidad' ? 'bg-brand-600 text-white' : 'text-slate-500'" @click="detalleUnidad = 'unidad'">U</button>
+            <button v-if="vendeBultoProducto(detalleProducto)" type="button" class="px-2.5 py-1.5 text-xs font-bold" :class="detalleUnidad === 'bulto' ? 'bg-brand-600 text-white' : 'text-slate-500'" @click="detalleUnidad = 'bulto'">B</button>
           </div>
           <button type="button" class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800" @click="detalleCantidad = Math.max(1, detalleCantidad - 1)">−</button>
           <span class="w-8 text-center font-mono-data font-bold text-sm">{{ detalleCantidad }}</span>
@@ -398,6 +404,16 @@ function colorStock(valor) {
   return 'text-slate-500 dark:text-slate-400'
 }
 
+function vendeUnidadProducto(p) {
+  return p?.venta_unidad !== false
+}
+
+function vendeBultoProducto(p) {
+  if (p?.venta_bulto === false) return false
+  const factor = Number(p?.unidades_por_bulto) || 1
+  return factor > 1 || !vendeUnidadProducto(p)
+}
+
 function _lista(resp) { return Array.isArray(resp) ? resp : (resp?.data || []) }
 function _obj(resp) { return resp?.data && !Array.isArray(resp.data) ? resp.data : resp }
 
@@ -496,7 +512,7 @@ async function quitar(item) {
 function abrirDetalle(p) {
   detalleProducto.value = p
   detalleCantidad.value = 1
-  detalleUnidad.value = 'unidad'
+  detalleUnidad.value = vendeUnidadProducto(p) ? 'unidad' : 'bulto'
   showDetalle.value = true
 }
 

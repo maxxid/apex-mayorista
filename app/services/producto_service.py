@@ -227,6 +227,12 @@ def crear_producto(db: Session, data: dict) -> Producto:
 
     normalizar_producto_campos(data)
 
+    # Si un cliente viejo no manda los tipos de venta, ambos quedan prendidos.
+    data["venta_unidad"] = True if data.get("venta_unidad") is None else bool(data["venta_unidad"])
+    data["venta_bulto"] = True if data.get("venta_bulto") is None else bool(data["venta_bulto"])
+    if not data["venta_unidad"] and not data["venta_bulto"]:
+        raise ValueError("Elegí al menos un tipo de venta: unitaria o por bulto")
+
     producto = Producto(**data)
     producto.stock_actual = cantidad_inicial
     db.add(producto)
@@ -262,6 +268,18 @@ def actualizar_producto(db: Session, producto: Producto, data: dict) -> Producto
 
     normalizar_producto_campos(data)
 
+    # No permitir que un producto quede sin ningún tipo de venta habilitado.
+    nuevo_venta_unidad = (
+        data.get("venta_unidad") if data.get("venta_unidad") is not None else producto.venta_unidad
+    )
+    nuevo_venta_bulto = (
+        data.get("venta_bulto") if data.get("venta_bulto") is not None else producto.venta_bulto
+    )
+    if nuevo_venta_unidad is False and nuevo_venta_bulto is False:
+        raise ValueError("Elegí al menos un tipo de venta: unitaria o por bulto")
+    if nuevo_venta_unidad is False and getattr(producto, "grupo_bulto_id", None):
+        raise ValueError("Los productos de un grupo de bulto se venden por unidad: no se puede desactivar la venta unitaria")
+
     toca_precio_unidad = "precio_unidad" in data
     toca_precio_bulto = "precio_bulto" in data
     precio_unidad = data.pop("precio_unidad", None)
@@ -274,7 +292,7 @@ def actualizar_producto(db: Session, producto: Producto, data: dict) -> Producto
         "precio_venta", "precio_etiqueta", "sku", "propiedades", "fuente",
         "categoria_id", "stock_minimo", "observaciones", "fecha_vencimiento",
         "tipo_venta", "unidades_por_bulto", "precio_por_kilo", "precio_por_unidad",
-        "controla_stock", "es_recarga", "etiqueta_propia",
+        "controla_stock", "venta_unidad", "venta_bulto", "es_recarga", "etiqueta_propia",
     ]
     for field in updatable:
         if field in data and data[field] is not None:

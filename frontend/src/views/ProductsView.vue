@@ -307,6 +307,8 @@ const defaultForm = () => ({
   observaciones: '',
   tipo_venta: 'unidad',
   controla_stock: true,
+  venta_unidad: true,
+  venta_bulto: true,
   grupo_etiqueta: '',
   etiqueta_propia: false,
 })
@@ -335,6 +337,35 @@ const precioBultoSugerido = computed(() => {
   const u = Math.max(1, Number(form.unidades_por_bulto) || 1)
   return Math.round((Number(precioUnidadBase.value) || 0) * u * 100) / 100
 })
+const tipoVentaResumen = computed(() => {
+  if (form.venta_unidad && form.venta_bulto) return 'Ambos'
+  if (form.venta_unidad) return 'Solo unitaria'
+  return 'Solo por bulto'
+})
+
+function setTipoVenta(tipo, activo) {
+  if (!activo) {
+    const otraActiva = tipo === 'unidad' ? form.venta_bulto : form.venta_unidad
+    if (!otraActiva) {
+      toast.info('Tiene que quedar activo al menos un tipo de venta')
+      return
+    }
+  }
+  if (tipo === 'unidad') form.venta_unidad = !!activo
+  else form.venta_bulto = !!activo
+}
+
+function precioUnidadFila(row) {
+  if (row?.tipo_venta === 'kilo') return row.precio_por_kilo ?? row.precio_venta
+  return row?.precio_unidad ?? row?.precio_venta
+}
+
+function precioBultoFila(row) {
+  const factor = Math.max(1, Number(row?.unidades_por_bulto) || 1)
+  const pb = Number(row?.precio_bulto)
+  if (row?.precio_bulto != null && Number.isFinite(pb) && pb > 0) return pb
+  return (Number(row?.precio_unidad ?? row?.precio_venta) || 0) * factor
+}
 
 function limpiarImagenLocal() {
   if (imagenPreviewLocal.value) URL.revokeObjectURL(imagenPreviewLocal.value)
@@ -436,7 +467,8 @@ const tableColumns = [
   { key: 'codigo_barras', label: 'Código' },
   { key: 'marca', label: 'Marca', width: 'w-28' },
   { key: 'precio_costo', label: 'Costo', align: 'right' },
-  { key: 'precio_venta', label: 'Precio', align: 'right' },
+  { key: 'precio_venta', label: 'Precio unit.', align: 'right' },
+  { key: 'precio_bulto', label: 'Precio por bulto', align: 'right' },
   { key: 'stock_actual', label: 'Stock', align: 'right' },
   { key: 'vencimiento', label: 'Vto.', align: 'center', width: 'w-36' },
   { key: 'categoria', label: 'Categoría' },
@@ -693,6 +725,8 @@ function openEditModal(product) {
     observaciones: product.observaciones || '',
     tipo_venta: product.tipo_venta || 'unidad',
     controla_stock: product.controla_stock !== false,
+    venta_unidad: product.venta_unidad !== false,
+    venta_bulto: product.venta_bulto !== false,
     grupo_etiqueta: product.grupo_etiqueta || '',
     etiqueta_propia: !!product.etiqueta_propia,
   })
@@ -829,6 +863,10 @@ async function saveProduct() {
     formError.value = 'Completá los campos obligatorios'
     return
   }
+  if (!form.venta_unidad && !form.venta_bulto) {
+    formError.value = 'Elegí al menos un tipo de venta: unitaria o por bulto'
+    return
+  }
 
   saving.value = true
   try {
@@ -837,6 +875,8 @@ async function saveProduct() {
     // BaseSelect emite string (o '' al elegir "Sin sector"): normalizar a int|null.
     payload.sector_id = form.sector_id === '' ? null : form.sector_id
     payload.controla_stock = form.controla_stock !== false
+    payload.venta_unidad = form.venta_unidad !== false
+    payload.venta_bulto = form.venta_bulto !== false
     const unidadVacia = payload.precio_unidad === null || payload.precio_unidad === '' || payload.precio_unidad === undefined
     const ventaCambio = esEdicion
       ? !mismaCifra(form.precio_venta, precioOriginal.value.venta)
@@ -1490,9 +1530,24 @@ function formatFecha(fechaStr) {
         <span class="text-xs font-mono-data text-slate-600 dark:text-slate-300 whitespace-nowrap">{{ fc(row.precio_costo) }}</span>
       </template>
       <template #precio_venta="{ row }">
-        <span class="text-xs font-mono-data font-bold text-brand-600 dark:text-brand-400 whitespace-nowrap">
-          {{ fc(row.tipo_venta === 'kilo' ? row.precio_por_kilo : (row.precio_unidad ?? row.precio_venta)) }}
+        <span
+          class="text-xs font-mono-data font-bold whitespace-nowrap"
+          :class="row.venta_unidad === false ? 'text-slate-400 dark:text-slate-500' : 'text-brand-600 dark:text-brand-400'"
+          :title="row.venta_unidad === false ? 'Venta unitaria desactivada' : ''"
+        >
+          {{ fc(precioUnidadFila(row)) }}
           <span v-if="row.tipo_venta === 'kilo'" class="text-[9px] text-amber-500">/kg</span>
+        </span>
+      </template>
+      <template #precio_bulto="{ row }">
+        <span
+          v-if="row.venta_bulto === false"
+          class="text-[10px] font-semibold text-slate-400 dark:text-slate-500 whitespace-nowrap"
+          title="Venta por bulto desactivada"
+        >No</span>
+        <span v-else class="text-xs font-mono-data font-bold text-slate-900 dark:text-white whitespace-nowrap">
+          {{ fc(precioBultoFila(row)) }}
+          <span class="text-[9px] font-semibold text-slate-400">x{{ Math.max(1, Number(row.unidades_por_bulto) || 1) }}</span>
         </span>
       </template>
       <template #stock_actual="{ row }">
@@ -1805,6 +1860,40 @@ function formatFecha(fechaStr) {
                       </span>
                     </header>
 
+                    <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 p-3 space-y-3">
+                      <div class="flex items-start justify-between gap-2">
+                        <div class="min-w-0">
+                          <h5 class="text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                            <i class="fa-solid fa-store text-brand-500 text-[11px]"></i> Tipos de venta
+                          </h5>
+                          <p class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            Ambos vienen activos por defecto. Si apagás uno, el catálogo solo ofrece el otro.
+                          </p>
+                        </div>
+                        <span class="shrink-0 px-2 py-1 rounded-lg bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300 text-[10px] font-bold whitespace-nowrap">
+                          {{ tipoVentaResumen }}
+                        </span>
+                      </div>
+                      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3">
+                          <BaseToggle
+                            :model-value="form.venta_unidad"
+                            label="Venta unitaria"
+                            description="Por unidad suelta."
+                            @update:model-value="setTipoVenta('unidad', $event)"
+                          />
+                        </div>
+                        <div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3">
+                          <BaseToggle
+                            :model-value="form.venta_bulto"
+                            label="Venta por bulto"
+                            :description="`Bulto completo de ${Math.max(1, Number(form.unidades_por_bulto) || 1)} unidad(es).`"
+                            @update:model-value="setTipoVenta('bulto', $event)"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <BaseInput
                         v-model.number="form.precio_costo"
@@ -1842,12 +1931,16 @@ function formatFecha(fechaStr) {
                           type="number"
                           step="0.01"
                           min="0"
+                          :disabled="!form.venta_unidad"
                           input-class="font-mono-data text-right"
                         >
                           <template #prefix><span class="text-slate-400 font-semibold">$</span></template>
                           <template #hint>
-                            <span class="text-[10px] text-slate-400">
-                              Vacío = usa el precio de venta<span v-if="Number(form.precio_venta) > 0"> ({{ fc(form.precio_venta) }})</span>
+                            <span class="text-[10px]" :class="!form.venta_unidad ? 'text-slate-400' : 'text-slate-400'">
+                              <template v-if="!form.venta_unidad">Venta unitaria desactivada.</template>
+                              <template v-else>
+                                Vacío = usa el precio de venta<span v-if="Number(form.precio_venta) > 0"> ({{ fc(form.precio_venta) }})</span>
+                              </template>
                             </span>
                           </template>
                         </BaseInput>
@@ -1857,8 +1950,13 @@ function formatFecha(fechaStr) {
                           type="number"
                           step="1"
                           min="1"
+                          :disabled="!form.venta_bulto"
                           input-class="font-mono-data text-right"
-                        />
+                        >
+                          <template v-if="!form.venta_bulto" #hint>
+                            <span class="text-[10px] text-slate-400">Venta por bulto desactivada.</span>
+                          </template>
+                        </BaseInput>
                       </div>
                       <BaseInput
                         v-model.number="form.precio_bulto"
@@ -1867,16 +1965,20 @@ function formatFecha(fechaStr) {
                         step="0.01"
                         min="0"
                         placeholder="0.00"
+                        :disabled="!form.venta_bulto"
                         input-class="font-mono-data text-right"
                       >
                         <template #prefix><span class="text-slate-400 font-semibold">$</span></template>
                         <template #hint>
                           <span class="text-[10px] text-slate-500 dark:text-slate-400">
-                            Cargá el precio del <strong>bulto completo</strong>, no el de cada unidad.
+                            <template v-if="!form.venta_bulto">Venta por bulto desactivada.</template>
+                            <template v-else>
+                              Cargá el precio del <strong>bulto completo</strong>, no el de cada unidad.
+                            </template>
                           </span>
                         </template>
                       </BaseInput>
-                      <div class="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 px-3 py-2.5 flex items-start gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                      <div v-if="form.venta_bulto" class="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 px-3 py-2.5 flex items-start gap-2 text-[11px] text-slate-600 dark:text-slate-300">
                         <i class="fa-solid fa-calculator text-brand-500 mt-0.5"></i>
                         <span v-if="precioBultoUnidad != null">
                           Un bulto de <strong>{{ Math.max(1, Number(form.unidades_por_bulto) || 1) }}</strong> u. a
@@ -1944,7 +2046,7 @@ function formatFecha(fechaStr) {
                       </h4>
                     </header>
                     <div>
-                      <label class="block mb-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">Tipo de venta</label>
+                      <label class="block mb-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">Unidad de medida</label>
                       <div class="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
                         <button
                           type="button"

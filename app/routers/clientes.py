@@ -249,6 +249,8 @@ def _habitual_data(db: Session, cliente: Cliente, dias: int = 90) -> list:
             "producto_nombre": producto.nombre,
             "marca": producto.marca,
             "rubro": producto.categoria.nombre if producto.categoria else None,
+            "venta_unidad": precio_service.venta_unidad_habilitada(producto),
+            "venta_bulto": precio_service.venta_bulto_habilitada(producto),
             "unidades_por_bulto": factor,
             "precio_unidad": round(float(precio_unidad), 2),
             "precio_bulto": round(float(precio_bulto), 2),

@@ -122,6 +122,8 @@ const lista = computed(() => {
     grupo_bulto_unidades: h.grupo_bulto_unidades,
     disponible: h.disponible,
     controla_stock: h.disponible != null,
+    venta_unidad: h.venta_unidad !== false,
+    venta_bulto: h.venta_bulto !== false,
   }))
 
   if (store.filtros.soloStock) {
