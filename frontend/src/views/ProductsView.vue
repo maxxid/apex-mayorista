@@ -1448,6 +1448,7 @@ function formatFecha(fechaStr) {
 
     <!-- Products table -->
     <BaseTable
+      dense
       :columns="tableColumns"
       :rows="tableRows"
       :loading="loading"

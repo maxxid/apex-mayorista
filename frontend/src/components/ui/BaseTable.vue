@@ -14,6 +14,7 @@ const props = defineProps({
   striped: { type: Boolean, default: false },
   stickyHeader: { type: Boolean, default: true },
   compact: { type: Boolean, default: false },
+  dense: { type: Boolean, default: false },
   maxHeight: { type: String, default: '' },
   rowClass: { type: Function, default: null },
   expandedRows: { type: Array, default: () => [] },
@@ -85,7 +86,7 @@ const mobileCols = computed(() =>
 
     <!-- Desktop (>=sm): tabla -->
     <div
-      class="hidden sm:block rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-900 shadow-sm"
+      class="hidden sm:block rounded-xl border border-slate-200 dark:border-slate-700 overflow-x-auto bg-white dark:bg-slate-900 shadow-sm"
       :class="{ 'overflow-y-auto': maxHeight }"
       :style="maxHeight ? { maxHeight } : {}"
     >
@@ -98,9 +99,9 @@ const mobileCols = computed(() =>
             <th
               v-for="col in columns"
               :key="col.key"
-              class="px-4 py-3 select-none"
+              class="select-none"
               :class="[
-                compact ? 'px-3 py-2' : 'px-4 py-3',
+                compact ? 'px-3 py-2' : dense ? 'px-3 py-3' : 'px-4 py-3',
                 col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left',
                 col.width ? col.width : '',
                 col.sortable ? 'cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors' : ''
@@ -126,8 +127,7 @@ const mobileCols = computed(() =>
               <td
                 v-for="(col, idx) in columns"
                 :key="col.key"
-                class="px-4"
-                :class="compact ? 'py-2.5' : 'py-3.5'"
+                :class="[compact || dense ? 'px-3' : 'px-4', compact ? 'py-2.5' : 'py-3.5']"
               >
                 <BaseSkeleton class="h-4" :class="idx === 0 ? 'w-3/4' : idx === columns.length - 1 ? 'w-1/2 ml-auto' : 'w-full'" />
               </td>
@@ -150,8 +150,9 @@ const mobileCols = computed(() =>
                 <td
                   v-for="col in columns"
                   :key="col.key"
-                  class="px-4 text-slate-700 dark:text-slate-300"
+                  class="text-slate-700 dark:text-slate-300"
                   :class="[
+                    compact || dense ? 'px-3' : 'px-4',
                     compact ? 'py-2.5' : 'py-3.5',
                     col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left'
                   ]"
