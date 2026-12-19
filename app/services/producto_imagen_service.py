@@ -5,8 +5,8 @@ Las imágenes se guardan en ``data/productos_imagenes`` y se sirven por
 (también puede ser una URL externa si se carga a mano).
 """
 
+import hashlib
 import os
-import uuid
 from typing import Optional
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
@@ -36,7 +36,12 @@ def _firma_valida(contenido: bytes, extension: str) -> bool:
 
 
 def guardar_imagen(producto_id: int, contenido: bytes, content_type: Optional[str]) -> str:
-    """Valida y guarda la imagen. Devuelve la URL pública ``/media/productos/...``."""
+    """Valida y guarda la imagen. Devuelve la URL pública ``/media/productos/...``.
+
+    El nombre del archivo es el SHA-256 del contenido: si varios productos
+    (por ejemplo, distintas presentaciones) suben exactamente la misma imagen,
+    se guarda una sola vez y todos comparten la misma URL cacheable.
+    """
     if not contenido:
         raise ValueError("La imagen está vacía")
     if len(contenido) > MAX_BYTES:
@@ -49,10 +54,12 @@ def guardar_imagen(producto_id: int, contenido: bytes, content_type: Optional[st
         raise ValueError("El archivo no parece una imagen válida.")
 
     os.makedirs(IMAGENES_DIR, exist_ok=True)
-    nombre = f"producto_{int(producto_id)}_{uuid.uuid4().hex[:12]}.{extension}"
+    digest = hashlib.sha256(contenido).hexdigest()
+    nombre = f"{digest}.{extension}"
     ruta = os.path.join(IMAGENES_DIR, nombre)
-    with open(ruta, "wb") as archivo:
-        archivo.write(contenido)
+    if not os.path.isfile(ruta):
+        with open(ruta, "wb") as archivo:
+            archivo.write(contenido)
     return MEDIA_PREFIX + nombre
 
 
@@ -64,10 +71,21 @@ def ruta_archivo(filename: str) -> Optional[str]:
     return os.path.join(IMAGENES_DIR, nombre)
 
 
-def eliminar_si_local(url: Optional[str]) -> None:
-    """Borra el archivo asociado si la URL apunta a una imagen local."""
+def eliminar_si_local(url: Optional[str], db=None) -> None:
+    """Borra el archivo asociado si la URL apunta a una imagen local.
+
+    Si se pasa `db`, sólo borra cuando ningún otro producto sigue usando esa
+    URL (las imágenes deduplicadas por hash pueden estar compartidas).
+    """
     if not url or not str(url).startswith(MEDIA_PREFIX):
         return
+    if db is not None:
+        try:
+            from app.models.producto import Producto
+            if db.query(Producto.id).filter(Producto.imagen_url == str(url)).first() is not None:
+                return
+        except Exception:
+            return
     filename = str(url)[len(MEDIA_PREFIX):].split("?")[0]
     ruta = ruta_archivo(filename)
     if ruta and os.path.isfile(ruta):

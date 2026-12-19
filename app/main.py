@@ -98,7 +98,13 @@ def crear_app() -> FastAPI:
         if not ruta or not os.path.isfile(ruta):
             raise HTTPException(status_code=404, detail="Imagen no encontrada")
         media_type = mimetypes.guess_type(ruta)[0] or "application/octet-stream"
-        return FileResponse(ruta, media_type=media_type)
+        # Los archivos se nombran por hash de contenido (nunca cambian):
+        # cache inmutable en el navegador y en el service worker.
+        return FileResponse(
+            ruta,
+            media_type=media_type,
+            headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        )
 
     # Servir el frontend Vue 3 (producción)
     @app.get("/app")

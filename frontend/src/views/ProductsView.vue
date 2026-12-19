@@ -99,6 +99,10 @@ const imagenArchivo = ref(null)
 const imagenPreviewLocal = ref('')
 const imagenInputRef = ref(null)
 const imagenRota = ref(false)
+// Cambio rápido de imagen desde la miniatura de la lista (sin abrir el modal).
+const imagenRapidaInputRef = ref(null)
+const imagenRapidaProducto = ref(null)
+const subiendoImagenId = ref(null)
 // Valores con los que se abrió el modal de edición: sirven para saber si el
 // usuario tocó Precio Venta o el precio de lista, y no mandar un precio de
 // lista viejo que pise el Precio Venta recién escrito.
@@ -345,6 +349,62 @@ function quitarImagen() {
   limpiarImagenLocal()
   form.imagen_url = null
   imagenRota.value = false
+}
+
+function iniciarCambioImagenRapida(row) {
+  if (subiendoImagenId.value) return
+  imagenRapidaProducto.value = row
+  const input = imagenRapidaInputRef.value
+  if (!input) return
+  input.value = ''
+  input.click()
+}
+
+async function onImagenRapidaSeleccionada(e) {
+  const file = e.target.files?.[0]
+  const row = imagenRapidaProducto.value
+  if (imagenRapidaInputRef.value) imagenRapidaInputRef.value.value = ''
+  if (!file || !row) {
+    imagenRapidaProducto.value = null
+    return
+  }
+  if (!String(file.type || '').startsWith('image/')) {
+    toast.error('Elegí un archivo de imagen (JPG, PNG, WebP o GIF)')
+    imagenRapidaProducto.value = null
+    return
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    toast.error('La imagen no puede superar 5 MB')
+    imagenRapidaProducto.value = null
+    return
+  }
+  subiendoImagenId.value = row.id
+  try {
+    const fd = new FormData()
+    fd.append('archivo', file)
+    const up = await api.postForm(`/api/productos/${row.id}/imagen`, fd)
+    const url = up?.imagen_url || up?.data?.imagen_url || null
+    if (url) {
+      if (mostrarBorrados.value) {
+        const idx = borrados.value.findIndex(p => p.id === row.id)
+        if (idx !== -1) borrados.value[idx] = { ...borrados.value[idx], imagen_url: url }
+      } else {
+        productosStore.updateProductoLocal({ id: row.id, imagen_url: url })
+      }
+      if (viewProduct.value?.producto?.id === row.id) {
+        viewProduct.value = {
+          ...viewProduct.value,
+          producto: { ...viewProduct.value.producto, imagen_url: url },
+        }
+      }
+      toast.success(`Imagen de ${row.nombre} actualizada`)
+    }
+  } catch (err) {
+    toast.error('No se pudo subir la imagen: ' + (err?.data?.detail || err?.message || 'error desconocido'))
+  } finally {
+    subiendoImagenId.value = null
+    imagenRapidaProducto.value = null
+  }
 }
 
 const tableColumns = [
@@ -1331,16 +1391,35 @@ function formatFecha(fechaStr) {
       empty-icon="fa-box-open"
     >
       <template #image="{ row }">
-        <img
-          v-if="row.imagen_url"
-          :src="row.imagen_url"
-          :alt="row.nombre"
-          loading="lazy"
-          class="w-8 h-8 rounded-lg object-cover border border-slate-200 dark:border-slate-700"
-        />
-        <div v-else class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 dark:text-slate-500">
-          <i class="fa-solid fa-box text-[10px]"></i>
-        </div>
+        <button
+          type="button"
+          class="relative w-8 h-8 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 flex items-center justify-center group outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 hover:border-brand-400 dark:hover:border-brand-600 transition-colors"
+          :title="subiendoImagenId === row.id ? 'Subiendo imagen…' : 'Cambiar imagen'"
+          :aria-label="`Cambiar imagen de ${row.nombre}`"
+          :disabled="subiendoImagenId === row.id"
+          @click.stop="iniciarCambioImagenRapida(row)"
+        >
+          <img
+            v-if="row.imagen_url"
+            :src="row.imagen_url"
+            :alt="row.nombre"
+            loading="lazy"
+            class="w-full h-full object-cover"
+          />
+          <i v-else class="fa-solid fa-box text-[10px] text-slate-400 dark:text-slate-500"></i>
+          <span
+            v-if="subiendoImagenId === row.id"
+            class="absolute inset-0 bg-white/75 dark:bg-slate-900/75 flex items-center justify-center"
+          >
+            <i class="fa-solid fa-circle-notch animate-spin text-[10px] text-brand-600 dark:text-brand-400"></i>
+          </span>
+          <span
+            v-else
+            class="absolute inset-0 hidden group-hover:flex items-center justify-center bg-slate-900/50 text-white"
+          >
+            <i class="fa-solid fa-camera text-[10px]"></i>
+          </span>
+        </button>
       </template>
       <template #nombre="{ row }">
         <div class="flex items-center gap-1.5 min-w-0">
@@ -2322,6 +2401,15 @@ function formatFecha(fechaStr) {
         <i class="fa-solid fa-circle-notch animate-spin mr-2"></i> Cargando...
       </div>
     </BaseModal>
+
+    <!-- Cambio rápido de imagen desde la miniatura de la tabla -->
+    <input
+      ref="imagenRapidaInputRef"
+      type="file"
+      accept="image/jpeg,image/png,image/webp,image/gif"
+      class="hidden"
+      @change="onImagenRapidaSeleccionada"
+    />
   </div>
 </template>
 

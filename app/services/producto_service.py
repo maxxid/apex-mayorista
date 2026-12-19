@@ -348,7 +348,7 @@ def actualizar_producto(db: Session, producto: Producto, data: dict) -> Producto
     if imagen_anterior and imagen_anterior != producto.imagen_url:
         try:
             from app.services import producto_imagen_service
-            producto_imagen_service.eliminar_si_local(imagen_anterior)
+            producto_imagen_service.eliminar_si_local(imagen_anterior, db)
         except Exception:
             pass
     return producto

@@ -101,7 +101,7 @@ def _categorias(db: Session) -> list:
         .all()
     )
     for cat in categorias:
-        cat.cantidad_productos = len(cat.productos)
+        cat.cantidad_productos = sum(1 for p in cat.productos if p.activo)
     return [CategoriaOut.model_validate(c).model_dump() for c in categorias]
 
 

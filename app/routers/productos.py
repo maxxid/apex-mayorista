@@ -824,7 +824,7 @@ async def subir_imagen_producto(
     db.commit()
     db.refresh(producto)
     if anterior and anterior != url:
-        producto_imagen_service.eliminar_si_local(anterior)
+        producto_imagen_service.eliminar_si_local(anterior, db)
     auditoria_service.registrar(db, user.id, "producto_imagen_actualizada", None, None, {
         "producto_id": producto.id, "imagen_url": url,
     })

@@ -111,6 +111,13 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Imágenes de producto: cambio rápido desde la lista + deduplicación por hash y cache — 18/12/2026
+
+- **Productos → lista:** click en la miniatura de la imagen (o en el placeholder) abre directamente el selector de archivo y sube la imagen al instante, sin abrir el modal de edición; muestra spinner en la miniatura, valida tipo/tamaño, actualiza la lista y avisa por toast. El modal sigue teniendo vista previa, URL externa y quitar.
+- **Deduplicación por contenido:** las imágenes locales ahora se guardan como `<sha256>.<ext>` en `data/productos_imagenes`. Si varias presentaciones (ej. 23/53/100/200 g) suben la misma imagen, se escribe una sola vez y todas apuntan a la misma URL. Reemplazar/borrar una imagen solo elimina el archivo si ningún otro producto la referencia (`eliminar_si_local(url, db)`).
+- **Cache:** `/media/productos/{filename}` responde `Cache-Control: public, max-age=31536000, immutable`; al ser nombres por hash nunca cambian, así el navegador y el service worker la reutilizan sin descargarla de nuevo.
+- **Tests:** `tests/test_producto_imagen.py` ampliado (deduplicación, borrado seguro con imagen compartida). Build y tests relacionados en verde.
+
 ### Impresión de Autoventa lista para impresora real (hardening) — 17/12/2026
 
 Preparación para la impresora que llega el lunes. La impresión Bluetooth ESC/POS ya existía; se corrigieron los puntos que fallan en una térmica real y se reforzó el flujo:
