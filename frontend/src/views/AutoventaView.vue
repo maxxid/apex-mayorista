@@ -7,6 +7,7 @@ import { useBluetoothPrinter, medioLabel } from '@/composables/useBluetoothPrint
 import { formatCurrency as fc, formatCurrencyShort } from '@/composables/useUtils'
 import ClientBar from '@/components/autoventa/ClientBar.vue'
 import ClientPickerSheet from '@/components/autoventa/ClientPickerSheet.vue'
+import ClientInfoSheet from '@/components/autoventa/ClientInfoSheet.vue'
 import ProductCard from '@/components/autoventa/ProductCard.vue'
 import CartSheet from '@/components/autoventa/CartSheet.vue'
 import PrinterSheet from '@/components/autoventa/PrinterSheet.vue'
@@ -40,6 +41,8 @@ onUnmounted(() => {
 
 // ── Sheets / modales ─────────────────────────────────────────────────────
 const showCliente = ref(false)
+const showClienteInfo = ref(false)
+const clienteInfo = ref(null)
 const showCarrito = ref(false)
 const showImpresora = ref(false)
 const showTicket = ref(false)
@@ -241,6 +244,13 @@ async function onIniciarRuta(monto) {
 
 async function onSeleccionarCliente(c) {
   await store.seleccionarCliente(c)
+}
+
+function abrirInfoCliente(c = null) {
+  const objetivo = c || store.cliente
+  if (!objetivo) return
+  clienteInfo.value = objetivo
+  showClienteInfo.value = true
 }
 
 function abrirCobroSaldo() {
@@ -660,7 +670,7 @@ function cerrarSesionMenu() {
             ><i class="fa-solid fa-xmark"></i></button>
           </div>
           <div class="mt-2 md:mt-0">
-            <ClientBar class="md:h-full" :cliente="store.cliente" @elegir="showCliente = true" @cobrar-saldo="abrirCobroSaldo" />
+            <ClientBar class="md:h-full" :cliente="store.cliente" @elegir="showCliente = true" @cobrar-saldo="abrirCobroSaldo" @info="abrirInfoCliente()" />
           </div>
         </div>
 
@@ -887,6 +897,14 @@ function cerrarSesionMenu() {
       :online="store.online"
       @close="showCliente = false"
       @seleccionar="onSeleccionarCliente"
+      @info="abrirInfoCliente"
+    />
+
+    <ClientInfoSheet
+      :open="showClienteInfo"
+      :cliente="clienteInfo"
+      :online="store.online"
+      @close="showClienteInfo = false"
     />
 
     <FilterSortSheet :open="showFiltros" @close="cerrarFiltros" />
@@ -898,6 +916,7 @@ function cerrarSesionMenu() {
       @confirmar="onConfirmarVenta"
       @elegir-cliente="showCliente = true"
       @cobrar-saldo="abrirCobroSaldo"
+      @info-cliente="abrirInfoCliente(store.cliente)"
     />
 
     <PrinterSheet :open="showImpresora" @close="showImpresora = false" />

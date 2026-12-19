@@ -7,7 +7,7 @@ const props = defineProps({
   compact: { type: Boolean, default: false },
 })
 
-defineEmits(['elegir', 'cobrar-saldo'])
+defineEmits(['elegir', 'cobrar-saldo', 'info'])
 
 const PALETA = [
   'bg-brand-100 text-brand-700 dark:bg-brand-900/50 dark:text-brand-300',
@@ -47,17 +47,29 @@ const usoCredito = computed(() => {
 
   <!-- Con cliente -->
   <div v-else class="w-full flex items-stretch gap-1.5">
-    <button
-      type="button"
-      class="min-w-0 flex-1 flex items-center gap-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 transition-colors hover:border-brand-300 dark:hover:border-brand-700"
+    <div
+      class="min-w-0 flex-1 flex items-center gap-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-2.5 shadow-sm transition-colors hover:border-brand-300 dark:hover:border-brand-700"
       :class="compact ? 'py-1.5' : 'py-2'"
-      @click="$emit('elegir')"
     >
-      <span
-        class="w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-sm font-bold"
+      <button
+        type="button"
+        class="relative w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-sm font-bold outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 hover:ring-2 hover:ring-brand-400/60 active:scale-95 transition"
         :class="color"
-      >{{ inicial }}</span>
-      <span class="min-w-0 flex-1 text-left">
+        :title="`Ver info de ${cliente.nombre || 'el cliente'}`"
+        :aria-label="`Ver información de ${cliente.nombre || 'el cliente'}`"
+        @click="$emit('info')"
+      >
+        {{ inicial }}
+        <span class="pointer-events-none absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-slate-800 dark:bg-slate-100 text-white dark:text-slate-900 flex items-center justify-center ring-2 ring-white dark:ring-slate-900 text-[7px]">
+          <i class="fa-solid fa-info"></i>
+        </span>
+      </button>
+      <button
+        type="button"
+        class="min-w-0 flex-1 text-left outline-none rounded-lg focus-visible:ring-2 focus-visible:ring-brand-500/40"
+        title="Cambiar cliente"
+        @click="$emit('elegir')"
+      >
         <span class="flex items-center gap-1.5">
           <span class="text-sm font-bold text-slate-900 dark:text-white truncate">{{ cliente.nombre }}</span>
           <span v-if="cliente.codigo_cliente" class="shrink-0 text-[10px] font-mono-data text-slate-400">{{ cliente.codigo_cliente }}</span>
@@ -69,11 +81,15 @@ const usoCredito = computed(() => {
             · Saldo {{ fc(saldo) }}
           </span>
         </span>
-      </span>
-      <span class="shrink-0 text-[11px] font-bold text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-900/30 px-2 py-1 rounded-lg">
+      </button>
+      <button
+        type="button"
+        class="shrink-0 text-[11px] font-bold text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-900/30 px-2 py-1 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 hover:bg-brand-100 dark:hover:bg-brand-900/50 transition-colors"
+        @click="$emit('elegir')"
+      >
         Cambiar
-      </span>
-    </button>
+      </button>
+    </div>
     <button
       v-if="saldo > 0"
       type="button"

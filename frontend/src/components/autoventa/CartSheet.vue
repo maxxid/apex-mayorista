@@ -10,7 +10,7 @@ const props = defineProps({
   online: { type: Boolean, default: true },
 })
 
-const emit = defineEmits(['close', 'confirmar', 'elegir-cliente', 'cobrar-saldo'])
+const emit = defineEmits(['close', 'confirmar', 'elegir-cliente', 'cobrar-saldo', 'info-cliente'])
 
 const store = useAutoventaStore()
 
@@ -164,7 +164,7 @@ function confirmar() {
             </button>
           </div>
           <div class="px-3 pb-2 max-w-md mx-auto w-full">
-            <ClientBar :cliente="store.cliente" compact @elegir="emit('elegir-cliente')" @cobrar-saldo="emit('cobrar-saldo')" />
+            <ClientBar :cliente="store.cliente" compact @elegir="emit('elegir-cliente')" @cobrar-saldo="emit('cobrar-saldo')" @info="emit('info-cliente')" />
           </div>
           <p v-if="!online" class="px-3 pb-2 max-w-md mx-auto w-full">
             <span class="block text-[10px] font-bold text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1.5">

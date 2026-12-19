@@ -11,7 +11,7 @@ const props = defineProps({
   online: { type: Boolean, default: true },
 })
 
-const emit = defineEmits(['close', 'seleccionar'])
+const emit = defineEmits(['close', 'seleccionar', 'info'])
 
 const auth = useAuthStore()
 const store = useAutoventaStore()
@@ -152,6 +152,10 @@ function elegir(c) {
   emit('close')
 }
 
+function verInfo(c) {
+  emit('info', c)
+}
+
 function abrirForm() {
   creando.value = true
   errorForm.value = ''
@@ -287,17 +291,29 @@ async function guardar() {
             </div>
 
             <template v-else>
-              <button
+              <div
                 v-for="c in clientes"
                 :key="c.id"
-                type="button"
-                class="w-full flex items-center gap-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 transition-colors hover:border-brand-300 dark:hover:border-brand-700 active:bg-slate-50 dark:active:bg-slate-800"
-                @click="elegir(c)"
+                class="w-full flex items-center gap-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-2.5 transition-colors hover:border-brand-300 dark:hover:border-brand-700"
               >
-                <span class="w-8 h-8 shrink-0 rounded-full bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300 flex items-center justify-center text-xs font-bold">
+                <button
+                  type="button"
+                  class="relative w-8 h-8 shrink-0 rounded-full bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300 flex items-center justify-center text-xs font-bold outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 hover:ring-2 hover:ring-brand-400/60 active:scale-95 transition"
+                  :title="`Ver info de ${c.nombre || 'el cliente'}`"
+                  :aria-label="`Ver información de ${c.nombre || 'el cliente'}`"
+                  @click.stop="verInfo(c)"
+                >
                   {{ (c.nombre || '?').trim().charAt(0).toUpperCase() }}
-                </span>
-                <span class="min-w-0 flex-1">
+                  <span class="pointer-events-none absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-slate-800 dark:bg-slate-100 text-white dark:text-slate-900 flex items-center justify-center ring-2 ring-white dark:ring-slate-900 text-[6px]">
+                    <i class="fa-solid fa-info"></i>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  class="min-w-0 flex-1 text-left outline-none rounded-lg focus-visible:ring-2 focus-visible:ring-brand-500/40 active:opacity-80"
+                  :title="`Elegir ${c.nombre || 'cliente'}`"
+                  @click="elegir(c)"
+                >
                   <span class="flex items-center gap-1.5">
                     <span class="text-sm font-bold truncate text-slate-900 dark:text-white">{{ c.nombre }}</span>
                     <span class="shrink-0 text-[10px] font-mono-data text-slate-400">{{ c.codigo_cliente }}</span>
@@ -307,9 +323,9 @@ async function guardar() {
                     <span v-if="c.lista_precio_nombre"> · {{ c.lista_precio_nombre }}</span>
                     <span v-if="Number(c.saldo_cta_corriente) > 0"> · Saldo {{ fc(c.saldo_cta_corriente) }}</span>
                   </span>
-                </span>
-                <i class="fa-solid fa-chevron-right text-[10px] text-slate-300"></i>
-              </button>
+                </button>
+                <i class="fa-solid fa-chevron-right text-[10px] text-slate-300 pointer-events-none"></i>
+              </div>
 
               <div v-if="hayMas" class="pt-1">
                 <button

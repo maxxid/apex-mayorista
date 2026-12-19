@@ -111,6 +111,13 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Autoventa: icono de inicial del cliente abre su ficha de información — 19/12/2026
+
+- **ClientBar (cliente seleccionado):** el círculo con la inicial ahora es un botón con insignia `i` que emite `info` y abre la ficha; el nombre/“Cambiar” sigue abriendo el selector de clientes. Funciona también en la barra compacta del carrito.
+- **ClientPickerSheet (lista de clientes):** la fila se separó en avatar clickeable (`verInfo(c)`) y botón de selección (`elegir(c)`), sin botones anidados; tocando la inicial se ve la info sin elegir al cliente.
+- **Nuevo `ClientInfoSheet.vue`:** bottom sheet en mobile / card centrada en desktop (z-index sobre picker y carrito). Muestra cuenta corriente y uso del límite de crédito, lista de precios, contacto (teléfono con acciones de llamar/WhatsApp, dirección, email), zona/subzona, día de visita, frecuencia, categoría, documento, código, última visita, notas y enlace a mapa si tiene coordenadas. Si está online refresca con `GET /api/clientes/{id}`; offline o cliente local muestra los datos guardados con aviso.
+- **Tests:** `tests/test_autoventa_info_cliente.py` de contrato. Build OK.
+
 ### Tipos de venta por producto (unitaria / bulto) + columna Precio por bulto — 19/12/2026
 
 - **Producto:** nuevas columnas `venta_unidad` y `venta_bulto` (booleanas, `NOT NULL DEFAULT 1`, migración SQLite automática). Todos los productos existentes y los nuevos arrancan con **ambos tipos prendidos**. No se permite apagar los dos a la vez.
