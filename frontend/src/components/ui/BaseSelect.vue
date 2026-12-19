@@ -66,7 +66,7 @@ function onChange(e) {
         :disabled="disabled || loading"
         :required="required"
         :aria-invalid="!!error"
-        :aria-describedby="error ? `${inputId}-error` : hint ? `${inputId}-hint` : undefined"
+        :aria-describedby="error ? `${inputId}-error` : (hint || $slots.hint) ? `${inputId}-hint` : undefined"
         class="w-full rounded-lg border bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 appearance-none transition-all duration-200 ease-out-expo cursor-pointer"
         :class="[
           sizeClass,
@@ -101,11 +101,11 @@ function onChange(e) {
       <i class="fa-solid fa-circle-exclamation mr-1"></i>{{ error }}
     </p>
     <p
-      v-else-if="hint"
+      v-else-if="hint || $slots.hint"
       :id="`${inputId}-hint`"
       class="mt-1.5 text-xs text-slate-500 dark:text-slate-400"
     >
-      {{ hint }}
+      <slot name="hint">{{ hint }}</slot>
     </p>
   </div>
 </template>

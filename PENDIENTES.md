@@ -111,6 +111,14 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Rediseño del modal de producto (PC y celular) + precio del bulto total claro — 18/12/2026
+
+- **Modal `Editar/Nuevo Producto`:** pasa a `size=3xl` con layout en dos columnas en desktop y una en mobile, secciones en tarjetas: identidad/imagen arriba, precios + stock/control + clasificación + etiqueta y notas; tabs **Datos generales / Proveedores / Lotes** al editar (los managers se cargan al entrar a su tab). Footer fijo con Cancelar/Guardar; en tabs secundarios Volver a datos/Cerrar.
+- **Precios:** costo y venta con prefijo `$` y badge de margen calculado; precios por lista con **Precio unitario de lista**, **Unidades por bulto** y **Precio del bulto (total)** destacado. Ayuda explícita de que se carga el total del bulto y panel calculado: si hay precio de bulto muestra el equivalente por unidad; si está vacío muestra `unidad × N` sugerido.
+- **BaseInput/BaseSelect:** ahora renderizan de verdad el slot `#hint` (antes los hints del modal se ignoraban).
+- **Incluye:** búsqueda de código, quick-create de categoría/sector/proveedor integrados, toggle de controlar stock, tipo de venta segmentado Unidad/Kilo, y la edición rápida de imagen de la lista.
+- **Tests:** `tests/test_producto_modal_ui.py` de contrato. Build OK.
+
 ### Imágenes de producto: cambio rápido desde la lista + deduplicación por hash y cache — 18/12/2026
 
 - **Productos → lista:** click en la miniatura de la imagen (o en el placeholder) abre directamente el selector de archivo y sube la imagen al instante, sin abrir el modal de edición; muestra spinner en la miniatura, valida tipo/tamaño, actualiza la lista y avisa por toast. El modal sigue teniendo vista previa, URL externa y quitar.
