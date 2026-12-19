@@ -33,7 +33,7 @@ def test_picker_avatar_abre_info_sin_seleccionar_el_cliente():
 
 def test_client_info_sheet_muestra_datos_y_actualiza_online():
     t = _texto(COMPONENTES / "ClientInfoSheet.vue")
-    assert "defineEmits(['close'])" in t
+    assert "defineEmits(['close', 'cobrado'])" in t
     assert "api.get(`/api/clientes/${id}`)" in t
     assert "saldo_cta_corriente" in t
     assert "limite_credito" in t
@@ -48,6 +48,59 @@ def test_client_info_sheet_muestra_datos_y_actualiza_online():
     assert "Sin conexión: mostrando datos guardados." in t
     assert "Cliente creado sin conexión" in t
     assert "gap-632" not in t
+
+
+def test_direccion_abre_submodal_con_copiar_y_maps():
+    info = _texto(COMPONENTES / "ClientInfoSheet.vue")
+    addr = _texto(COMPONENTES / "ClientAddressSheet.vue")
+    assert "import ClientAddressSheet from '@/components/autoventa/ClientAddressSheet.vue'" in info
+    assert "const showDireccion = ref(false)" in info
+    assert '@click="showDireccion = true"' in info
+    assert "<ClientAddressSheet" in info
+    assert ':open="showDireccion"' in info
+    assert "defineEmits(['close'])" in addr
+    assert "navigator.clipboard?.writeText" in addr
+    assert "document.execCommand('copy')" in addr
+    assert "https://www.google.com/maps/search/?api=1&query=" in addr
+    assert "Copiar dirección" in addr
+    assert "Abrir en Maps" in addr
+    assert ":disabled=\"!direccion\"" in addr
+
+
+def test_cuenta_corriente_abre_modal_con_desglose_y_cobro():
+    info = _texto(COMPONENTES / "ClientInfoSheet.vue")
+    cc = _texto(COMPONENTES / "ClientCuentaCorrienteSheet.vue")
+    assert "import ClientCuentaCorrienteSheet from '@/components/autoventa/ClientCuentaCorrienteSheet.vue'" in info
+    assert "const showCuenta = ref(false)" in info
+    assert '@click="showCuenta = true"' in info
+    assert "<ClientCuentaCorrienteSheet" in info
+    assert '@cobrado="onCuentaCobrada"' in info
+    assert "Ver detalle y cobrar" in info
+    assert "api.get(`/api/clientes/${id}/cuenta-corriente`)" in cc
+    assert "store.cobrarSaldo({" in cc
+    assert "clienteId: clienteId.value" in cc
+    assert "saldoActual: saldo.value" in cc
+    assert "saldo_sin_pedidos" in cc
+    assert "Deuda por pedidos" in cc
+    assert "it.producto_nombre" in cc
+    assert "fc(p.pendiente)" in cc
+    assert "Saldar deuda" in cc
+    assert "Cobrar todo (" in cc
+
+
+def test_autoventa_actualiza_saldo_tras_cobro_en_info_y_picker():
+    vista = _texto(VISTA)
+    picker = _texto(COMPONENTES / "ClientPickerSheet.vue")
+    store = _texto(RAIZ / "frontend" / "src" / "stores" / "autoventa.js")
+    assert "function onInfoClienteCobrado(data)" in vista
+    assert 'ultimoCobroCliente.value = {' in vista
+    assert ':ultimo-cobro="ultimoCobroCliente"' in vista
+    assert '@cobrado="onInfoClienteCobrado"' in vista
+    assert "ultimoCobro: { type: Object, default: null }" in picker
+    assert "watch(() => props.ultimoCobro" in picker
+    assert "saldo_cta_corriente: Number(cobro.saldo_cta_corriente ?? cobro.saldo ?? 0)" in picker
+    assert "clienteId = null, saldoActual = null" in store
+    assert "cliente_id: objetivoId" in store
 
 
 def test_autoventa_view_conecta_bar_picker_carrito_y_sheet():

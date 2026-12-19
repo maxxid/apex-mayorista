@@ -111,6 +111,15 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Autoventa: submodal de dirección y cuenta corriente con desglose de deuda — 19/12/2026
+
+- **Submodal de dirección (`ClientAddressSheet.vue`):** al tocar la fila de dirección en la ficha del cliente se abre un sheet con la dirección completa (o “Sin dirección cargada”), coordenadas GPS si existen, botón **Copiar dirección** (Clipboard API con fallback `execCommand`, feedback “¡Copiada!”) y botón **Abrir en Maps** (Google Maps por coordenadas o por dirección). z-index sobre la ficha, mobile bottom sheet / desktop card.
+- **Cuenta corriente clickeable:** la tarjeta de cuenta corriente de la ficha ahora es un botón con chevron y texto “Ver detalle y cobrar” / “Ver detalle”. Abre `ClientCuentaCorrienteSheet.vue` (z-index sobre la ficha).
+- **Modal de cuenta corriente y cobro:** muestra deuda total, límite/uso, y el desglose por pedidos/ventas en cuenta corriente con fecha, número, origen, ítems (producto, cantidad, unidad, precio, descuento, subtotal, bonificados), total, pagado y pendiente. Incluye saldo anterior/sin pedidos si la deuda supera los documentos; imputa pagos FIFO a los documentos más antiguos. Permite saldar parcial o totalmente con medio de pago, usando la caja de la ruta; funciona también para un cliente abierto desde la lista (no solo el seleccionado).
+- **Backend:** nuevo `cuenta_corriente_service.desglose_deuda` y endpoint `GET /api/clientes/{cliente_id}/cuenta-corriente` (403/404 según corresponda, permiso autenticado). El saldo real sigue siendo `Cliente.saldo_cta_corriente`; el desglose es una apertura explicativa. `store.cobrarSaldo` acepta `clienteId` y `saldoActual` para cobrar a cualquier cliente y actualiza caja/cache/seleccionado correctamente.
+- **Sincronización UI:** tras cobrar se actualiza la ficha, el saldo del cliente seleccionado, la fila del picker (`ultimoCobro`) y se recarga el desglose en el modal.
+- **Tests:** `tests/test_cuenta_corriente_cliente.py` (desglose, FIFO, fallback venta sin pedido, endpoint) y contrato ampliado en `tests/test_autoventa_info_cliente.py`. Build OK.
+
 ### Autoventa: icono de inicial del cliente abre su ficha de información — 19/12/2026
 
 - **ClientBar (cliente seleccionado):** el círculo con la inicial ahora es un botón con insignia `i` que emite `info` y abre la ficha; el nombre/“Cambiar” sigue abriendo el selector de clientes. Funciona también en la barra compacta del carrito.

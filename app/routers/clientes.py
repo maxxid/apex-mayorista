@@ -17,7 +17,7 @@ from app.models.zona import Zona
 from app.schemas.common import RespuestaData, RespuestaLista
 from app.auth.dependencies import get_current_user, require_role
 from app.models.usuario import Usuario
-from app.services import auditoria_service, caja_service, precio_service, stock_service, telefono_service, wa_service
+from app.services import auditoria_service, caja_service, cuenta_corriente_service, precio_service, stock_service, telefono_service, wa_service
 
 router = APIRouter(prefix="/api/clientes", tags=["Clientes"])
 
@@ -421,6 +421,22 @@ def reasignar(
     return RespuestaData(
         data={"afectados": len(clientes), "zona_id": zona.id, "subzona_id": data.subzona_id},
         message=f"{len(clientes)} cliente(s) movidos a {zona.nombre}",
+    )
+
+
+@router.get("/{cliente_id}/cuenta-corriente", response_model=RespuestaData)
+def cuenta_corriente(
+    cliente_id: int,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_current_user),
+):
+    """Devuelve la deuda del cliente abierta por pedidos/ventas en cuenta corriente."""
+    cliente = db.query(Cliente).filter(Cliente.id == cliente_id).first()
+    if not cliente:
+        raise HTTPException(status_code=404, detail="Cliente no encontrado")
+    return RespuestaData(
+        data=cuenta_corriente_service.desglose_deuda(db, cliente),
+        message="Cuenta corriente del cliente",
     )
 
 

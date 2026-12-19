@@ -9,6 +9,7 @@ import { formatCurrency as fc } from '@/composables/useUtils'
 const props = defineProps({
   open: { type: Boolean, default: false },
   online: { type: Boolean, default: true },
+  ultimoCobro: { type: Object, default: null },
 })
 
 const emit = defineEmits(['close', 'seleccionar', 'info'])
@@ -155,6 +156,17 @@ function elegir(c) {
 function verInfo(c) {
   emit('info', c)
 }
+
+watch(() => props.ultimoCobro, (cobro) => {
+  if (!cobro?.id) return
+  const idx = clientes.value.findIndex(c => String(c.id) === String(cobro.id))
+  if (idx !== -1) {
+    clientes.value[idx] = {
+      ...clientes.value[idx],
+      saldo_cta_corriente: Number(cobro.saldo_cta_corriente ?? cobro.saldo ?? 0),
+    }
+  }
+})
 
 function abrirForm() {
   creando.value = true

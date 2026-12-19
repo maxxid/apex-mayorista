@@ -43,6 +43,7 @@ onUnmounted(() => {
 const showCliente = ref(false)
 const showClienteInfo = ref(false)
 const clienteInfo = ref(null)
+const ultimoCobroCliente = ref(null)
 const showCarrito = ref(false)
 const showImpresora = ref(false)
 const showTicket = ref(false)
@@ -251,6 +252,23 @@ function abrirInfoCliente(c = null) {
   if (!objetivo) return
   clienteInfo.value = objetivo
   showClienteInfo.value = true
+}
+
+function onInfoClienteCobrado(data) {
+  const id = data?.cliente_id ?? clienteInfo.value?.id
+  const saldo = Number(
+    data?.saldo_nuevo ?? data?.cobro?.saldo_nuevo ?? data?.cliente?.saldo_cta_corriente
+  )
+  if (clienteInfo.value && String(clienteInfo.value.id) === String(id) && Number.isFinite(saldo)) {
+    clienteInfo.value = { ...clienteInfo.value, saldo_cta_corriente: saldo }
+  }
+  if (id != null && Number.isFinite(saldo)) {
+    ultimoCobroCliente.value = {
+      id,
+      saldo_cta_corriente: saldo,
+      ts: Date.now(),
+    }
+  }
 }
 
 function abrirCobroSaldo() {
@@ -895,6 +913,7 @@ function cerrarSesionMenu() {
     <ClientPickerSheet
       :open="showCliente"
       :online="store.online"
+      :ultimo-cobro="ultimoCobroCliente"
       @close="showCliente = false"
       @seleccionar="onSeleccionarCliente"
       @info="abrirInfoCliente"
@@ -905,6 +924,7 @@ function cerrarSesionMenu() {
       :cliente="clienteInfo"
       :online="store.online"
       @close="showClienteInfo = false"
+      @cobrado="onInfoClienteCobrado"
     />
 
     <FilterSortSheet :open="showFiltros" @close="cerrarFiltros" />

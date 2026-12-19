@@ -971,19 +971,25 @@ export const useAutoventaStore = defineStore('autoventa', () => {
 
   // ── Cobro de saldo pendiente (cuenta corriente) en la ruta ─────────────
   // Online: baja la deuda en el servidor y suma el cobro a la caja de la ruta.
-  async function cobrarSaldo({ monto, medio_pago = 'efectivo' }) {
-    if (!cliente.value) throw new Error('Elegí un cliente primero')
+  async function cobrarSaldo({ monto, medio_pago = 'efectivo', clienteId = null, saldoActual = null }) {
+    const objetivoId = clienteId ?? cliente.value?.id
+    if (objetivoId == null) throw new Error('Elegí un cliente primero')
     if (!ruta.value) throw new Error('Iniciá una ruta primero')
     if (!online.value) throw new Error('Necesitás conexión para cobrar un saldo pendiente.')
+    const esSeleccionado = cliente.value && String(cliente.value.id) === String(objetivoId)
+    const saldoBase = saldoActual != null
+      ? saldoActual
+      : (esSeleccionado ? cliente.value?.saldo_cta_corriente : null)
+    if (saldoBase == null) throw new Error('No se encontró el saldo del cliente')
     const montoNum = _round2(monto)
     if (!(montoNum > 0)) throw new Error('Ingresá un monto válido')
-    const saldo = _round2(cliente.value.saldo_cta_corriente || 0)
+    const saldo = _round2(saldoBase || 0)
     if (montoNum > saldo + 0.005) throw new Error('El monto no puede superar el saldo pendiente')
 
     let data
     try {
       data = _obj(await api.post('/api/autoventa/cobro-saldo', {
-        cliente_id: cliente.value.id,
+        cliente_id: objetivoId,
         monto: montoNum,
         medio_pago,
         idempotency_key: nuevaKey(),
@@ -997,7 +1003,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     const nuevoSaldo = Number(
       data?.cobro?.saldo_nuevo ?? data?.cliente?.saldo_cta_corriente ?? (saldo - montoNum)
     )
-    if (cliente.value) {
+    if (esSeleccionado) {
       cliente.value = { ...cliente.value, saldo_cta_corriente: nuevoSaldo }
     }
     if (data?.caja) {
@@ -1006,8 +1012,8 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     }
     try {
       const cache = await offlineGet('clientes')
-      if (Array.isArray(cache) && cache.length && cliente.value) {
-        const idx = cache.findIndex(c => String(c.id) === String(cliente.value.id))
+      if (Array.isArray(cache) && cache.length) {
+        const idx = cache.findIndex(c => String(c.id) === String(objetivoId))
         if (idx !== -1) {
           cache[idx] = { ...cache[idx], saldo_cta_corriente: nuevoSaldo }
           await offlineSet('clientes', cache)

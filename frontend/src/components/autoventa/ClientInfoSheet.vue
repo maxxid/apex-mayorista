@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import api from '@/services/api'
 import { formatCurrency as fc } from '@/composables/useUtils'
+import ClientAddressSheet from '@/components/autoventa/ClientAddressSheet.vue'
+import ClientCuentaCorrienteSheet from '@/components/autoventa/ClientCuentaCorrienteSheet.vue'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -9,7 +11,7 @@ const props = defineProps({
   online: { type: Boolean, default: true },
 })
 
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'cobrado'])
 
 const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
 const CATEGORIAS = {
@@ -29,6 +31,8 @@ const FRECUENCIAS = {
 const detalle = ref(null)
 const cargando = ref(false)
 const aviso = ref('')
+const showDireccion = ref(false)
+const showCuenta = ref(false)
 
 const clienteVista = computed(() => ({ ...(props.cliente || {}), ...(detalle.value || {}) }))
 const esLocal = computed(() =>
@@ -134,16 +138,31 @@ async function cargarDetalle() {
   }
 }
 
-watch(
-  () => [props.open, props.cliente?.id],
-  ([abierto]) => {
-    if (!abierto) return
-    detalle.value = null
-    cargando.value = false
-    cargarDetalle()
-  },
-  { immediate: true }
-)
+function reiniciarFicha() {
+  detalle.value = null
+  cargando.value = false
+  showDireccion.value = false
+  showCuenta.value = false
+  cargarDetalle()
+}
+
+watch(() => props.open, (abierto) => {
+  if (abierto) reiniciarFicha()
+}, { immediate: true })
+
+watch(() => props.cliente?.id, (nuevo, viejo) => {
+  if (props.open && nuevo !== viejo) reiniciarFicha()
+})
+
+function onCuentaCobrada(data) {
+  const nuevo = Number(
+    data?.saldo_nuevo ?? data?.cobro?.saldo_nuevo ?? data?.cliente?.saldo_cta_corriente
+  )
+  if (Number.isFinite(nuevo)) {
+    detalle.value = { ...(detalle.value || {}), saldo_cta_corriente: nuevo }
+  }
+  emit('cobrado', data)
+}
 </script>
 
 <template>
@@ -211,15 +230,22 @@ watch(
 
             <!-- Deuda / crédito y lista -->
             <div class="grid grid-cols-2 gap-2">
-              <div
-                class="rounded-2xl border p-3"
+              <button
+                type="button"
+                class="rounded-2xl border p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 transition-colors hover:brightness-[0.98] active:scale-[0.99]"
                 :class="saldo > 0
                   ? 'bg-rose-50 dark:bg-rose-900/20 border-rose-200 dark:border-rose-800'
                   : 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800'"
+                :title="saldo > 0 ? 'Ver detalle de deuda y cobrar' : 'Ver cuenta corriente'"
+                :aria-label="`Ver cuenta corriente de ${clienteVista.nombre || 'el cliente'}`"
+                @click="showCuenta = true"
               >
-                <p class="text-[9px] uppercase tracking-wider font-bold" :class="saldo > 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'">
-                  Cuenta corriente
-                </p>
+                <div class="flex items-center justify-between gap-1">
+                  <p class="text-[9px] uppercase tracking-wider font-bold" :class="saldo > 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'">
+                    Cuenta corriente
+                  </p>
+                  <i class="fa-solid fa-chevron-right text-[9px]" :class="saldo > 0 ? 'text-rose-300' : 'text-emerald-400/70'"></i>
+                </div>
                 <p class="font-mono-data font-bold text-lg leading-tight mt-0.5" :class="saldo > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'">
                   {{ fc(saldo) }}
                 </p>
@@ -234,7 +260,10 @@ watch(
                 <p v-else class="text-[10px] mt-1 text-slate-500 dark:text-slate-400">
                   {{ saldo > 0 ? 'Sin límite cargado' : 'Sin deuda' }}
                 </p>
-              </div>
+                <p class="text-[9px] font-bold mt-1.5" :class="saldo > 0 ? 'text-rose-500' : 'text-emerald-600 dark:text-emerald-400'">
+                  {{ saldo > 0 ? 'Ver detalle y cobrar' : 'Ver detalle' }}
+                </p>
+              </button>
 
               <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3">
                 <p class="text-[9px] uppercase tracking-wider font-bold text-slate-400">Lista de precios</p>
@@ -249,7 +278,7 @@ watch(
 
             <!-- Contacto -->
             <section
-              v-if="telefono || direccion || email"
+              v-if="telefono || direccion || email || mapaUrl"
               class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-2.5"
             >
               <h3 class="text-[10px] uppercase tracking-wider font-bold text-slate-400">Contacto</h3>
@@ -283,10 +312,21 @@ watch(
                 </div>
               </div>
 
-              <div v-if="direccion" class="flex items-start gap-2">
-                <i class="fa-solid fa-location-dot text-slate-400 text-[11px] mt-0.5"></i>
-                <p class="text-xs text-slate-700 dark:text-slate-200 leading-snug">{{ direccion }}</p>
-              </div>
+              <button
+                v-if="direccion || mapaUrl"
+                type="button"
+                class="w-full flex items-center gap-2 rounded-xl -mx-1 px-1 py-1 text-left outline-none hover:bg-slate-50 dark:hover:bg-slate-800/60 focus-visible:ring-2 focus-visible:ring-brand-500/40 transition-colors"
+                :title="direccion ? 'Ver dirección, copiar o abrir en Maps' : 'Ver ubicación en el mapa'"
+                aria-label="Ver dirección del cliente"
+                @click="showDireccion = true"
+              >
+                <i class="fa-solid fa-location-dot text-slate-400 text-[11px] shrink-0"></i>
+                <span class="min-w-0 flex-1">
+                  <span class="block text-[9px] uppercase tracking-wider text-slate-400 font-semibold">Dirección</span>
+                  <span class="block text-xs text-slate-700 dark:text-slate-200 leading-snug">{{ direccion || 'Ubicación GPS cargada' }}</span>
+                </span>
+                <i class="fa-solid fa-chevron-right text-[9px] text-slate-300 shrink-0"></i>
+              </button>
 
               <div v-if="email" class="flex items-start gap-2">
                 <i class="fa-solid fa-envelope text-slate-400 text-[11px] mt-0.5"></i>
@@ -341,15 +381,6 @@ watch(
                 <i class="fa-solid fa-note-sticky mr-1"></i>{{ notas }}
               </div>
 
-              <a
-                v-if="mapaUrl"
-                :href="mapaUrl"
-                target="_blank"
-                rel="noopener"
-                class="inline-flex items-center gap-1.5 text-[11px] font-bold text-brand-600 dark:text-brand-400 hover:underline"
-              >
-                <i class="fa-solid fa-map-location-dot"></i> Ver ubicación en el mapa
-              </a>
             </section>
           </div>
 
@@ -366,4 +397,18 @@ watch(
       </div>
     </Transition>
   </Teleport>
+
+  <ClientAddressSheet
+    :open="showDireccion"
+    :cliente="clienteVista"
+    @close="showDireccion = false"
+  />
+
+  <ClientCuentaCorrienteSheet
+    :open="showCuenta"
+    :cliente="clienteVista"
+    :online="online"
+    @close="showCuenta = false"
+    @cobrado="onCuentaCobrada"
+  />
 </template>
