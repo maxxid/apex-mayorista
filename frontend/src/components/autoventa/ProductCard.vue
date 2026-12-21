@@ -7,6 +7,7 @@ const props = defineProps({
   producto: { type: Object, required: true },
   cantidadUnidad: { type: Number, default: 0 },
   cantidadBulto: { type: Number, default: 0 },
+  vista: { type: String, default: 'grilla' }, // grilla | lista
 })
 
 const emit = defineEmits(['set'])
@@ -94,9 +95,15 @@ function set(unidad, cantidad) {
 </script>
 
 <template>
-  <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col shadow-sm transition-all hover:border-brand-300 dark:hover:border-brand-700 hover:shadow-md active:scale-[0.99]">
+  <div
+    class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex shadow-sm transition-all hover:border-brand-300 dark:hover:border-brand-700 hover:shadow-md active:scale-[0.99]"
+    :class="vista === 'lista' ? 'flex-row items-center' : 'flex-col'"
+  >
     <!-- Visual -->
-    <div class="relative h-28 sm:h-32 overflow-hidden" :class="tileColor">
+    <div
+      class="relative overflow-hidden shrink-0"
+      :class="[tileColor, vista === 'lista' ? 'w-16 h-16 sm:w-20 sm:h-20 m-2 mr-0 rounded-xl' : 'h-28 sm:h-32']"
+    >
       <img
         v-if="producto.imagen_url && !imgError"
         :src="producto.imagen_url"
@@ -105,52 +112,70 @@ function set(unidad, cantidad) {
         class="absolute inset-0 w-full h-full object-cover"
         @error="imgError = true"
       />
-      <span v-else class="absolute inset-0 flex items-center justify-center text-3xl leading-none select-none">{{ emoji }}</span>
+      <span
+        v-else
+        class="absolute inset-0 flex items-center justify-center leading-none select-none"
+        :class="vista === 'lista' ? 'text-2xl' : 'text-3xl'"
+      >{{ emoji }}</span>
       <span
         v-if="!tieneStock"
-        class="absolute top-1.5 left-1.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-red-500 text-white"
+        class="absolute font-bold rounded bg-red-500 text-white"
+        :class="vista === 'lista' ? 'top-1 left-1 text-[7px] px-1 py-0.5' : 'top-1.5 left-1.5 text-[9px] px-1.5 py-0.5'"
       >SIN STOCK</span>
       <span
         v-if="totalEnCarrito > 0"
-        class="absolute top-1.5 right-1.5 min-w-[1.4rem] h-5 px-1 flex items-center justify-center rounded-full bg-brand-600 text-white text-[10px] font-bold font-mono-data shadow"
+        class="absolute px-1 flex items-center justify-center rounded-full bg-brand-600 text-white font-bold font-mono-data shadow"
+        :class="vista === 'lista' ? 'top-1 right-1 min-w-[1.2rem] h-4 text-[9px]' : 'top-1.5 right-1.5 min-w-[1.4rem] h-5 text-[10px]'"
       >{{ totalEnCarrito }}</span>
       <span
         v-if="muestraGrupo"
-        class="absolute bottom-1.5 left-1.5 text-[8px] font-bold px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-900/80 text-brand-700 dark:text-brand-300 backdrop-blur"
+        class="absolute font-bold rounded bg-white/80 dark:bg-slate-900/80 text-brand-700 dark:text-brand-300 backdrop-blur"
+        :class="vista === 'lista' ? 'bottom-1 left-1 text-[7px] px-1 py-0.5' : 'bottom-1.5 left-1.5 text-[8px] px-1.5 py-0.5'"
       >MIXTO</span>
     </div>
 
-    <div class="p-2 flex flex-col flex-1 gap-1">
-      <div class="min-w-0">
-        <p class="text-[11px] font-semibold text-slate-800 dark:text-slate-100 leading-tight line-clamp-2">
-          {{ producto.nombre }}
-        </p>
-        <p class="text-[10px] text-slate-400 leading-tight truncate mt-0.5">
-          {{ producto.marca || producto.categoria_nombre || '\u00A0' }}
-        </p>
+    <div
+      class="flex-1 min-w-0"
+      :class="vista === 'lista' ? 'flex items-center gap-2 py-2 pr-2' : 'p-2 flex flex-col gap-1'"
+    >
+      <div class="min-w-0 flex-1 space-y-1">
+        <div class="min-w-0">
+          <p class="text-[11px] font-semibold text-slate-800 dark:text-slate-100 leading-tight line-clamp-2">
+            {{ producto.nombre }}
+          </p>
+          <p class="text-[10px] text-slate-400 leading-tight truncate mt-0.5">
+            {{ producto.marca || producto.categoria_nombre || '\u00A0' }}
+          </p>
+        </div>
+
+        <!-- Precios: unidad y bulto según los tipos de venta habilitados -->
+        <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-slate-600 dark:text-slate-300 min-w-0">
+          <p v-if="vendeUnidad" class="text-[10px] leading-none whitespace-nowrap">
+            u <strong class="font-mono-data text-[12px] text-slate-900 dark:text-white">{{ fc(producto.precio_unidad) }}</strong>
+          </p>
+          <p v-if="hayBulto" class="text-[10px] leading-none whitespace-nowrap">
+            b×{{ factor }} <strong
+              class="font-mono-data"
+              :class="vendeUnidad ? 'text-[10px] text-slate-700 dark:text-slate-200' : 'text-[12px] text-slate-900 dark:text-white'"
+            >{{ fc(producto.precio_bulto) }}</strong>
+          </p>
+          <p v-else-if="muestraGrupo" class="text-[9px] leading-tight text-brand-600 dark:text-brand-400 font-semibold truncate">
+            Mixto {{ producto.grupo_bulto_nombre || '' }} · {{ producto.grupo_bulto_unidades || factor }} u.
+          </p>
+        </div>
+
+        <p class="text-[10px] leading-none" :class="stockClass">{{ stockTexto }}</p>
       </div>
 
-      <!-- Precios: unidad y bulto según los tipos de venta habilitados -->
-      <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-slate-600 dark:text-slate-300 min-w-0">
-        <p v-if="vendeUnidad" class="text-[10px] leading-none whitespace-nowrap">
-          u <strong class="font-mono-data text-[12px] text-slate-900 dark:text-white">{{ fc(producto.precio_unidad) }}</strong>
-        </p>
-        <p v-if="hayBulto" class="text-[10px] leading-none whitespace-nowrap">
-          b×{{ factor }} <strong
-            class="font-mono-data"
-            :class="vendeUnidad ? 'text-[10px] text-slate-700 dark:text-slate-200' : 'text-[12px] text-slate-900 dark:text-white'"
-          >{{ fc(producto.precio_bulto) }}</strong>
-        </p>
-        <p v-else-if="muestraGrupo" class="text-[9px] leading-tight text-brand-600 dark:text-brand-400 font-semibold truncate">
-          Mixto {{ producto.grupo_bulto_nombre || '' }} · {{ producto.grupo_bulto_unidades || factor }} u.
-        </p>
-      </div>
-
-      <p class="text-[10px] leading-none" :class="stockClass">{{ stockTexto }}</p>
-
-      <div class="mt-auto pt-1 space-y-1.5">
+      <div
+        :class="vista === 'lista' ? 'shrink-0 flex flex-col items-end gap-1.5' : 'mt-auto pt-1 space-y-1.5'"
+      >
         <!-- Selector de unidad: solo si se puede vender de las dos formas -->
-        <div v-if="hayBulto && vendeUnidad" class="flex rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 text-[10px] font-bold">
+        <div
+          v-if="hayBulto && vendeUnidad"
+          class="flex rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 text-[10px] font-bold"
+          :class="vista === 'lista' ? 'w-24' : ''"
+        >
           <button
             type="button"
             class="flex-1 py-1 transition-colors"
@@ -181,7 +206,8 @@ function set(unidad, cantidad) {
         <button
           v-else
           type="button"
-          class="w-full h-8 rounded-xl bg-brand-600 text-white text-xs font-bold hover:bg-brand-700 active:bg-brand-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 flex items-center justify-center gap-1.5"
+          class="h-8 rounded-xl bg-brand-600 text-white font-bold hover:bg-brand-700 active:bg-brand-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 flex items-center justify-center gap-1.5"
+          :class="vista === 'lista' ? 'px-3 text-[11px] whitespace-nowrap' : 'w-full text-xs'"
           @click="set(unidadSel, 1)"
         >
           <i class="fa-solid fa-plus text-[10px]"></i>

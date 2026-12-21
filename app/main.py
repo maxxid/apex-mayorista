@@ -425,6 +425,9 @@ def _migrate_new_columns():
         if "permisos" not in existentes_us:
             conn.execute(sa.text("ALTER TABLE usuarios ADD COLUMN permisos TEXT NOT NULL DEFAULT '[]'"))
             conn.commit()
+        if "preferencias" not in existentes_us:
+            conn.execute(sa.text("ALTER TABLE usuarios ADD COLUMN preferencias TEXT NOT NULL DEFAULT '{}'"))
+            conn.commit()
         # Cuentas corrientes con proveedor: saldo cacheado en el maestro
         # (la verdad son las filas de deudas_proveedor y pagos_proveedor).
         existentes_prov = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(proveedores)"))]

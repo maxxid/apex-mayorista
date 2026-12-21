@@ -1,5 +1,8 @@
 """Router de Autenticación: login, registro, perfil."""
 
+import json
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
@@ -31,6 +34,19 @@ class TokenResponse(BaseModel):
     username: str
     rol: str
     nombre: str
+
+
+class PreferenciasUpdate(BaseModel):
+    preferencias: dict[str, Any] = Field(default_factory=dict)
+
+
+def preferencias_de(user: Usuario) -> dict[str, Any]:
+    """Lee el JSON de preferencias del usuario, tolerando datos viejos/inválidos."""
+    try:
+        datos = json.loads(user.preferencias or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return datos if isinstance(datos, dict) else {}
 
 
 @router.post("/login", response_model=RespuestaData[TokenResponse])
@@ -96,4 +112,32 @@ def me(user: Usuario = Depends(get_current_user)):
         "nombre": user.nombre,
         "rol": user.rol,
         "ultimo_login": user.ultimo_login.isoformat() if user.ultimo_login else None,
+        "preferencias": preferencias_de(user),
     })
+
+
+@router.get("/preferencias", response_model=RespuestaData)
+def obtener_preferencias(user: Usuario = Depends(get_current_user)):
+    """Preferencias de interfaz del usuario autenticado (viajan con la cuenta)."""
+    return RespuestaData(data=preferencias_de(user))
+
+
+@router.put("/preferencias", response_model=RespuestaData)
+def actualizar_preferencias(
+    data: PreferenciasUpdate,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_current_user),
+):
+    """Actualiza parcialmente las preferencias del usuario autenticado."""
+    nuevas = dict(data.preferencias or {})
+    if "autoventa_vista" in nuevas and nuevas["autoventa_vista"] not in ("grilla", "lista"):
+        raise HTTPException(status_code=400, detail="Vista de Autoventa inválida")
+    actuales = preferencias_de(user)
+    actuales.update(nuevas)
+    texto = json.dumps(actuales, ensure_ascii=False)
+    if len(texto) > 4000:
+        raise HTTPException(status_code=400, detail="Las preferencias son demasiado grandes")
+    user.preferencias = texto
+    db.commit()
+    db.refresh(user)
+    return RespuestaData(data=preferencias_de(user), message="Preferencias actualizadas")

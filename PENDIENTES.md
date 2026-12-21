@@ -111,6 +111,13 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Autoventa: botón Lista / Grilla con preferencia guardada en el usuario — 21/12/2026
+
+- **UI:** al lado de **Filtrar y ordenar** hay un botón que alterna entre grilla y lista (ícono y texto cambian según el modo actual; `aria-label` y `title` explican la acción). En modo lista `ProductCard` se compacta a una fila horizontal con miniatura, nombre/marca, precios, stock, selector U/B, stepper/Agregar; el skeleton de carga también respeta el modo. En mobile (390 px) y desktop no genera scroll horizontal.
+- **Persistencia en el usuario:** nueva columna JSON `usuarios.preferencias` (migración SQLite en `_migrate_new_columns`) y endpoints autenticados `GET/PUT /api/auth/preferencias` (el PUT valida `autoventa_vista` = `grilla|lista` y fusiona cambios parciales); `/api/auth/me` también las devuelve. Nuevo store `frontend/src/stores/userPreferences.js`: la fuente de verdad es la cuenta, con caché por `username` en localStorage para arrancar rápido y seguir sin conexión; si se cambia offline queda `pendiente` y se empuja al servidor en la próxima carga. Un contador de versión evita que una respuesta vieja pise un click reciente.
+- **Tests:** `tests/test_usuario_preferencias.py` (aislamiento por usuario, merge parcial, validaciones, JSON corrupto, migración) y contrato de UI en `tests/test_autoventa_vista_lista.py`.
+- **Verificación:** Chrome móvil (390×844) y desktop (1280×900): botón al lado del filtro, cambio a lista con tarjetas de 366×89 px en mobile, persistencia en backend (`{"autoventa_vista":"lista"}`), recarga borrando la caché local y recuperando lista desde el usuario, vuelta a grilla guardada en backend. Sin errores de consola. Build OK. Suite completa: solo las 3 fallas preexistentes conocidas.
+
 ### Autoventa: entrega parcial con carrito Pedido / Entrega ahora — 21/12/2026
 
 - **Carrito (`CartSheet.vue`):** debajo de los productos pedidos se agrega el separador `--- entrega ahora ---`. Manteniendo presionado un producto (touch o mouse, ~180 ms) se lo arrastra con feedback visual y auto-scroll hacia/desde Pedido o Entrega ahora. También hay botones de respaldo (`Entregar`, `A pedido`, `Entregar todo` / `Volver todo a pedido`) y los steppers permiten entregar solo una parte: el resto queda prometido en la misma línea (se muestra en ambas secciones).

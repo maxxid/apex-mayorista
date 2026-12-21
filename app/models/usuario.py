@@ -40,6 +40,9 @@ class Usuario(Base):
     # JSON con los permisos especiales otorgados a esta persona, p. ej.
     # ["ver_reportes"]. Ver app/auth/permisos.py. El dueño no necesita ninguno.
     permisos = Column(Text, nullable=False, default="[]")
+    # Preferencias de la interfaz por usuario (JSON), p. ej.
+    # {"autoventa_vista": "lista"}. Viajan con la cuenta, no con el navegador.
+    preferencias = Column(Text, nullable=False, default="{}")
     activo = Column(Boolean, default=True)
     ultimo_login = Column(DateTime, nullable=True)
 

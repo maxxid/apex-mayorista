@@ -2,6 +2,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAutoventaStore } from '@/stores/autoventa'
+import { useUserPreferencesStore } from '@/stores/userPreferences'
 import { useToastStore } from '@/stores/toasts'
 import { useBluetoothPrinter, medioLabel } from '@/composables/useBluetoothPrinter'
 import { formatCurrency as fc, formatCurrencyShort } from '@/composables/useUtils'
@@ -21,8 +22,15 @@ import OfflineSheet from '@/components/autoventa/OfflineSheet.vue'
 
 const router = useRouter()
 const store = useAutoventaStore()
+const prefs = useUserPreferencesStore()
 const toast = useToastStore()
 const printer = useBluetoothPrinter()
+
+// Vista del catálogo (lista/grilla): preferencia guardada en el usuario.
+const vistaProductos = computed(() => prefs.prefs.autoventa_vista === 'lista' ? 'lista' : 'grilla')
+function toggleVistaProductos() {
+  prefs.setVistaAutoventa(vistaProductos.value === 'grilla' ? 'lista' : 'grilla')
+}
 
 // ── Conectividad / offline (estado en el store) ──────────────────────────
 const rootEl = ref(null)
@@ -211,6 +219,7 @@ function onScrollVentana() {
 
 // ── Acciones ─────────────────────────────────────────────────────────────
 onMounted(async () => {
+  prefs.cargar()
   store.initOffline()
   await store.cargarRuta()
   if (store.ruta) {
@@ -830,6 +839,16 @@ function cerrarSesionMenu() {
             Filtrar y ordenar
             <span v-if="store.hayFiltros" class="w-1.5 h-1.5 rounded-full bg-brand-500"></span>
           </button>
+          <button
+            type="button"
+            :title="vistaProductos === 'grilla' ? 'Ver productos en lista' : 'Ver productos en grilla'"
+            :aria-label="vistaProductos === 'grilla' ? 'Ver productos en lista' : 'Ver productos en grilla'"
+            class="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-brand-300 dark:hover:border-brand-700 text-xs font-bold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+            @click="toggleVistaProductos"
+          >
+            <i class="fa-solid" :class="vistaProductos === 'grilla' ? 'fa-list' : 'fa-table-cells'" aria-hidden="true"></i>
+            {{ vistaProductos === 'grilla' ? 'Lista' : 'Grilla' }}
+          </button>
           <span class="text-[11px] text-slate-400 ml-auto font-mono-data">
             <template v-if="esHabituales">{{ lista.length }} prod.</template>
             <template v-else>
@@ -839,10 +858,23 @@ function cerrarSesionMenu() {
         </div>
 
         <!-- Estados -->
-        <div v-if="store.cargandoCatalogo" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 md:gap-3">
-          <div v-for="i in 6" :key="i" class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
-            <div class="aspect-square bg-slate-200/70 dark:bg-slate-800 animate-pulse"></div>
-            <div class="p-2 space-y-1.5">
+        <div
+          v-if="store.cargandoCatalogo"
+          :class="vistaProductos === 'lista'
+            ? 'space-y-2'
+            : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 md:gap-3'"
+        >
+          <div
+            v-for="i in 6"
+            :key="i"
+            class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden"
+            :class="vistaProductos === 'lista' ? 'flex items-center gap-2 p-2' : ''"
+          >
+            <div
+              class="bg-slate-200/70 dark:bg-slate-800 animate-pulse"
+              :class="vistaProductos === 'lista' ? 'w-16 h-16 rounded-xl shrink-0' : 'aspect-square'"
+            ></div>
+            <div :class="vistaProductos === 'lista' ? 'flex-1 space-y-1.5' : 'p-2 space-y-1.5'">
               <div class="h-3 rounded bg-slate-200/70 dark:bg-slate-800 animate-pulse"></div>
               <div class="h-3 w-2/3 rounded bg-slate-200/70 dark:bg-slate-800 animate-pulse"></div>
             </div>
@@ -850,13 +882,19 @@ function cerrarSesionMenu() {
         </div>
 
         <template v-else>
-          <div v-if="lista.length" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 md:gap-3">
+          <div
+            v-if="lista.length"
+            :class="vistaProductos === 'lista'
+              ? 'space-y-2'
+              : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 md:gap-3'"
+          >
             <ProductCard
               v-for="p in lista"
               :key="p.id"
               :producto="p"
               :cantidad-unidad="store.cantidadDe(p.id, 'unidad')"
               :cantidad-bulto="store.cantidadDe(p.id, 'bulto')"
+              :vista="vistaProductos"
               @set="onSet(p, $event)"
             />
           </div>
