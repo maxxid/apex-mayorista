@@ -6,6 +6,7 @@ import { useUserPreferencesStore } from '@/stores/userPreferences'
 import { useToastStore } from '@/stores/toasts'
 import { useBluetoothPrinter, medioLabel } from '@/composables/useBluetoothPrinter'
 import { formatCurrency as fc, formatCurrencyShort } from '@/composables/useUtils'
+import { useOverlayHistory } from '@/composables/useOverlayHistory'
 import ClientBar from '@/components/autoventa/ClientBar.vue'
 import ClientPickerSheet from '@/components/autoventa/ClientPickerSheet.vue'
 import ClientInfoSheet from '@/components/autoventa/ClientInfoSheet.vue'
@@ -555,6 +556,25 @@ async function onImprimirPendientes() {
 function cerrarSesionMenu() {
   menuAbierto.value = false
 }
+
+// Botón atrás de Android: cierra el sheet/modal de arriba (carrito, clientes,
+// ficha, filtros, éxito, etc.) en vez de salirse de Autoventa. La ficha del
+// cliente registra sus propios sub-sheets en el mismo historial compartido.
+useOverlayHistory(() => [
+  { key: 'carrito', abierto: showCarrito.value, cerrar: () => { showCarrito.value = false } },
+  { key: 'clientes', abierto: showCliente.value, cerrar: () => { showCliente.value = false } },
+  { key: 'filtros', abierto: showFiltros.value, cerrar: () => cerrarFiltros() },
+  { key: 'info', abierto: showClienteInfo.value, cerrar: () => { showClienteInfo.value = false } },
+  { key: 'noCompra', abierto: showNoCompra.value, cerrar: () => { if (!registrandoNoCompra.value) showNoCompra.value = false } },
+  { key: 'impresora', abierto: showImpresora.value, cerrar: () => { showImpresora.value = false } },
+  { key: 'offline', abierto: showOffline.value, cerrar: () => { showOffline.value = false } },
+  { key: 'caja', abierto: showCaja.value, cerrar: () => { showCaja.value = false } },
+  { key: 'cobrarSaldo', abierto: showCobrarSaldo.value, cerrar: () => { showCobrarSaldo.value = false } },
+  { key: 'exito', abierto: showExito.value, cerrar: () => { nuevaVenta() } },
+  { key: 'ticket', abierto: showTicket.value, cerrar: () => { showTicket.value = false } },
+  { key: 'stockConfirm', abierto: showStockConfirm.value, cerrar: () => volverDelStock() },
+  { key: 'reintentar', abierto: showReintentar.value, cerrar: () => cancelarReintento() },
+])
 </script>
 
 <template>

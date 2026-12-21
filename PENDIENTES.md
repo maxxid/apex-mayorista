@@ -111,6 +111,13 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Autoventa: botón atrás de Android cierra los sheets apilados — 21/12/2026
+
+- **Problema:** con el listado de clientes, el carrito, la ficha del cliente o sus sub-sheets abiertos, el botón atrás salía de Autoventa (o se iba más atrás de lo debido).
+- **Fix:** nuevo composable compartido `frontend/src/composables/useOverlayHistory.js`: mantiene una pila global de overlays (Autoventa + sub-sheets de la ficha) y una marca `__overlayHist` en el historial (misma URL, una entrada por overlay). Al presionar atrás se cierra el overlay de arriba (p. ej. picker → ficha → historial: atrás 1 cierra historial, atrás 2 la ficha, atrás 3 el picker, atrás 4 vuelve a Dashboard). Al cerrar con X/backdrop se saca la entrada con `history.back()`; las transiciones carrito → éxito o carrito → “No compró” reutilizan la misma entrada sin parpadeo ni carreras (los `history.back()` pendientes se esperan antes de empujar nuevas entradas). Al desmontar por navegación se limpia la marca sin llamar `history.back()`.
+- **Cobertura:** `AutoventaView.vue` registra carrito, clientes, filtros, info, noCompra, impresora, offline, caja, cobrarSaldo, éxito, ticket, stockConfirm y reintentar; `ClientInfoSheet.vue` registra dirección, cuenta corriente, edición e historial.
+- **Verificación:** E2E local Chrome móvil 390×844: picker→ficha→historial (atrás cierra de a uno y vuelve a Dashboard al final), carrito+ficha y carrito+picker (atrás cierra el de arriba y mantiene el carrito), carrito→NoCompra y carrito→éxito (una sola entrada, atrás cierra el sheet y quedás en Autoventa). Sin errores de consola. Tests en `tests/test_autoventa_back_overlays.py`; suite completa solo con las 3 fallas preexistentes.
+
 ### Pipeline: el detalle bloquea el scroll de fondo y el botón atrás lo cierra — 21/12/2026
 
 - **Scroll de fondo:** `PipelineView.vue` usa `useScrollLock` cuando hay un overlay abierto (detalle, warnings, descartar, descartar todo o resultado de lote): bloquea html/body y el contenedor scrolleable del shell, y el panel de detalle conserva su propio scroll con `overscroll-contain`. Antes, al llegar al final del detalle o deslizar sobre él, se movía la pantalla de atrás.

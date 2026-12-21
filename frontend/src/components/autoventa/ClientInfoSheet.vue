@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import api from '@/services/api'
 import { useScrollLock } from '@/composables/useScrollLock'
+import { useOverlayHistory } from '@/composables/useOverlayHistory'
 import { formatCurrency as fc } from '@/composables/useUtils'
 import { useAuthStore } from '@/stores/auth'
 import ClientAddressSheet from '@/components/autoventa/ClientAddressSheet.vue'
@@ -197,6 +198,16 @@ function onClickDireccion() {
   }
   abrirEdicion('contacto')
 }
+
+// El botón atrás cierra primero el sub-sheet abierto (dirección, cuenta
+// corriente, historial o edición) y después la ficha; comparte la pila con
+// AutoventaView para respetar el orden en que se abrieron.
+useOverlayHistory(() => [
+  { key: 'info-direccion', abierto: showDireccion.value, cerrar: () => { showDireccion.value = false } },
+  { key: 'info-cuenta', abierto: showCuenta.value, cerrar: () => { showCuenta.value = false } },
+  { key: 'info-editar', abierto: showEditar.value, cerrar: () => { showEditar.value = false } },
+  { key: 'info-historial', abierto: showHistorial.value, cerrar: () => { showHistorial.value = false } },
+])
 </script>
 
 <template>
