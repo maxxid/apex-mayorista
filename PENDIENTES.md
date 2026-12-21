@@ -111,6 +111,12 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Service worker: aviso de versión nueva en vez de recargar la app sola — 21/12/2026
+
+- **Qué pasaba:** al abrir la app después de un deploy, el SW nuevo se instalaba apenas cargaba la página (`install` hacía `skipWaiting()` y `activate` hacía `clients.claim()`), disparaba `controllerchange` y `App.vue` recargaba la página entera a los pocos segundos (lo que tarda en bajar e instalar el shell). Confirmado en los logs de nginx: cada vez que cambiaba `sw.js` (stamp por commit) la apertura siguiente hacía `sw.js` + `cache.addAll` + recarga 1-5 s después; en aperturas sin deploy nuevo no pasaba.
+- **Fix:** el SW ya no hace `skipWaiting()` al instalar: la versión nueva queda esperando y `App.vue` muestra un aviso flotante “Nueva versión disponible” con botón **Actualizar** y otro para descartarlo. Solo se recarga si la persona toca **Actualizar** (manda `SKIP_WAITING`, espera `controllerchange` y recarga una vez, con red de seguridad de 2,5 s). Si se descarta o no hay ninguna ventana abierta, el navegador activa la versión nueva solo al próximo arranque. Se revisa si hay actualización al volver a la pestaña (throttle 30 min) y el registro usa `updateViaCache: 'none'`.
+- **Verificación:** E2E local con Chrome: primera instalación sin recarga; bump de `sw.js` → aviso a los ~3 s sin recargar (la app sigue funcionando); clic en Actualizar → una sola recarga, SW nuevo activo y caché vieja borrada; reapertura sin aviso ni recarga; descartar → sin recarga y al reabrir se activa la versión nueva automáticamente. Tests en `tests/test_sw_actualizacion.py`.
+
 ### Autoventa: confirmar pedido sin entrega (“solo pedido”) y visita sin compra — 21/12/2026
 
 - **Solo pedido (`autoventa_service.py`):** si ningún ítem se pasa a **Entrega ahora**, `POST /api/autoventa` crea solo el `Pedido` (estado `REPROGRAMADO`, `fecha_entrega` vacía, `cantidad_entregada = 0`) sin `Venta`, boleta, ticket, cobros, caja, cuenta corriente ni movimientos de stock. No exige caja abierta ni forma de pago; los cobros recibidos se ignoran. La respuesta incluye `solo_pedido: true`, `venta: null`, `ticket: null` y el pedido con sus totales. El remanente se puede cargar después en un reparto y entregar.

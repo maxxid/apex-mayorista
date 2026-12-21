@@ -32,13 +32,19 @@ const commandPaletteOpen = ref(false)
 const networkActive = ref(false)
 const shortcutsModalOpen = ref(false)
 const menuAbierto = ref(false)
+const swUpdateDisponible = ref(false)
 const esMovil = ref(typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false)
 let mediaQueryMovil = null
 let clockInterval = null
 let networkTimeout = null
 let lastTokenCheck = 0
+let swRegistro = null
+let recargandoPorActualizacion = false
+let swFallbackTimer = null
+let ultimoChequeoSw = 0
 
 const TOKEN_RECHECK_MS = 5 * 60 * 1000
+const SW_RECHECK_MS = 30 * 60 * 1000
 
 const globalShortcuts = [
   { key: 'Ctrl+K', description: 'Abrir búsqueda global' },
@@ -146,13 +152,77 @@ function onOnline() {
 }
 
 function onVisibilityChange() {
-  if (document.visibilityState === 'visible') revalidarTokenSilencioso()
+  if (document.visibilityState === 'visible') {
+    revalidarTokenSilencioso()
+    revisarActualizacionSw()
+  }
 }
 
-// Service worker actualizado → recargamos una sola vez para levantar el
-// shell nuevo (si no, el index.html viejo seguía pidiendo chunks 404).
-function onControllerChange() {
-  window.location.reload()
+// ── Service worker: aviso de versión nueva ──────────────────────────────
+// El SW nuevo instala y queda esperando (no hace skipWaiting solo). Antes, al
+// abrir la app después de un deploy, el SW se instalaba a los pocos segundos,
+// tomaba el control y recargaba la página sola en medio de lo que se estaba
+// haciendo. Ahora se muestra un aviso chico y la recarga ocurre solo si la
+// persona toca "Actualizar" (o al próximo arranque, si la app estaba cerrada).
+function mostrarAvisoActualizacion() {
+  swUpdateDisponible.value = true
+}
+
+function aplicarActualizacion() {
+  const waiting = swRegistro?.waiting
+  swUpdateDisponible.value = false
+  if (!waiting) {
+    window.location.reload()
+    return
+  }
+  recargandoPorActualizacion = true
+  waiting.postMessage('SKIP_WAITING')
+  // Red de seguridad: si no llega controllerchange, recargamos igual.
+  swFallbackTimer = setTimeout(() => {
+    if (recargandoPorActualizacion) window.location.reload()
+  }, 2500)
+}
+
+function descartarActualizacion() {
+  swUpdateDisponible.value = false
+}
+
+function revisarActualizacionSw() {
+  if (!swRegistro) return
+  if (swRegistro.waiting) mostrarAvisoActualizacion()
+  const ahora = Date.now()
+  if (ahora - ultimoChequeoSw < SW_RECHECK_MS) return
+  ultimoChequeoSw = ahora
+  swRegistro.update().catch(() => {})
+}
+
+function configurarServiceWorker() {
+  if (!('serviceWorker' in navigator)) return
+  const yaHabiaController = !!navigator.serviceWorker.controller
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (recargandoPorActualizacion) {
+      recargandoPorActualizacion = false
+      clearTimeout(swFallbackTimer)
+      window.location.reload()
+      return
+    }
+    // Otra pestaña activó la versión nueva: ofrecer recargar sin interrumpir.
+    if (yaHabiaController) mostrarAvisoActualizacion()
+  })
+  navigator.serviceWorker.ready.then((reg) => {
+    swRegistro = reg
+    if (reg.waiting && navigator.serviceWorker.controller) mostrarAvisoActualizacion()
+    reg.addEventListener('updatefound', () => {
+      const nuevo = reg.installing
+      if (!nuevo) return
+      nuevo.addEventListener('statechange', () => {
+        // "installed" con un SW ya controlando = versión nueva esperando.
+        if (nuevo.state === 'installed' && navigator.serviceWorker.controller) {
+          mostrarAvisoActualizacion()
+        }
+      })
+    })
+  })
 }
 
 watch(() => router.currentRoute.value.fullPath, () => { menuAbierto.value = false })
@@ -182,14 +252,7 @@ onMounted(async () => {
   window.addEventListener('apex:session-expired', onSessionExpired)
   window.addEventListener('online', onOnline)
   document.addEventListener('visibilitychange', onVisibilityChange)
-  // Solo recargar si ya había un SW controlando (no en la primera
-  // instalación, que claim() también dispara controllerchange).
-  if ('serviceWorker' in navigator) {
-    const yaHabiaController = !!navigator.serviceWorker.controller
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (yaHabiaController) onControllerChange()
-    })
-  }
+  configurarServiceWorker()
   await auth.checkLicense()
   if (auth.authenticated) {
     cajaStore.fetchEstado()
@@ -206,6 +269,7 @@ onUnmounted(() => {
   window.removeEventListener('online', onOnline)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   clearTimeout(networkTimeout)
+  clearTimeout(swFallbackTimer)
 })
 </script>
 
@@ -324,5 +388,35 @@ onUnmounted(() => {
 
     <!-- Calculadora Flotante - Condicional según settings -->
     <CalculadoraFlotante v-if="mostrarCalculadora" />
+
+    <!-- Aviso de versión nueva del service worker (no recarga sola) -->
+    <Transition
+      enter-active-class="transition duration-200 ease-out"
+      enter-from-class="opacity-0 translate-y-2"
+      leave-active-class="transition duration-150 ease-in"
+      leave-to-class="opacity-0 translate-y-2"
+    >
+      <div
+        v-if="swUpdateDisponible"
+        role="status"
+        class="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[150] flex items-center gap-2 pl-3.5 pr-2 py-2 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xl border border-white/10 dark:border-slate-900/10 max-w-[calc(100vw-1.5rem)]"
+      >
+        <i class="fa-solid fa-arrows-rotate text-[11px] opacity-70"></i>
+        <span class="text-xs font-bold whitespace-nowrap">Nueva versión disponible</span>
+        <button
+          type="button"
+          class="px-2.5 py-1.5 rounded-xl bg-brand-600 text-white text-[11px] font-bold hover:bg-brand-700 active:bg-brand-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 whitespace-nowrap"
+          @click="aplicarActualizacion"
+        >Actualizar</button>
+        <button
+          type="button"
+          aria-label="Descartar aviso de actualización"
+          class="w-7 h-7 rounded-xl flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-white/10 dark:hover:bg-slate-900/10 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
+          @click="descartarActualizacion"
+        >
+          <i class="fa-solid fa-xmark text-[11px]"></i>
+        </button>
+      </div>
+    </Transition>
   </div>
 </template>

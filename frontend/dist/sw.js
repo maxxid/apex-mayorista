@@ -2,7 +2,7 @@
 // así cada deploy cambia los bytes del SW y el browser lo instala solo
 // (limpia los caches viejos en activate y deja de servir un index.html
 // obsoleto que pedía chunks hasheados que ya no existen).
-const CACHE_VERSION = 'apex-erp-4b1fa31b'
+const CACHE_VERSION = 'apex-erp-c0d507eb'
 const STATIC_CACHE = `${CACHE_VERSION}-static`
 const DATA_CACHE = `${CACHE_VERSION}-data`
 
@@ -39,7 +39,11 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(STATIC_CACHE).then((cache) => cache.addAll(STATIC_ASSETS))
   )
-  self.skipWaiting()
+  // Sin skipWaiting(): la versión nueva queda esperando y la app muestra el
+  // aviso "Nueva versión disponible" en vez de recargarse sola a los pocos
+  // segundos de abrirla (antes se perdía lo que se estaba haciendo). El botón
+  // "Actualizar" manda SKIP_WAITING; si no hay ninguna app abierta, el
+  // navegador activa la nueva versión solo al cerrar la última pestaña.
 })
 
 self.addEventListener('activate', (event) => {
@@ -128,6 +132,7 @@ self.addEventListener('fetch', (event) => {
   )
 })
 
+// La app avisa cuando la persona toca "Actualizar" en el aviso de versión nueva.
 self.addEventListener('message', (event) => {
   if (event.data === 'SKIP_WAITING') self.skipWaiting()
 })

@@ -39,7 +39,11 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(STATIC_CACHE).then((cache) => cache.addAll(STATIC_ASSETS))
   )
-  self.skipWaiting()
+  // Sin skipWaiting(): la versión nueva queda esperando y la app muestra el
+  // aviso "Nueva versión disponible" en vez de recargarse sola a los pocos
+  // segundos de abrirla (antes se perdía lo que se estaba haciendo). El botón
+  // "Actualizar" manda SKIP_WAITING; si no hay ninguna app abierta, el
+  // navegador activa la nueva versión solo al cerrar la última pestaña.
 })
 
 self.addEventListener('activate', (event) => {
@@ -128,6 +132,7 @@ self.addEventListener('fetch', (event) => {
   )
 })
 
+// La app avisa cuando la persona toca "Actualizar" en el aviso de versión nueva.
 self.addEventListener('message', (event) => {
   if (event.data === 'SKIP_WAITING') self.skipWaiting()
 })
