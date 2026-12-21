@@ -600,11 +600,17 @@ def _migrate_new_columns():
                 conn.commit()
             if "idempotency_key" not in existentes_vis:
                 conn.execute(sa.text("ALTER TABLE visitas_cliente ADD COLUMN idempotency_key VARCHAR(64)"))
-                conn.execute(sa.text(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_visitas_cliente_idempotency_key "
-                    "ON visitas_cliente (idempotency_key)"
-                ))
                 conn.commit()
+            # Índices también para bases migradas (en bases nuevas los crea el modelo).
+            conn.execute(sa.text(
+                "CREATE INDEX IF NOT EXISTS ix_visitas_cliente_reparto_id "
+                "ON visitas_cliente (reparto_id)"
+            ))
+            conn.execute(sa.text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_visitas_cliente_idempotency_key "
+                "ON visitas_cliente (idempotency_key)"
+            ))
+            conn.commit()
     finally:
         conn.close()
 

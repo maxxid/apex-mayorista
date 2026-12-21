@@ -32,6 +32,10 @@ def test_store_permite_solo_pedido_y_encola_visita_sin_compra():
     assert "reparto_id: ruta.value.reparto_id" in t
     assert "registrarVisitaNoCompra," in t
     assert "solo_pedido: true" in t
+    # La venta/pedido offline conserva la hora real de la visita (COMPRO).
+    assert "const fechaVisita = new Date().toISOString()" in t
+    assert "fecha_visita: fecha" in t
+    assert "_encolarVenta(payload, { pagaCon, fechaVisita })" in t
     # Sincronización de venta/pedido offline tolera pedido sin venta.
     assert "const soloPedido = Boolean(resultado.solo_pedido) || !resultado.venta" in t
     assert "op.pedido_numero = resultado.pedido?.numero || null" in t
@@ -101,6 +105,7 @@ def test_autoventa_view_conecta_no_compra_y_limpia_cliente():
     assert "function abrirNoCompra()" in t
     assert "async function onRegistrarNoCompra({ motivo, detalle })" in t
     assert "await store.registrarVisitaNoCompra({" in t
+    assert "const coords = await capturarCoords()" in t
     assert "await store.limpiarCliente()" in t
     assert '@no-compra="abrirNoCompra"' in t
     assert '@registrar="onRegistrarNoCompra"' in t
@@ -127,9 +132,13 @@ def test_backend_visita_sin_compra_y_solo_pedido_son_contrato():
     visitas = _texto(RAIZ / "app" / "services" / "pedido_service.py")
     router_pedidos = _texto(RAIZ / "app" / "routers" / "pedidos.py")
     assert '"solo_pedido": True' in servicio
-    assert "_asegurar_visita_compra(db, pedido, reparto.id, lat, lng)" in servicio
-    assert "def _normalizar_fecha_visita(fecha=None)" in visitas
+    assert "_asegurar_visita_compra(db, pedido, reparto.id, lat, lng, fecha_visita)" in servicio
+    assert "def _resultado_existente_por_clave(" in servicio
+    assert "def normalizar_fecha_visita(fecha=None)" in visitas
     assert "idempotency_key: Optional[str] = None" in visitas
     assert "reparto_id: Optional[int] = None" in visitas
     assert "fecha: Optional[datetime] = None" in router_pedidos
     assert "idempotency_key: Optional[str] = Field(None, max_length=64)" in router_pedidos
+    router_autoventa = _texto(RAIZ / "app" / "routers" / "autoventa.py")
+    assert "fecha_visita: Optional[datetime] = None" in router_autoventa
+    assert "fecha_visita=body.fecha_visita" in router_autoventa

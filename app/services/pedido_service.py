@@ -471,7 +471,7 @@ def mover_en_pipeline(
     return pedido, []
 
 
-def _normalizar_fecha_visita(fecha=None) -> datetime:
+def normalizar_fecha_visita(fecha=None) -> datetime:
     """Normaliza la fecha de la visita a UTC (aware), preservando la hora local
     capturada offline. Si no viene, usa el momento actual."""
     if fecha is None:
@@ -511,7 +511,7 @@ def registrar_visita(
     visita = VisitaCliente(
         cliente_id=cliente.id,
         usuario_id=usuario.id,
-        fecha=_normalizar_fecha_visita(fecha),
+        fecha=normalizar_fecha_visita(fecha),
         resultado=resultado,
         motivo_no_compra=motivo_no_compra,
         pedido_id=pedido.id if pedido else None,

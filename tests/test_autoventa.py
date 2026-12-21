@@ -997,3 +997,123 @@ def test_autoventa_solo_pedido_se_puede_cargar_en_reparto_y_entregar(db):
     item = db.query(PedidoItem).filter(PedidoItem.pedido_id == pedido.id).first()
     assert item.cantidad_entregada == 4.0
     assert db.query(Producto).filter(Producto.id == prod.id).first().stock_actual == 16.0
+
+
+def test_autoventa_offline_preserva_fecha_visita_compra(db):
+    from app.models.visita_cliente import VisitaCliente
+
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=50, precio=1000.0)
+    ruta = autoventa_service.iniciar_ruta(db, admin.id)
+    # 20/12/2026 13:45 en Argentina (UTC-3) = 16:45 UTC.
+    fecha_local = datetime(2026, 12, 20, 13, 45, tzinfo=timezone(timedelta(hours=-3)))
+    esperado = datetime(2026, 12, 20, 16, 45)
+    item_solo = [{
+        "producto_id": prod.id,
+        "cantidad": 2,
+        "cantidad_entregada": 0,
+        "unidad_pedido": "unidad",
+    }]
+    datos_solo = dict(
+        cliente_id=cliente.id,
+        items=item_solo,
+        condicion_pago="CONTRA_ENTREGA",
+        cobros=None,
+        preventista_id=admin.id,
+        reparto_id=ruta["reparto_id"],
+        idempotency_key="offline-fecha-solo",
+        offline_sync=True,
+        forzar_stock=True,
+        fecha_visita=fecha_local,
+    )
+    solo = autoventa_service.crear_autoventa(db, **datos_solo)
+    venta = autoventa_service.crear_autoventa(
+        db,
+        cliente_id=cliente.id,
+        items=[{
+            "producto_id": prod.id,
+            "cantidad": 1,
+            "cantidad_entregada": 1,
+            "unidad_pedido": "unidad",
+            "precio_unitario": 1000.0,
+        }],
+        condicion_pago="CONTRA_ENTREGA",
+        cobros=[{"medio_pago": "efectivo", "monto": 1000.0}],
+        preventista_id=admin.id,
+        reparto_id=ruta["reparto_id"],
+        idempotency_key="offline-fecha-venta",
+        offline_sync=True,
+        forzar_stock=True,
+        fecha_visita=fecha_local,
+    )
+    # El reintento idempotente no duplica la visita ni pisa su fecha.
+    reintento = autoventa_service.crear_autoventa(db, **datos_solo)
+
+    assert reintento["idempotente"] is True
+    visitas_solo = db.query(VisitaCliente).filter(
+        VisitaCliente.pedido_id == solo["pedido"]["id"]
+    ).all()
+    visitas_venta = db.query(VisitaCliente).filter(
+        VisitaCliente.pedido_id == venta["pedido"]["id"]
+    ).all()
+    assert len(visitas_solo) == 1
+    assert len(visitas_venta) == 1
+    assert visitas_solo[0].resultado == "COMPRO"
+    assert visitas_solo[0].fecha.replace(tzinfo=None) == esperado
+    assert visitas_venta[0].fecha.replace(tzinfo=None) == esperado
+    assert db.query(VisitaCliente).count() == 2
+
+    with pytest.raises(ValueError, match="fecha de la visita es inválida"):
+        autoventa_service.crear_autoventa(
+            db,
+            cliente_id=cliente.id,
+            items=item_solo,
+            condicion_pago="CONTRA_ENTREGA",
+            cobros=None,
+            preventista_id=admin.id,
+            reparto_id=ruta["reparto_id"],
+            idempotency_key="offline-fecha-invalida",
+            offline_sync=True,
+            fecha_visita="no-es-una-fecha",
+        )
+    assert db.query(Pedido).filter(Pedido.idempotency_key == "offline-fecha-invalida").first() is None
+
+
+def test_router_autoventa_acepta_fecha_visita_offline(db):
+    from app.models.visita_cliente import VisitaCliente
+    from app.routers import autoventa as autoventa_router
+    from app.routers.autoventa import AutoventaRequest
+
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=50, precio=1000.0)
+    ruta = autoventa_service.iniciar_ruta(db, admin.id)
+    # 20/12/2026 13:45 en Argentina (UTC-3) = 16:45 UTC.
+    fecha_local = datetime(2026, 12, 20, 13, 45, tzinfo=timezone(timedelta(hours=-3)))
+
+    body = AutoventaRequest(
+        cliente_id=cliente.id,
+        items=[{
+            "producto_id": prod.id,
+            "cantidad": 2,
+            "cantidad_entregada": 0,
+            "unidad_pedido": "unidad",
+        }],
+        condicion_pago="CONTRA_ENTREGA",
+        cobros=None,
+        idempotency_key="router-fecha-visita-1",
+        reparto_id=ruta["reparto_id"],
+        offline_sync=True,
+        forzar_stock=True,
+        fecha_visita=fecha_local,
+    )
+    respuesta = autoventa_router.crear(body, db=db, user=admin)
+
+    assert respuesta.data["solo_pedido"] is True
+    assert respuesta.message == "Pedido registrado"
+    visita = db.query(VisitaCliente).filter(
+        VisitaCliente.pedido_id == respuesta.data["pedido"]["id"]
+    ).one()
+    assert visita.resultado == "COMPRO"
+    assert visita.fecha.replace(tzinfo=None) == datetime(2026, 12, 20, 16, 45)

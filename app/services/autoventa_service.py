@@ -30,6 +30,7 @@ from app.services import (
     caja_reparto_service,
     comprobante_service,
     numero_service,
+    pedido_service,
     precio_service,
     stock_service,
     venta_service,
@@ -97,11 +98,14 @@ def _asegurar_visita_compra(
     reparto_id: Optional[int] = None,
     lat: Optional[float] = None,
     lng: Optional[float] = None,
+    fecha_visita=None,
 ) -> Optional[VisitaCliente]:
     """Registra la visita COMPRO del pedido de autoventa una sola vez.
 
     La venta y el pedido pueden venir de un reintento idempotente o de un
     conflicto de clave: en ese caso la visita ya existe y no se duplica.
+    ``fecha_visita`` preserva la hora real capturada en el teléfono cuando la
+    venta o el pedido se registraron offline.
     """
     if pedido is None or not pedido.cliente_id:
         return None
@@ -114,7 +118,7 @@ def _asegurar_visita_compra(
     visita = VisitaCliente(
         cliente_id=cliente.id,
         usuario_id=pedido.preventista_id or 1,
-        fecha=datetime.now(timezone.utc),
+        fecha=pedido_service.normalizar_fecha_visita(fecha_visita),
         resultado="COMPRO",
         pedido_id=pedido.id,
         reparto_id=reparto_id,
@@ -139,8 +143,9 @@ def _resultado_existente(
     reparto_id: Optional[int] = None,
     lat: Optional[float] = None,
     lng: Optional[float] = None,
+    fecha_visita=None,
 ) -> dict:
-    _asegurar_visita_compra(db, pedido, reparto_id, lat, lng)
+    _asegurar_visita_compra(db, pedido, reparto_id, lat, lng, fecha_visita)
     return {
         "venta": {"id": venta.id, "numero": venta.numero, "total": float(venta.total)},
         "pedido": {
@@ -164,8 +169,9 @@ def _resultado_solo_pedido(
     lat: Optional[float] = None,
     lng: Optional[float] = None,
     idempotente: bool = False,
+    fecha_visita=None,
 ) -> dict:
-    _asegurar_visita_compra(db, pedido, reparto_id, lat, lng)
+    _asegurar_visita_compra(db, pedido, reparto_id, lat, lng, fecha_visita)
     resultado = {
         "venta": None,
         "pedido": {
@@ -182,6 +188,38 @@ def _resultado_solo_pedido(
     if idempotente:
         resultado["idempotente"] = True
     return resultado
+
+
+def _resultado_existente_por_clave(
+    db: Session,
+    clave: Optional[str],
+    reparto_id: Optional[int],
+    lat: Optional[float],
+    lng: Optional[float],
+    fecha_visita=None,
+    *,
+    exigir_venta: bool = False,
+) -> Optional[dict]:
+    """Resultado de un pedido ya registrado con ``clave`` (venta o solo
+    pedido), o ``None`` si la clave no existe. Se usa tanto en el reintento
+    idempotente como en las carreras de unicidad."""
+    if not clave:
+        return None
+    existente = db.query(Pedido).filter(Pedido.idempotency_key == clave).first()
+    if existente is None:
+        return None
+    if existente.venta_id:
+        venta_existente = db.query(Venta).filter(Venta.id == existente.venta_id).first()
+        if venta_existente is None:
+            if exigir_venta:
+                raise ValueError("La venta asociada a esa clave no existe")
+            return None
+        return _resultado_existente(
+            db, existente, venta_existente, reparto_id, lat, lng, fecha_visita
+        )
+    return _resultado_solo_pedido(
+        db, existente, reparto_id, lat, lng, idempotente=True, fecha_visita=fecha_visita
+    )
 
 
 def iniciar_ruta(db: Session, repartidor_id: int, monto_inicial: float = 0) -> dict:
@@ -404,6 +442,7 @@ def crear_autoventa(
     descuento_detalle: Optional[list] = None,
     descuento_pedido: Optional[float] = None,
     descuento_pedido_detalle: Optional[list] = None,
+    fecha_visita=None,
 ) -> dict:
     """Crea pedido + venta + descuento de stock + cobro.
 
@@ -427,27 +466,24 @@ def crear_autoventa(
             debe sumar el total entregado ahora. Se ignora si no hay entrega.
         forzar_stock: confirma la venta aunque falte stock (el frontend lo
             manda después de mostrar los warnings).
+        fecha_visita: hora real de la visita capturada en el teléfono (ventas
+            y pedidos offline). Si falta, se usa el momento actual.
 
     Returns:
         {venta, pedido, ticket, warnings, solo_pedido}
     """
     if not items:
         raise ValueError("Agregá al menos un producto")
+    if fecha_visita is not None:
+        # Validar antes de tocar la base: una fecha inválida no debe dejar el pedido a medias.
+        fecha_visita = pedido_service.normalizar_fecha_visita(fecha_visita)
 
     clave = (idempotency_key or "").strip() or None
-    if clave:
-        existente = db.query(Pedido).filter(Pedido.idempotency_key == clave).first()
-        if existente is not None:
-            if existente.venta_id:
-                venta_existente = db.query(Venta).filter(Venta.id == existente.venta_id).first()
-                if venta_existente is None:
-                    raise ValueError("La venta asociada a esa clave no existe")
-                return _resultado_existente(
-                    db, existente, venta_existente, reparto_id, lat, lng
-                )
-            return _resultado_solo_pedido(
-                db, existente, reparto_id, lat, lng, idempotente=True
-            )
+    existente = _resultado_existente_por_clave(
+        db, clave, reparto_id, lat, lng, fecha_visita, exigir_venta=True
+    )
+    if existente is not None:
+        return existente
 
     cliente = db.query(Cliente).filter(Cliente.id == cliente_id).first()
     if cliente is None:
@@ -672,17 +708,11 @@ def crear_autoventa(
         db.flush()
     except IntegrityError:
         db.rollback()
-        existente = db.query(Pedido).filter(Pedido.idempotency_key == clave).first() if clave else None
+        existente = _resultado_existente_por_clave(
+            db, clave, reparto.id, lat, lng, fecha_visita
+        )
         if existente is not None:
-            if existente.venta_id:
-                venta_existente = db.query(Venta).filter(Venta.id == existente.venta_id).first()
-                if venta_existente is not None:
-                    return _resultado_existente(
-                        db, existente, venta_existente, reparto.id, lat, lng
-                    )
-            return _resultado_solo_pedido(
-                db, existente, reparto.id, lat, lng, idempotente=True
-            )
+            return existente
         raise ValueError("No se pudo registrar la venta; reintentá")
 
     for r in resueltos:
@@ -712,20 +742,14 @@ def crear_autoventa(
             db.commit()
         except IntegrityError:
             db.rollback()
-            existente = db.query(Pedido).filter(Pedido.idempotency_key == clave).first() if clave else None
+            existente = _resultado_existente_por_clave(
+                db, clave, reparto.id, lat, lng, fecha_visita
+            )
             if existente is not None:
-                if existente.venta_id:
-                    venta_existente = db.query(Venta).filter(Venta.id == existente.venta_id).first()
-                    if venta_existente is not None:
-                        return _resultado_existente(
-                            db, existente, venta_existente, reparto.id, lat, lng
-                        )
-                return _resultado_solo_pedido(
-                    db, existente, reparto.id, lat, lng, idempotente=True
-                )
+                return existente
             raise ValueError("No se pudo registrar el pedido; reintentá")
         db.refresh(pedido)
-        return _resultado_solo_pedido(db, pedido, reparto.id, lat, lng)
+        return _resultado_solo_pedido(db, pedido, reparto.id, lat, lng, fecha_visita=fecha_visita)
 
     # crear_venta comitea -> commitea también el pedido y sus items.
     venta = venta_service.crear_venta(
@@ -778,7 +802,7 @@ def crear_autoventa(
 
     db.refresh(pedido)
     db.refresh(venta)
-    _asegurar_visita_compra(db, pedido, reparto.id, lat, lng)
+    _asegurar_visita_compra(db, pedido, reparto.id, lat, lng, fecha_visita)
 
     return {
         "venta": {"id": venta.id, "numero": venta.numero, "total": float(venta.total)},

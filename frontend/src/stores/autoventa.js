@@ -1002,11 +1002,13 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     return ticket
   }
 
-  function _encolarVenta(payload, { pagaCon = null } = {}) {
+  function _encolarVenta(payload, { pagaCon = null, fechaVisita = null } = {}) {
     const numeroLocal = codigoOffline()
     const totalPedido = total.value
     const soloPedido = !entregaLineas.value.length
     const esParcial = hayPendiente.value
+    // Hora real de la visita en el teléfono: la usa la visita COMPRO al sincronizar.
+    const fecha = fechaVisita || new Date().toISOString()
     const payloadFinal = soloPedido
       ? {
           ...payload,
@@ -1017,12 +1019,14 @@ export const useAutoventaStore = defineStore('autoventa', () => {
           cobros: null,
           descuento_bulto: 0,
           descuento_detalle: [],
+          fecha_visita: fecha,
         }
       : {
           ...payload,
           numero_local: numeroLocal,
           offline_sync: true,
           forzar_stock: true,
+          fecha_visita: fecha,
         }
     const ticket = soloPedido
       ? null
@@ -1040,7 +1044,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
       paga_con: soloPedido ? null : pagaCon,
       estado: 'pendiente',
       error: '',
-      creado: new Date().toISOString(),
+      creado: fecha,
       venta_id: null,
       pedido_id: null,
       numero_real: null,
@@ -1089,6 +1093,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     const soloPedido = !entregaLineas.value.length
     if (!soloPedido && !(totalEntrega.value > 0)) throw new Error('El total a entregar es inválido')
     if (!idempotencyKey.value) idempotencyKey.value = nuevaKey()
+    const fechaVisita = new Date().toISOString()
 
     const payload = {
       cliente_id: cliente.value.id,
@@ -1115,7 +1120,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     }
 
     if (!online.value || esClienteLocal.value) {
-      return cerrarVenta(_encolarVenta(payload, { pagaCon }))
+      return cerrarVenta(_encolarVenta(payload, { pagaCon, fechaVisita }))
     }
 
     try {
@@ -1134,7 +1139,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     } catch (e) {
       if (esErrorDeRed(e)) {
         _marcarSinRed()
-        return cerrarVenta(_encolarVenta(payload, { pagaCon }))
+        return cerrarVenta(_encolarVenta(payload, { pagaCon, fechaVisita }))
       }
       throw e
     }

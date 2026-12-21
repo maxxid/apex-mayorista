@@ -451,7 +451,8 @@ function abrirNoCompra() {
 async function onRegistrarNoCompra({ motivo, detalle }) {
   if (registrandoNoCompra.value || !store.cliente) return
   registrandoNoCompra.value = true
-  const coords = store.online ? await capturarCoords() : { lat: null, lng: null }
+  // También offline: si el teléfono tiene GPS la visita encolada guarda las coordenadas.
+  const coords = await capturarCoords()
   try {
     const res = await store.registrarVisitaNoCompra({
       motivo,
@@ -463,6 +464,7 @@ async function onRegistrarNoCompra({ motivo, detalle }) {
     showCarrito.value = false
     store.cancelarIntento()
     store.limpiarResultado()
+    ultimoPago.value = null
     if (res?.offline) {
       toast.warning('Visita sin compra guardada offline; se sincroniza al volver')
     } else {
