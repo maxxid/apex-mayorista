@@ -48,6 +48,10 @@ class Pedido(Base):
     observaciones = Column(Text, nullable=True)
     venta_id = Column(Integer, ForeignKey("ventas.id"), nullable=True)
 
+    # Si el remito del pedido ya fue impreso (individual o en el lote diario).
+    # Se marca desde Pipeline / Comprobantes cuando se genera o imprime el remito.
+    remito_impreso = Column(Boolean, nullable=False, default=False)
+
     lat_captura = Column(Float, nullable=True)
     lng_captura = Column(Float, nullable=True)
 

@@ -37,8 +37,10 @@ TRANSICIONES = {
 }
 
 # Columnas del tablero Pipeline (orden de izquierda a derecha).
+# El estado interno sigue siendo BORRADOR; hacia afuera se muestra como "Nuevos"
+# (pedidos tomados por el preventista que todavía no se confirmaron).
 ESTADOS_PIPELINE = [
-    ("BORRADOR", "Borrador"),
+    ("BORRADOR", "Nuevos"),
     ("CONFIRMADO", "Confirmado"),
     ("PREPARADO", "Preparado"),
     ("EN_RUTA", "En ruta"),
@@ -183,7 +185,7 @@ def agregar_item(
 
 def _exigir_borrador(pedido: Pedido) -> None:
     if pedido.estado != "BORRADOR":
-        raise ValueError("Solo se puede modificar un pedido en BORRADOR")
+        raise ValueError("Solo se puede modificar un pedido en estado Nuevo")
 
 
 def _distribuir_descuento(items: List[PedidoItem], monto: float) -> None:
@@ -334,9 +336,8 @@ def _base_por_producto(db: Session, pedido: Pedido) -> Dict[int, float]:
     return totales
 
 
-def previsualizar_confirmacion(db: Session, pedido: Pedido) -> List[str]:
-    """Warnings que aparecerían al confirmar, sin cambiar el estado ni reservar."""
-    recalcular_totales(db, pedido)
+def warnings_stock(db: Session, pedido: Pedido) -> List[str]:
+    """Faltantes de stock del pedido (sin cambiar estado ni reservar nada)."""
     warnings: List[str] = []
     base = _base_por_producto(db, pedido)
     disp = stock_service.disponible_bulk(db, list(base.keys()))
@@ -350,6 +351,13 @@ def previsualizar_confirmacion(db: Session, pedido: Pedido) -> List[str]:
                 f"Stock insuficiente de {nombre}: disponible {disponible:.2f}, "
                 f"el pedido lleva {cantidad:.2f}. Se puede confirmar igual."
             )
+    return warnings
+
+
+def previsualizar_confirmacion(db: Session, pedido: Pedido) -> List[str]:
+    """Warnings que aparecerían al confirmar, sin cambiar el estado ni reservar."""
+    recalcular_totales(db, pedido)
+    warnings: List[str] = warnings_stock(db, pedido)
 
     cliente = db.query(Cliente).filter(Cliente.id == pedido.cliente_id).first() if pedido.cliente_id else None
     if cliente and (cliente.limite_credito or 0) > 0:
@@ -469,6 +477,112 @@ def mover_en_pipeline(
     db.commit()
     db.refresh(pedido)
     return pedido, []
+
+
+ACCIONES_LOTE_PIPELINE = ("confirmar_todos", "confirmar_con_stock", "descartar_todos")
+
+
+def aplicar_lote_pipeline(
+    db: Session,
+    pedidos: List[Pedido],
+    accion: str,
+    motivo: Optional[str] = None,
+) -> dict:
+    """Acciones masivas sobre pedidos de la columna Nuevos (BORRADOR).
+
+    - confirmar_todos: confirma todos los que estén en Nuevos (con o sin avisos).
+    - confirmar_con_stock: confirma solo los que tienen stock para todos sus
+      ítems; el resto queda en Nuevos informado en `omitidos`.
+    - descartar_todos: anula los pedidos en Nuevos.
+
+    Los pedidos que ya no están en Nuevos se informan como omitidos y no se
+    tocan. Cada pedido es independiente: un error no frena a los demás.
+    """
+    accion = (accion or "").strip().lower()
+    if accion not in ACCIONES_LOTE_PIPELINE:
+        raise ValueError(f"Acción de lote inválida: {accion}")
+    resumen = {
+        "accion": accion,
+        "confirmados": 0,
+        "descartados": 0,
+        "omitidos": [],
+        "con_warnings": [],
+        "cambios": [],
+    }
+    for pedido in pedidos:
+        if pedido.estado != "BORRADOR":
+            resumen["omitidos"].append({
+                "pedido_id": pedido.id,
+                "numero": pedido.numero,
+                "motivo": "Ya no está en Nuevos",
+            })
+            continue
+        if accion == "descartar_todos":
+            try:
+                anular(db, pedido, motivo or "Descartado en lote desde Pipeline")
+                resumen["descartados"] += 1
+                resumen["cambios"].append({
+                    "pedido_id": pedido.id, "numero": pedido.numero,
+                    "desde": "BORRADOR", "hasta": "ANULADO",
+                })
+            except ValueError as e:
+                db.rollback()
+                resumen["omitidos"].append({
+                    "pedido_id": pedido.id, "numero": pedido.numero, "motivo": str(e),
+                })
+            continue
+        if not pedido.items:
+            resumen["omitidos"].append({
+                "pedido_id": pedido.id,
+                "numero": pedido.numero,
+                "motivo": "El pedido no tiene ítems",
+            })
+            continue
+        if accion == "confirmar_con_stock":
+            faltantes = warnings_stock(db, pedido)
+            if faltantes:
+                resumen["omitidos"].append({
+                    "pedido_id": pedido.id,
+                    "numero": pedido.numero,
+                    "motivo": faltantes[0].replace(" Se puede confirmar igual.", ""),
+                })
+                continue
+        try:
+            _pedido, warnings = confirmar(db, pedido)
+            resumen["confirmados"] += 1
+            resumen["cambios"].append({
+                "pedido_id": pedido.id, "numero": pedido.numero,
+                "desde": "BORRADOR", "hasta": "CONFIRMADO",
+            })
+            if warnings:
+                resumen["con_warnings"].append({
+                    "pedido_id": pedido.id,
+                    "numero": pedido.numero,
+                    "warnings": warnings,
+                })
+        except ValueError as e:
+            db.rollback()
+            resumen["omitidos"].append({
+                "pedido_id": pedido.id, "numero": pedido.numero, "motivo": str(e),
+            })
+    return resumen
+
+
+def marcar_remitos_impresos(db: Session, pedidos: List[Pedido], impreso: bool = True) -> List[Pedido]:
+    """Marca (o desmarca) el remito impreso de los pedidos indicados.
+
+    Devuelve solo los pedidos cuyo flag cambió, para auditar únicamente esos.
+    """
+    valor = bool(impreso)
+    cambiados = [p for p in pedidos if bool(p.remito_impreso) != valor]
+    if not cambiados:
+        return []
+    for p in cambiados:
+        p.remito_impreso = valor
+    db.commit()
+    for p in cambiados:
+        db.refresh(p)
+    return cambiados
 
 
 def normalizar_fecha_visita(fecha=None) -> datetime:

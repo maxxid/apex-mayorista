@@ -28,6 +28,7 @@ const resumen = computed(() => datos.value?.resumen || {})
 const topProductos = computed(() => Array.isArray(datos.value?.top_productos) ? datos.value.top_productos : [])
 
 const ESTADO_CLASES = {
+  BORRADOR: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
   ENTREGADO: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300',
   CONFIRMADO: 'bg-brand-100 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300',
   PREPARADO: 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300',
@@ -37,6 +38,7 @@ const ESTADO_CLASES = {
   ANULADO: 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400',
 }
 const ESTADO_LABELS = {
+  BORRADOR: 'Nuevo',
   ENTREGADO: 'Entregado',
   CONFIRMADO: 'Confirmado',
   PREPARADO: 'Preparado',

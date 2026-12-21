@@ -111,6 +111,14 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Pipeline: columna Nuevos, swipe de tarjetas, acciones en lote y remito impreso — 21/12/2026
+
+- **Estado BORRADOR → Nuevos:** la columna y el badge pasan a mostrarse como “Nuevos” (singular “Nuevo”); el estado interno sigue siendo `BORRADOR` para no romper datos ni transiciones. También en el historial del cliente.
+- **Swipe de tarjetas (`PipelineView.vue`):** en táctil (y con mouse en pantallas angostas) deslizar a la derecha confirma el pedido en Nuevos (o lo pasa a Preparado desde Confirmado) y a la izquierda abre el descarte (pasa a Anulado, pide motivo opcional). Fondo verde/rojo con la acción mientras se desliza, umbral 72 px, vibración al superarlo y no dispara el detalle al soltar. En pantallas < 1024 px el tablero muestra una columna por vez con pestañas por estado (así el swipe no pelea con el scroll horizontal); en escritorio sigue el tablero con arrastrar y soltar nativo entre columnas.
+- **Menú “...” en la columna Nuevos:** al lado del badge de cantidad abre **Confirmar todo**, **Confirmar solo stock disponible** (confirma solo los que tienen stock para todos sus ítems y muestra un modal con los omitidos y el motivo) y **Descartar todo** (con confirmación). Backend: `POST /api/pedidos/pipeline/lote` (`confirmar_todos` / `confirmar_con_stock` / `descartar_todos`) procesa cada pedido por separado, respeta dueño (preventista solo los propios), audita cada cambio (`lote: accion`) y devuelve confirmados, descartados, omitidos y confirmados con avisos. “Confirmar todo” confirma aunque haya faltante de stock y lista los avisos en el modal de resultado.
+- **Remito impreso:** nueva columna `pedidos.remito_impreso` (BOOL, default 0, migración en `_migrate_new_columns`), expuesta en pedidos/pipeline/detalle. Endpoints `POST /api/pedidos/{id}/remito-impreso` (marcar/desmarcar) y `POST /api/pedidos/remitos-impresos` (lote diario), con auditoría `pedido_remito_impreso`. En Pipeline la tarjeta muestra el chip **IMPRESO** y el detalle permite marcar/desmarcar el remito (listo para cuando se defina el formato de impresión: A4 con original+duplicado o térmico).
+- **Tests:** `tests/test_pipeline_lote_remito.py` (lote, stock disponible, descarte, permisos, remito individual/lote, etiqueta Nuevos) y `tests/test_pipeline_swipe_lote_remito.py` (contrato UI/backend). Verificación E2E local en Chrome móvil 390×844 y escritorio 1280×900: swipe derecha confirma, swipe izquierda descarta con modal, menú de columna con las tres acciones y modales de resultado, chip IMPRESO persistente tras recargar; sin errores de consola.
+
 ### Aviso superior de sin conexión: se oculta solo a los 3 segundos — 21/12/2026
 
 - **Problema:** al quedarse sin wifi (mientras el celular pasaba a datos móviles), el banner rojo fijo de `OfflineIndicator.vue` (`fixed top-0`) tapaba el encabezado con botones e info de uso.

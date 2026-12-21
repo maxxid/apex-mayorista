@@ -79,6 +79,7 @@ def _pedido_to_dict(p: Pedido, incluir_items: bool = True) -> dict:
         "total": p.total,
         "observaciones": p.observaciones,
         "venta_id": p.venta_id,
+        "remito_impreso": bool(p.remito_impreso),
         "lat_captura": p.lat_captura,
         "lng_captura": p.lng_captura,
         "items": [_item_to_dict(i) for i in p.items] if incluir_items else [],
@@ -134,6 +135,21 @@ class EstadoPipelineRequest(BaseModel):
 
 class AnularRequest(BaseModel):
     motivo: Optional[str] = None
+
+
+class LotePipelineRequest(BaseModel):
+    accion: str
+    pedido_ids: List[int] = []
+    motivo: Optional[str] = None
+
+
+class RemitoImpresoRequest(BaseModel):
+    impreso: bool = True
+
+
+class RemitosImpresosRequest(BaseModel):
+    pedido_ids: List[int]
+    impreso: bool = True
 
 
 class ItemUpdate(BaseModel):
@@ -559,6 +575,111 @@ def mover_estado_pipeline(
     )
 
 
+@router.post("/pipeline/lote", response_model=RespuestaData)
+def lote_pipeline(
+    data: LotePipelineRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    """Acciones masivas desde la columna Nuevos del Pipeline.
+
+    - ``confirmar_todos``: confirma todos los pedidos indicados (con o sin avisos).
+    - ``confirmar_con_stock``: confirma solo los que tienen stock suficiente.
+    - ``descartar_todos``: anula los pedidos indicados.
+    """
+    accion = (data.accion or "").strip().lower()
+    if accion not in pedido_service.ACCIONES_LOTE_PIPELINE:
+        raise HTTPException(status_code=400, detail="Acción de lote inválida")
+    ids: List[int] = []
+    for pid in data.pedido_ids or []:
+        if pid not in ids:
+            ids.append(pid)
+    if not ids:
+        raise HTTPException(status_code=400, detail="No hay pedidos para procesar")
+
+    pedidos_bd = (
+        db.query(Pedido)
+        .options(joinedload(Pedido.cliente), selectinload(Pedido.items))
+        .filter(Pedido.id.in_(ids))
+        .all()
+    )
+    por_id = {p.id: p for p in pedidos_bd}
+    pedidos: List[Pedido] = []
+    faltantes = []
+    for pid in ids:
+        pedido = por_id.get(pid)
+        if pedido is None:
+            faltantes.append({"pedido_id": pid, "numero": None, "motivo": "Pedido no encontrado"})
+            continue
+        _autorizar_pedido(user, pedido)
+        pedidos.append(pedido)
+
+    try:
+        resumen = pedido_service.aplicar_lote_pipeline(db, pedidos, accion, motivo=data.motivo)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    cambios = resumen.pop("cambios", [])
+    for cambio in cambios:
+        auditoria_service.registrar(db, user.id, "pedido_estado_pipeline", None, cambio["numero"], {
+            "pedido_id": cambio["pedido_id"],
+            "desde": cambio["desde"],
+            "hasta": cambio["hasta"],
+            "motivo": data.motivo,
+            "lote": accion,
+        })
+    resumen["omitidos"] = faltantes + resumen.get("omitidos", [])
+    hechos = resumen["confirmados"] + resumen["descartados"]
+    return RespuestaData(
+        data=resumen,
+        message=f"{hechos} pedido(s) procesado(s)",
+    )
+
+
+@router.post("/remitos-impresos", response_model=RespuestaData)
+def marcar_remitos_impresos(
+    data: RemitosImpresosRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    """Marca (o desmarca) el remito impreso de varios pedidos (lote diario)."""
+    ids: List[int] = []
+    for pid in data.pedido_ids or []:
+        if pid not in ids:
+            ids.append(pid)
+    if not ids:
+        raise HTTPException(status_code=400, detail="No hay pedidos para marcar")
+    pedidos_bd = db.query(Pedido).filter(Pedido.id.in_(ids)).all()
+    por_id = {p.id: p for p in pedidos_bd}
+    for pid in ids:
+        pedido = por_id.get(pid)
+        if pedido is None:
+            raise HTTPException(status_code=404, detail=f"Pedido {pid} no encontrado")
+        _autorizar_pedido(user, pedido)
+    pedidos = [por_id[pid] for pid in ids]
+    try:
+        cambiados = pedido_service.marcar_remitos_impresos(db, pedidos, data.impreso)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    for pedido in cambiados:
+        auditoria_service.registrar(db, user.id, "pedido_remito_impreso", None, pedido.numero, {
+            "pedido_id": pedido.id,
+            "impreso": bool(data.impreso),
+            "lote": True,
+        })
+    return RespuestaData(
+        data={
+            "actualizados": len(cambiados),
+            "impreso": bool(data.impreso),
+            "pedidos": [
+                {"id": p.id, "numero": p.numero, "remito_impreso": bool(p.remito_impreso)}
+                for p in pedidos
+            ],
+        },
+        message="Remitos actualizados",
+    )
+
+
 @router.get("/{pedido_id}", response_model=RespuestaData)
 def obtener(
     pedido_id: int,
@@ -584,7 +705,7 @@ def previsualizar(
         raise HTTPException(status_code=404, detail="Pedido no encontrado")
     _autorizar_pedido(user, pedido)
     if pedido.estado != "BORRADOR":
-        return RespuestaData(data={"warnings": []}, message="El pedido ya no está en borrador")
+        return RespuestaData(data={"warnings": []}, message="El pedido ya no está en Nuevo")
     warnings = pedido_service.previsualizar_confirmacion(db, pedido)
     return RespuestaData(data={"warnings": warnings}, message="Previsualización lista")
 
@@ -674,6 +795,30 @@ def anular(
         "pedido_id": pedido.id, "motivo": data.motivo,
     })
     return RespuestaData(data=_pedido_to_dict(pedido), message="Pedido anulado")
+
+
+@router.post("/{pedido_id}/remito-impreso", response_model=RespuestaData)
+def marcar_remito_impreso(
+    pedido_id: int,
+    data: RemitoImpresoRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    """Marca o desmarca que el remito de este pedido ya se imprimió."""
+    pedido = db.query(Pedido).filter(Pedido.id == pedido_id).first()
+    if not pedido:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
+    _autorizar_pedido(user, pedido)
+    cambiado = bool(pedido.remito_impreso) != bool(data.impreso)
+    pedido_service.marcar_remitos_impresos(db, [pedido], data.impreso)
+    if cambiado:
+        auditoria_service.registrar(db, user.id, "pedido_remito_impreso", None, pedido.numero, {
+            "pedido_id": pedido.id, "impreso": bool(data.impreso),
+        })
+    return RespuestaData(
+        data=_pedido_to_dict(pedido),
+        message="Remito marcado como impreso" if data.impreso else "Remito marcado como pendiente",
+    )
 
 
 @router.post("/{pedido_id}/items", response_model=RespuestaData)

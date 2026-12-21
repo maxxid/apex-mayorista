@@ -74,16 +74,52 @@ const ESTADO_META = {
 const TRANSICIONES = {
   BORRADOR: [
     { estado: 'CONFIRMADO', label: 'Confirmar pedido', icon: 'fa-check' },
-    { estado: 'ANULADO', label: 'Anular pedido', icon: 'fa-ban', danger: true },
+    { estado: 'ANULADO', label: 'Descartar pedido', icon: 'fa-trash-can', danger: true },
   ],
   CONFIRMADO: [
     { estado: 'PREPARADO', label: 'Marcar preparado', icon: 'fa-box-open' },
-    { estado: 'ANULADO', label: 'Anular pedido', icon: 'fa-ban', danger: true },
+    { estado: 'ANULADO', label: 'Descartar pedido', icon: 'fa-trash-can', danger: true },
   ],
   PREPARADO: [
     { estado: 'CONFIRMADO', label: 'Volver a confirmado', icon: 'fa-rotate-left' },
-    { estado: 'ANULADO', label: 'Anular pedido', icon: 'fa-ban', danger: true },
+    { estado: 'ANULADO', label: 'Descartar pedido', icon: 'fa-trash-can', danger: true },
   ],
+}
+
+const ESTADO_LABELS = {
+  BORRADOR: 'Nuevo',
+  CONFIRMADO: 'Confirmado',
+  PREPARADO: 'Preparado',
+  EN_RUTA: 'En ruta',
+  REPROGRAMADO: 'Reprogramado',
+  ENTREGADO: 'Entregado',
+  RECHAZADO: 'Rechazado',
+  ANULADO: 'Anulado',
+}
+
+// Gesto táctil (y mouse en pantallas angostas): deslizar a la derecha confirma
+// (o pasa a la siguiente etapa) y a la izquierda descarta. En el tablero ancho
+// de escritorio sigue el arrastrar y soltar nativo entre columnas.
+const SWIPE = {
+  BORRADOR: {
+    derecha: { estado: 'CONFIRMADO', label: 'Confirmar', icon: 'fa-check' },
+    izquierda: { estado: 'ANULADO', label: 'Descartar', icon: 'fa-trash-can' },
+  },
+  CONFIRMADO: {
+    derecha: { estado: 'PREPARADO', label: 'Preparar', icon: 'fa-box-open' },
+    izquierda: { estado: 'ANULADO', label: 'Descartar', icon: 'fa-trash-can' },
+  },
+  PREPARADO: {
+    izquierda: { estado: 'ANULADO', label: 'Descartar', icon: 'fa-trash-can' },
+  },
+}
+const SWIPE_UMBRAL = 72
+const SWIPE_MAX = 112
+
+const ACCIONES_LOTE = {
+  confirmar_todos: 'Confirmar todo',
+  confirmar_con_stock: 'Confirmar solo stock disponible',
+  descartar_todos: 'Descartar todo',
 }
 
 const PAGO_LABEL = {
@@ -103,7 +139,26 @@ const ORIGEN_LABEL = {
 const arrastrando = ref(null)
 const dragOver = ref(null)
 const menuId = ref(null)
+const menuColumna = ref(null)
 const ejecutando = ref(false)
+
+// Pantallas angostas (< 1024px): una columna por vez con pestañas, para que el
+// swipe horizontal de las tarjetas no pelee con el scroll del tablero.
+const esAngosto = ref(typeof window !== 'undefined' ? window.matchMedia('(max-width: 1023px)').matches : false)
+const columnaActiva = ref('BORRADOR')
+let mqAngosto = null
+
+const ejecutandoLote = ref(false)
+const loteColumna = ref(null)
+const showDescartarLote = ref(false)
+const loteTarget = ref(null)
+const showResultadoLote = ref(false)
+const resultadoLote = ref(null)
+const marcandoRemito = ref(false)
+
+// Swipe de tarjetas
+const swipe = ref(null)
+let suprimirClickHasta = 0
 
 const showDetalle = ref(false)
 const detalle = ref(null)
@@ -120,8 +175,24 @@ const motivoAnular = ref('')
 let searchTimer = null
 
 function labelEstado(estado) {
-  return ESTADO_META[estado] ? estado.replace('_', ' ').toLowerCase().replace(/^\w/, c => c.toUpperCase()) : estado
+  return ESTADO_LABELS[estado] || (estado ? String(estado).replace('_', ' ').toLowerCase().replace(/^\w/, c => c.toUpperCase()) : '')
 }
+
+const columnasVisibles = computed(() => {
+  if (!esAngosto.value) return columnas.value
+  return columnas.value.filter(c => c.estado === columnaActiva.value)
+})
+
+function onMqAngosto(e) {
+  esAngosto.value = e.matches
+  swipe.value = null
+}
+
+watch(columnas, (cols) => {
+  if (cols.length && !cols.some(c => c.estado === columnaActiva.value)) {
+    columnaActiva.value = cols[0].estado
+  }
+})
 
 function meta(estado) {
   return ESTADO_META[estado] || ESTADO_META.BORRADOR
@@ -211,20 +282,30 @@ async function cargarZonas() {
 
 function cerrarMenu() {
   menuId.value = null
+  menuColumna.value = null
 }
 
 function toggleMenu(e, id) {
   e.stopPropagation()
+  menuColumna.value = null
   menuId.value = menuId.value === id ? null : id
 }
 
+function toggleMenuColumna(e, estado) {
+  e.stopPropagation()
+  menuId.value = null
+  menuColumna.value = menuColumna.value === estado ? null : estado
+}
+
 function onDragStart(e, pedido, estado) {
-  if (!movimientos(estado).length) {
+  if (!movimientos(estado).length || esAngosto.value) {
     e.preventDefault()
     return
   }
   arrastrando.value = { pedido, estado }
+  swipe.value = null
   menuId.value = null
+  menuColumna.value = null
   try {
     e.dataTransfer.effectAllowed = 'move'
     e.dataTransfer.setData('text/plain', String(pedido.id))
@@ -256,8 +337,179 @@ function onDrop(e, estado) {
   intentarMover(drag.pedido, estado)
 }
 
+// ── Swipe de tarjetas ───────────────────────────────────────────────────
+function swipeAccion(estado, direccion) {
+  return (SWIPE[estado] || {})[direccion] || null
+}
+
+function swipeHabilitadoCard(p) {
+  return Boolean(swipeAccion(p.estado, 'derecha') || swipeAccion(p.estado, 'izquierda'))
+}
+
+function onSwipeStart(e, p) {
+  if (ejecutando.value || ejecutandoLote.value) return
+  if (!swipeHabilitadoCard(p)) return
+  if (e.pointerType === 'mouse') {
+    if (e.button !== 0) return
+    // En el tablero ancho el mouse usa arrastrar y soltar entre columnas.
+    if (!esAngosto.value) return
+  }
+  if (e.target?.closest?.('button')) return
+  menuId.value = null
+  menuColumna.value = null
+  swipe.value = {
+    id: p.id,
+    pedido: p,
+    startX: e.clientX,
+    startY: e.clientY,
+    dx: 0,
+    axis: null,
+    pointerId: e.pointerId,
+    umbral: false,
+  }
+}
+
+function onSwipeMove(e, p) {
+  const s = swipe.value
+  if (!s || s.id !== p.id || s.pointerId !== e.pointerId) return
+  const dx = e.clientX - s.startX
+  const dy = e.clientY - s.startY
+  if (!s.axis) {
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return
+    s.axis = Math.abs(dx) >= Math.abs(dy) * 1.15 ? 'x' : 'y'
+    if (s.axis === 'x') {
+      try { e.currentTarget?.setPointerCapture?.(e.pointerId) } catch { /* puntero sintético */ }
+    }
+  }
+  if (s.axis !== 'x') return
+  if (e.cancelable) e.preventDefault()
+  const accion = swipeAccion(p.estado, dx > 0 ? 'derecha' : 'izquierda')
+  if (!accion) {
+    s.dx = 0
+    return
+  }
+  s.dx = Math.max(-SWIPE_MAX, Math.min(SWIPE_MAX, dx))
+  const paso = Math.abs(s.dx) >= SWIPE_UMBRAL
+  if (paso && !s.umbral) {
+    try { navigator.vibrate?.(12) } catch { /* sin vibración */ }
+  }
+  s.umbral = paso
+}
+
+function onSwipeEnd(e, p) {
+  const s = swipe.value
+  if (!s || s.id !== p.id || s.pointerId !== e.pointerId) return
+  const { dx, axis } = s
+  swipe.value = null
+  if (axis !== 'x') return
+  suprimirClickHasta = Date.now() + 350
+  if (Math.abs(dx) < SWIPE_UMBRAL) return
+  const accion = swipeAccion(p.estado, dx > 0 ? 'derecha' : 'izquierda')
+  if (!accion) return
+  intentarMover(p, accion.estado)
+}
+
+function onSwipeCancel(e, p) {
+  const s = swipe.value
+  if (!s || s.id !== p.id) return
+  swipe.value = null
+}
+
+function swipeStyle(p) {
+  const s = swipe.value
+  if (!s || s.id !== p.id || s.axis !== 'x') return null
+  return { transform: `translateX(${s.dx}px)`, transition: 'none' }
+}
+
+function onCardClick(p) {
+  if (Date.now() < suprimirClickHasta) return
+  abrirDetalle(p)
+}
+
+// ── Acciones en lote de la columna Nuevos ───────────────────────────────
+function pedirDescartarLote(col) {
+  if (ejecutandoLote.value) return
+  cerrarMenu()
+  loteTarget.value = col
+  showDescartarLote.value = true
+}
+
+function cerrarDescartarLote() {
+  showDescartarLote.value = false
+  loteTarget.value = null
+}
+
+async function confirmarDescartarLote() {
+  const col = loteTarget.value
+  showDescartarLote.value = false
+  loteTarget.value = null
+  if (col) await ejecutarLote('descartar_todos', col)
+}
+
+async function ejecutarLote(accion, col) {
+  if (ejecutandoLote.value) return
+  cerrarMenu()
+  const ids = (col?.pedidos || []).map(p => p.id)
+  if (!ids.length) return
+  ejecutandoLote.value = true
+  loteColumna.value = col?.estado || null
+  try {
+    const resp = await api.post('/api/pedidos/pipeline/lote', { accion, pedido_ids: ids })
+    const data = (resp && !Array.isArray(resp) && typeof resp === 'object' && 'confirmados' in resp)
+      ? resp
+      : (resp?.data || resp || {})
+    await cargar(true)
+    if (showDetalle.value && detalle.value?.id) {
+      await abrirDetalle({ id: detalle.value.id }, true)
+    }
+    const titulo = ACCIONES_LOTE[accion] || 'Acción en lote'
+    const partes = []
+    if (Number(data.confirmados) > 0) partes.push(`${data.confirmados} confirmado(s)`)
+    if (Number(data.descartados) > 0) partes.push(`${data.descartados} descartado(s)`)
+    if ((data.omitidos || []).length) partes.push(`${data.omitidos.length} omitido(s)`)
+    const resumen = partes.join(' · ') || 'Sin cambios'
+    if ((data.omitidos || []).length || (data.con_warnings || []).length) {
+      resultadoLote.value = {
+        titulo,
+        resumen,
+        omitidos: data.omitidos || [],
+        con_warnings: data.con_warnings || [],
+      }
+      showResultadoLote.value = true
+    } else if (Number(data.confirmados) || Number(data.descartados)) {
+      toast.success(`${titulo}: ${resumen}`)
+    }
+  } catch (e) {
+    toast.error(e?.data?.detail || e?.message || 'No se pudo aplicar la acción en lote')
+  } finally {
+    ejecutandoLote.value = false
+    loteColumna.value = null
+  }
+}
+
+async function toggleRemitoImpreso(p) {
+  if (!p || marcandoRemito.value) return
+  marcandoRemito.value = true
+  const nuevo = !p.remito_impreso
+  try {
+    const resp = await api.post(`/api/pedidos/${p.id}/remito-impreso`, { impreso: nuevo })
+    const data = resp?.pedido || resp?.data?.pedido || resp?.data || resp
+    const valor = Boolean(data?.remito_impreso ?? nuevo)
+    if (detalle.value && detalle.value.id === p.id) {
+      detalle.value = { ...detalle.value, remito_impreso: valor }
+    }
+    toast.success(valor ? `Pedido ${p.numero}: remito impreso` : `Pedido ${p.numero}: remito pendiente`)
+    await cargar(true)
+  } catch (e) {
+    toast.error(e?.data?.detail || e?.message || 'No se pudo actualizar el remito')
+  } finally {
+    marcandoRemito.value = false
+  }
+}
+
 async function intentarMover(pedido, destino) {
   if (!pedido || pedido.estado === destino) return
+  if (ejecutando.value || ejecutandoLote.value) return
   cerrarMenu()
   if (!puedeMover(pedido.estado, destino)) {
     toast.info(mensajeNoPermitido(pedido.estado, destino))
@@ -393,6 +645,9 @@ watch(search, () => {
 
 onMounted(() => {
   document.addEventListener('click', cerrarMenu)
+  mqAngosto = window.matchMedia('(max-width: 1023px)')
+  esAngosto.value = mqAngosto.matches
+  mqAngosto.addEventListener('change', onMqAngosto)
   cargarZonas()
   cargar()
 })
@@ -400,6 +655,7 @@ onMounted(() => {
 onUnmounted(() => {
   clearTimeout(searchTimer)
   document.removeEventListener('click', cerrarMenu)
+  mqAngosto?.removeEventListener('change', onMqAngosto)
 })
 </script>
 
@@ -415,7 +671,12 @@ onUnmounted(() => {
           Pipeline
         </h1>
         <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-          Arrastrá un pedido para cambiar de etapa o usá el menú de la tarjeta.
+          <template v-if="esAngosto">
+            Deslizá una tarjeta a la <b>derecha</b> para confirmar o preparar y a la <b>izquierda</b> para descartar.
+          </template>
+          <template v-else>
+            Arrastrá un pedido entre columnas o usá el menú de la tarjeta. En táctil, deslizá a la derecha para avanzar y a la izquierda para descartar.
+          </template>
         </p>
       </div>
       <div class="flex items-center gap-2 shrink-0">
@@ -527,136 +788,235 @@ onUnmounted(() => {
 
     <!-- Skeleton -->
     <div v-if="cargando" class="flex gap-3 overflow-hidden">
-      <div v-for="i in 4" :key="i" class="w-[280px] shrink-0 space-y-2">
+      <div v-for="i in 4" :key="i" class="w-[280px] shrink-0 space-y-2" :class="esAngosto && i > 1 ? 'hidden' : ''">
         <div class="h-10 rounded-xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse"></div>
         <div v-for="j in 2" :key="j" class="h-28 rounded-2xl bg-slate-200/60 dark:bg-slate-800/60 animate-pulse"></div>
       </div>
     </div>
 
-    <!-- Tablero -->
-    <div
-      v-else
-      class="flex gap-3 overflow-x-auto pb-4 -mx-1 px-1 snap-x scroll-smooth"
-    >
-      <section
-        v-for="col in columnas"
-        :key="col.estado"
-        class="w-[282px] sm:w-[296px] shrink-0 snap-start rounded-2xl border bg-slate-100/70 dark:bg-slate-900/50 p-2.5 transition-all"
-        :class="dragOver === col.estado
-          ? (arrastrando && puedeMover(arrastrando.estado, col.estado)
-            ? 'border-brand-500 ring-2 ring-brand-500/30 bg-brand-50/50 dark:bg-brand-900/10'
-            : 'border-rose-400 ring-2 ring-rose-400/20')
-          : 'border-slate-200/80 dark:border-slate-800'"
-        @dragover="onDragOver($event, col.estado)"
-        @dragleave="onDragLeave(col.estado)"
-        @drop="onDrop($event, col.estado)"
-      >
-        <!-- Header de columna -->
-        <header class="flex items-center gap-2 px-1 py-1.5 mb-2">
-          <span class="w-2.5 h-2.5 rounded-full shrink-0" :class="meta(col.estado).dot"></span>
-          <h2 class="text-xs font-extrabold uppercase tracking-wide truncate" :class="meta(col.estado).header">
-            {{ col.label }}
-          </h2>
-          <span class="ml-auto text-[10px] font-bold font-mono-data px-1.5 py-0.5 rounded-full bg-white/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
-            {{ col.cantidad }}
-          </span>
-        </header>
-        <p v-if="col.total > 0" class="px-1 -mt-1 mb-2 text-[10px] font-mono-data text-slate-400">
-          {{ fc(col.total) }}
-        </p>
+    <template v-else>
+      <!-- Selector de columna (pantallas angostas): una columna por vez -->
+      <div class="lg:hidden -mx-1 px-1 flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <button
+          v-for="col in columnas"
+          :key="col.estado"
+          type="button"
+          class="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-colors"
+          :class="columnaActiva === col.estado
+            ? 'bg-white dark:bg-slate-800 border-brand-300 dark:border-brand-700 text-slate-900 dark:text-white shadow-sm'
+            : 'bg-slate-100/70 dark:bg-slate-900/50 border-slate-200/80 dark:border-slate-800 text-slate-500 dark:text-slate-400'"
+          @click="columnaActiva = col.estado"
+        >
+          <span class="w-2 h-2 rounded-full" :class="meta(col.estado).dot"></span>
+          {{ col.label }}
+          <span class="font-mono-data text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">{{ col.cantidad }}</span>
+        </button>
+      </div>
 
-        <!-- Cards -->
-        <div class="space-y-2 min-h-[70px]">
-          <p v-if="!col.pedidos.length" class="text-[11px] text-slate-400 text-center py-6 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
-            Sin pedidos
+      <!-- Tablero -->
+      <div :class="esAngosto ? 'pb-4' : 'flex gap-3 overflow-x-auto pb-4 -mx-1 px-1 snap-x scroll-smooth'">
+        <section
+          v-for="col in columnasVisibles"
+          :key="col.estado"
+          class="relative rounded-2xl border bg-slate-100/70 dark:bg-slate-900/50 p-2.5 transition-all"
+          :class="[
+            esAngosto ? 'w-full overflow-x-clip' : 'w-[282px] sm:w-[296px] shrink-0 snap-start',
+            dragOver === col.estado
+              ? (arrastrando && puedeMover(arrastrando.estado, col.estado)
+                ? 'border-brand-500 ring-2 ring-brand-500/30 bg-brand-50/50 dark:bg-brand-900/10'
+                : 'border-rose-400 ring-2 ring-rose-400/20')
+              : 'border-slate-200/80 dark:border-slate-800',
+          ]"
+          @dragover="onDragOver($event, col.estado)"
+          @dragleave="onDragLeave(col.estado)"
+          @drop="onDrop($event, col.estado)"
+        >
+          <!-- Header de columna -->
+          <header class="flex items-center gap-2 px-1 py-1.5 mb-2">
+            <span class="w-2.5 h-2.5 rounded-full shrink-0" :class="meta(col.estado).dot"></span>
+            <h2 class="text-xs font-extrabold uppercase tracking-wide truncate" :class="meta(col.estado).header">
+              {{ col.label }}
+            </h2>
+            <span class="ml-auto text-[10px] font-bold font-mono-data px-1.5 py-0.5 rounded-full bg-white/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+              {{ col.cantidad }}
+            </span>
+            <button
+              v-if="col.estado === 'BORRADOR' && col.pedidos.length"
+              type="button"
+              class="-mr-1 w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors disabled:opacity-40 outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+              :disabled="ejecutando || ejecutandoLote"
+              aria-label="Opciones de pedidos nuevos"
+              title="Acciones para todos los pedidos nuevos"
+              @click="toggleMenuColumna($event, col.estado)"
+            >
+              <i class="fa-solid text-xs" :class="ejecutandoLote && loteColumna === col.estado ? 'fa-circle-notch animate-spin' : 'fa-ellipsis-vertical'"></i>
+            </button>
+          </header>
+
+          <!-- Menú de acciones de la columna Nuevos -->
+          <div
+            v-if="menuColumna === col.estado"
+            class="absolute right-2 top-10 z-30 w-64 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl py-1"
+            @click.stop
+          >
+            <button
+              type="button"
+              class="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-40"
+              :disabled="ejecutando || ejecutandoLote"
+              @click="ejecutarLote('confirmar_todos', col)"
+            >
+              <i class="fa-solid fa-check-double w-3.5 text-center text-emerald-600 dark:text-emerald-400"></i> Confirmar todo
+            </button>
+            <button
+              type="button"
+              class="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-40"
+              :disabled="ejecutando || ejecutandoLote"
+              @click="ejecutarLote('confirmar_con_stock', col)"
+            >
+              <i class="fa-solid fa-boxes-stacked w-3.5 text-center text-sky-600 dark:text-sky-400"></i> Confirmar solo stock disponible
+            </button>
+            <hr class="border-slate-100 dark:border-slate-800 my-1" />
+            <button
+              type="button"
+              class="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/20 transition-colors disabled:opacity-40"
+              :disabled="ejecutando || ejecutandoLote"
+              @click="pedirDescartarLote(col)"
+            >
+              <i class="fa-solid fa-trash-can w-3.5 text-center"></i> Descartar todo
+            </button>
+          </div>
+
+          <p v-if="col.total > 0" class="px-1 -mt-1 mb-2 text-[10px] font-mono-data text-slate-400">
+            {{ fc(col.total) }}
           </p>
 
-          <article
-            v-for="p in col.pedidos"
-            :key="p.id"
-            class="relative rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-sm transition-all hover:border-brand-300 dark:hover:border-brand-700 hover:shadow-md"
-            :class="[
-              movimientos(p.estado).length ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
-              arrastrando?.pedido?.id === p.id ? 'opacity-50 scale-[0.98]' : '',
-            ]"
-            :draggable="movimientos(p.estado).length > 0"
-            @click="abrirDetalle(p)"
-            @dragstart="onDragStart($event, p, p.estado)"
-            @dragend="onDragEnd"
-          >
-            <div class="flex items-center gap-1.5">
-              <span class="font-mono-data text-[11px] font-bold text-brand-600 dark:text-brand-400">{{ p.numero }}</span>
-              <span
-                v-if="p.vencido"
-                class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300"
-              >ATRASADO</span>
-              <span
-                v-else-if="esHoyEntrega(p) && p.abierto"
-                class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
-              >HOY</span>
-              <button
-                v-if="movimientos(p.estado).length"
-                type="button"
-                class="ml-auto w-6 h-6 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                aria-label="Mover pedido"
-                @click="toggleMenu($event, p.id)"
-              >
-                <i class="fa-solid fa-ellipsis-vertical text-xs"></i>
-              </button>
-            </div>
-
-            <p class="mt-1.5 text-sm font-bold text-slate-900 dark:text-white leading-snug line-clamp-2">
-              {{ p.cliente_nombre || 'Sin cliente' }}
-            </p>
-            <p class="text-[10px] text-slate-400 truncate mt-0.5">
-              <i class="fa-solid fa-location-dot mr-0.5"></i>{{ p.cliente_zona_nombre || 'Sin zona' }}
-              <template v-if="p.preventista_nombre"> · {{ p.preventista_nombre }}</template>
+          <!-- Cards -->
+          <div class="space-y-2 min-h-[70px]">
+            <p v-if="!col.pedidos.length" class="text-[11px] text-slate-400 text-center py-6 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
+              Sin pedidos
             </p>
 
-            <div class="mt-2.5 flex items-center justify-between gap-2">
-              <span class="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                <i class="fa-regular fa-calendar mr-0.5"></i>{{ textoEntrega(p) }}
-              </span>
-              <span class="text-sm font-bold font-mono-data text-slate-900 dark:text-white">{{ fc(p.total) }}</span>
-            </div>
-            <div class="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-400">
-              <span>{{ p.items_count }} ítem(s)</span>
-              <span class="px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
-                {{ pagosLabel(p.condicion_pago) }}
-              </span>
-            </div>
-
-            <!-- Menú de movimientos -->
             <div
-              v-if="menuId === p.id"
-              class="absolute right-2 top-8 z-30 w-48 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl py-1"
-              @click.stop
+              v-for="p in col.pedidos"
+              :key="p.id"
+              class="relative rounded-2xl"
+              :class="swipe && swipe.id === p.id && swipe.axis === 'x' ? 'overflow-hidden' : ''"
             >
-              <button
-                v-for="m in movimientos(p.estado)"
-                :key="m.estado"
-                type="button"
-                class="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold transition-colors"
-                :class="m.danger
-                  ? 'text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/20'
-                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'"
-                @click="intentarMover(p, m.estado)"
+              <!-- Fondo de la acción al deslizar -->
+              <div
+                v-if="swipe && swipe.id === p.id && swipe.axis === 'x' && swipeAccion(p.estado, swipe.dx >= 0 ? 'derecha' : 'izquierda')"
+                class="absolute inset-0 rounded-2xl flex items-center px-4 text-white text-xs font-bold"
+                :class="swipe.dx >= 0 ? 'bg-emerald-500 justify-start' : 'bg-rose-600 justify-end'"
+                :style="{ opacity: Math.min(1, Math.abs(swipe.dx) / SWIPE_UMBRAL) }"
               >
-                <i class="fa-solid w-3.5 text-center" :class="m.icon"></i>{{ m.label }}
-              </button>
-              <hr class="border-slate-100 dark:border-slate-800 my-1" />
-              <button
-                type="button"
-                class="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-                @click="abrirDetalle(p)"
+                <span v-if="swipe.dx >= 0" class="inline-flex items-center gap-1.5">
+                  <i class="fa-solid" :class="swipeAccion(p.estado, 'derecha')?.icon"></i>
+                  {{ swipeAccion(p.estado, 'derecha')?.label }}
+                </span>
+                <span v-else class="inline-flex items-center gap-1.5">
+                  {{ swipeAccion(p.estado, 'izquierda')?.label }}
+                  <i class="fa-solid" :class="swipeAccion(p.estado, 'izquierda')?.icon"></i>
+                </span>
+              </div>
+
+              <article
+                class="relative rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-sm transition-all hover:border-brand-300 dark:hover:border-brand-700 hover:shadow-md"
+                :class="[
+                  movimientos(p.estado).length && !esAngosto ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
+                  swipeHabilitadoCard(p) ? 'touch-pan-y' : '',
+                  esAngosto && swipeHabilitadoCard(p) ? 'select-none' : '',
+                  arrastrando?.pedido?.id === p.id ? 'opacity-50 scale-[0.98]' : '',
+                ]"
+                :style="swipeStyle(p)"
+                :draggable="!esAngosto && movimientos(p.estado).length > 0"
+                @click="onCardClick(p)"
+                @dragstart="onDragStart($event, p, p.estado)"
+                @dragend="onDragEnd"
+                @pointerdown="onSwipeStart($event, p)"
+                @pointermove="onSwipeMove($event, p)"
+                @pointerup="onSwipeEnd($event, p)"
+                @pointercancel="onSwipeCancel($event, p)"
               >
-                <i class="fa-solid fa-eye w-3.5 text-center"></i> Ver detalle
-              </button>
+                <div class="flex items-center gap-1.5">
+                  <span class="font-mono-data text-[11px] font-bold text-brand-600 dark:text-brand-400">{{ p.numero }}</span>
+                  <span
+                    v-if="p.vencido"
+                    class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300"
+                  >ATRASADO</span>
+                  <span
+                    v-else-if="esHoyEntrega(p) && p.abierto"
+                    class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
+                  >HOY</span>
+                  <span
+                    v-if="p.remito_impreso"
+                    class="inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300"
+                    title="Remito impreso"
+                  ><i class="fa-solid fa-print"></i> IMPRESO</span>
+                  <button
+                    v-if="movimientos(p.estado).length"
+                    type="button"
+                    class="ml-auto w-6 h-6 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    aria-label="Mover pedido"
+                    @click="toggleMenu($event, p.id)"
+                  >
+                    <i class="fa-solid fa-ellipsis-vertical text-xs"></i>
+                  </button>
+                </div>
+
+                <p class="mt-1.5 text-sm font-bold text-slate-900 dark:text-white leading-snug line-clamp-2">
+                  {{ p.cliente_nombre || 'Sin cliente' }}
+                </p>
+                <p class="text-[10px] text-slate-400 truncate mt-0.5">
+                  <i class="fa-solid fa-location-dot mr-0.5"></i>{{ p.cliente_zona_nombre || 'Sin zona' }}
+                  <template v-if="p.preventista_nombre"> · {{ p.preventista_nombre }}</template>
+                </p>
+
+                <div class="mt-2.5 flex items-center justify-between gap-2">
+                  <span class="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                    <i class="fa-regular fa-calendar mr-0.5"></i>{{ textoEntrega(p) }}
+                  </span>
+                  <span class="text-sm font-bold font-mono-data text-slate-900 dark:text-white">{{ fc(p.total) }}</span>
+                </div>
+                <div class="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                  <span>{{ p.items_count }} ítem(s)</span>
+                  <span class="px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+                    {{ pagosLabel(p.condicion_pago) }}
+                  </span>
+                </div>
+
+                <!-- Menú de movimientos -->
+                <div
+                  v-if="menuId === p.id"
+                  class="absolute right-2 top-8 z-30 w-48 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl py-1"
+                  @click.stop
+                >
+                  <button
+                    v-for="m in movimientos(p.estado)"
+                    :key="m.estado"
+                    type="button"
+                    class="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold transition-colors"
+                    :class="m.danger
+                      ? 'text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/20'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'"
+                    @click="intentarMover(p, m.estado)"
+                  >
+                    <i class="fa-solid w-3.5 text-center" :class="m.icon"></i>{{ m.label }}
+                  </button>
+                  <hr class="border-slate-100 dark:border-slate-800 my-1" />
+                  <button
+                    type="button"
+                    class="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    @click="abrirDetalle(p)"
+                  >
+                    <i class="fa-solid fa-eye w-3.5 text-center"></i> Ver detalle
+                  </button>
+                </div>
+              </article>
             </div>
-          </article>
-        </div>
-      </section>
-    </div>
+          </div>
+        </section>
+      </div>
+    </template>
 
     <!-- Panel de detalle -->
     <Teleport to="body">
@@ -742,6 +1102,26 @@ onUnmounted(() => {
                   <p class="mt-0.5 font-semibold text-slate-700 dark:text-slate-200">{{ pagosLabel(detalle.condicion_pago) }}</p>
                 </div>
               </div>
+
+              <!-- Estado del remito (se marca al imprimirlo, individual o en lote) -->
+              <button
+                v-if="detalle.estado !== 'ANULADO'"
+                type="button"
+                class="w-full flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs font-bold transition-colors disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+                :class="detalle.remito_impreso
+                  ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'"
+                :disabled="marcandoRemito"
+                @click="toggleRemitoImpreso(detalle)"
+              >
+                <span class="inline-flex items-center gap-2">
+                  <i class="fa-solid fa-print"></i>
+                  Remito {{ detalle.remito_impreso ? 'impreso' : 'sin imprimir' }}
+                </span>
+                <span class="text-[10px] font-semibold opacity-75">
+                  {{ marcandoRemito ? 'Guardando…' : (detalle.remito_impreso ? 'Tocar para desmarcar' : 'Marcar como impreso') }}
+                </span>
+              </button>
 
               <p v-if="detalle.observaciones" class="text-xs text-slate-600 dark:text-slate-300 rounded-xl bg-slate-50 dark:bg-slate-950 p-3 whitespace-pre-line">
                 <i class="fa-regular fa-note-sticky mr-1 text-slate-400"></i>{{ detalle.observaciones }}
@@ -853,18 +1233,18 @@ onUnmounted(() => {
       </div>
     </Teleport>
 
-    <!-- Modal anular -->
+    <!-- Modal descartar pedido -->
     <Teleport to="body">
       <div v-if="showAnular" class="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4" @click.self="cerrarAnular">
         <div class="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 shadow-2xl p-5 space-y-3">
           <div class="flex items-center gap-2">
-            <h2 class="font-bold text-sm text-slate-900 dark:text-white flex-1">Anular pedido</h2>
+            <h2 class="font-bold text-sm text-slate-900 dark:text-white flex-1">Descartar pedido</h2>
             <button type="button" aria-label="Cerrar" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-600" @click="cerrarAnular">
               <i class="fa-solid fa-xmark"></i>
             </button>
           </div>
           <p class="text-xs text-slate-500 dark:text-slate-400">
-            Se anula <b class="font-mono-data text-slate-700 dark:text-slate-200">{{ anularTarget?.numero }}</b> de {{ anularTarget?.cliente_nombre }}. El comprometido de stock se libera.
+            Se descarta <b class="font-mono-data text-slate-700 dark:text-slate-200">{{ anularTarget?.numero }}</b> de {{ anularTarget?.cliente_nombre }}. Pasa a <b>Anulado</b> y el comprometido de stock se libera.
           </p>
           <label class="block text-xs font-bold text-slate-600 dark:text-slate-300">Motivo (opcional)</label>
           <input
@@ -879,9 +1259,84 @@ onUnmounted(() => {
               Cancelar
             </button>
             <button type="button" class="flex-1 py-2.5 rounded-xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 disabled:opacity-50" :disabled="ejecutando" @click="confirmarAnular">
-              Anular pedido
+              Descartar pedido
             </button>
           </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- Modal descartar todos los pedidos nuevos -->
+    <Teleport to="body">
+      <div v-if="showDescartarLote" class="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4" @click.self="cerrarDescartarLote">
+        <div class="w-full max-w-sm rounded-3xl bg-white dark:bg-slate-900 shadow-2xl p-5 space-y-3">
+          <div class="flex items-center gap-2">
+            <h2 class="font-bold text-sm text-slate-900 dark:text-white flex-1">Descartar todos los pedidos nuevos</h2>
+            <button type="button" aria-label="Cerrar" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-600" @click="cerrarDescartarLote">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </div>
+          <p class="text-xs text-slate-500 dark:text-slate-400">
+            Se van a descartar <b class="font-mono-data text-slate-700 dark:text-slate-200">{{ loteTarget?.pedidos?.length || 0 }}</b>
+            pedido(s) de <b>Nuevos</b> ({{ fc(loteTarget?.total || 0) }}). Pasan a <b>Anulado</b> y se libera el stock comprometido.
+          </p>
+          <div class="flex gap-2 pt-1">
+            <button type="button" class="flex-1 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300" @click="cerrarDescartarLote">
+              Cancelar
+            </button>
+            <button type="button" class="flex-1 py-2.5 rounded-xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 disabled:opacity-50" :disabled="ejecutandoLote" @click="confirmarDescartarLote">
+              Descartar todo
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- Modal resultado de acción en lote -->
+    <Teleport to="body">
+      <div v-if="showResultadoLote" class="fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4" @click.self="showResultadoLote = false">
+        <div class="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 shadow-2xl p-5 space-y-3">
+          <div class="flex items-center gap-2">
+            <h2 class="font-bold text-sm text-slate-900 dark:text-white flex-1">{{ resultadoLote?.titulo }}</h2>
+            <button type="button" aria-label="Cerrar" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-600" @click="showResultadoLote = false">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </div>
+          <p class="text-xs font-semibold text-slate-600 dark:text-slate-300">{{ resultadoLote?.resumen }}</p>
+
+          <div v-if="resultadoLote?.omitidos?.length" class="space-y-1.5">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-slate-400">Omitidos</p>
+            <div class="space-y-1.5 max-h-[30vh] overflow-y-auto pr-1">
+              <div
+                v-for="o in resultadoLote.omitidos"
+                :key="`o-${o.pedido_id}`"
+                class="text-xs rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/60 px-2.5 py-2 text-amber-800 dark:text-amber-200"
+              >
+                <b class="font-mono-data">{{ o.numero || `#${o.pedido_id}` }}</b>
+                <span class="block text-[11px] leading-snug mt-0.5">{{ o.motivo }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="resultadoLote?.con_warnings?.length" class="space-y-1.5">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-slate-400">Confirmados con avisos</p>
+            <div class="space-y-1.5 max-h-[30vh] overflow-y-auto pr-1">
+              <div
+                v-for="w in resultadoLote.con_warnings"
+                :key="`w-${w.pedido_id}`"
+                class="text-xs rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 px-2.5 py-2 text-slate-600 dark:text-slate-300"
+              >
+                <b class="font-mono-data text-slate-800 dark:text-slate-100">{{ w.numero }}</b>
+                <ul class="mt-1 space-y-0.5 list-disc list-inside text-[11px] text-amber-700 dark:text-amber-300">
+                  <li v-for="(m, i) in w.warnings" :key="i">{{ m }}</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <button type="button" class="w-full py-2.5 rounded-xl bg-brand-600 text-white text-xs font-bold hover:bg-brand-700" @click="showResultadoLote = false">
+            Entendido
+          </button>
         </div>
       </div>
     </Teleport>
