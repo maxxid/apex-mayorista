@@ -78,13 +78,15 @@ def consolidado_existente(db: Session, reparto_id: int):
     )
 
 
-def generar_boleta(db: Session, pedido: Pedido):
+def generar_boleta(db: Session, pedido: Pedido, descuento=None):
     existente = boleta_existente(db, pedido.id)
     if existente:
         return existente, None
     return _crear(
         db, "BOLETA_VENTA",
-        lambda numero: documentos_pdf.boleta_venta_pdf(pedido, numero),
+        lambda numero: documentos_pdf.boleta_venta_pdf(
+            pedido, numero, descuento=descuento
+        ),
         pedido_id=pedido.id, sucursal_id=pedido.sucursal_id,
     )
 

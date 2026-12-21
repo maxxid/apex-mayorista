@@ -17,10 +17,18 @@ const emit = defineEmits(['nueva', 'imprimir', 'ver-ticket', 'conectar', 'despue
 
 const venta = computed(() => props.resultado?.venta || null)
 const ticket = computed(() => props.resultado?.ticket || null)
+const pedido = computed(() => props.resultado?.pedido || null)
 const warnings = computed(() => props.resultado?.warnings || [])
 const esOffline = computed(() => Boolean(props.resultado?.offline))
 const esEfectivo = computed(() => (ticket.value?.medio_pago || '') === 'efectivo')
 const mostrarVuelto = computed(() => esEfectivo.value && props.vuelto != null && props.vuelto > 0)
+const esParcial = computed(() => pedido.value?.estado === 'REPROGRAMADO')
+const pendientePedido = computed(() => {
+  const totalPedido = Number(pedido.value?.total_pedido)
+  const entregado = Number(pedido.value?.total_entregado ?? ticket.value?.total)
+  if (!Number.isFinite(totalPedido) || !Number.isFinite(entregado)) return 0
+  return Math.max(0, Math.round((totalPedido - entregado) * 100) / 100)
+})
 </script>
 
 <template>
@@ -44,13 +52,22 @@ const mostrarVuelto = computed(() => esEfectivo.value && props.vuelto != null &&
               <i class="fa-solid text-3xl" :class="esOffline ? 'fa-cloud-arrow-down' : 'fa-check'"></i>
             </span>
             <h2 class="font-display font-bold text-lg text-slate-900 dark:text-white">
-              {{ esOffline ? 'Venta guardada offline' : 'Venta registrada' }}
+              {{ esOffline
+                ? (esParcial ? 'Entrega parcial guardada offline' : 'Venta guardada offline')
+                : (esParcial ? 'Entrega parcial registrada' : 'Venta registrada') }}
             </h2>
             <p v-if="venta" class="text-xs text-slate-500 dark:text-slate-400">
               Venta <span class="font-mono-data font-bold text-slate-700 dark:text-slate-200">{{ venta.numero }}</span>
-              <template v-if="!esOffline && resultado?.pedido">
-                · Pedido <span class="font-mono-data">{{ resultado.pedido.numero }}</span>
+              <template v-if="!esOffline && pedido?.numero">
+                · Pedido <span class="font-mono-data">{{ pedido.numero }}</span>
               </template>
+            </p>
+            <p
+              v-if="esParcial"
+              class="text-[11px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-xl px-2.5 py-1.5"
+            >
+              <i class="fa-solid fa-clock-rotate-left mr-1"></i>
+              Lo que no se entregó quedó prometido en el pedido<template v-if="pendientePedido > 0"> por {{ fc(pendientePedido) }}</template>.
             </p>
             <p v-if="esOffline" class="text-[10px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1">
               Se sincroniza al volver la conexión. El número real se asigna en ese momento.
@@ -60,7 +77,7 @@ const mostrarVuelto = computed(() => esEfectivo.value && props.vuelto != null &&
           <!-- Totales -->
           <div v-if="ticket" class="rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3 space-y-1.5">
             <div class="flex justify-between text-sm">
-              <span class="text-slate-500 dark:text-slate-400">Total</span>
+              <span class="text-slate-500 dark:text-slate-400">{{ esParcial ? 'Total entregado' : 'Total' }}</span>
               <span class="font-mono-data font-bold text-lg text-slate-900 dark:text-white">{{ fc(ticket.total) }}</span>
             </div>
             <div class="flex justify-between text-xs">

@@ -785,6 +785,9 @@ function cerrarSesionMenu() {
                 · dto. bulto -{{ fc(store.descuentoBulto) }}
               </span>
             </p>
+            <p v-if="store.hayPendiente" class="mt-0.5 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+              A entregar ahora: {{ fc(store.totalEntrega) }}
+            </p>
           </button>
         </div>
 
@@ -904,6 +907,9 @@ function cerrarSesionMenu() {
             <span v-if="store.descuentoBulto > 0" class="text-emerald-600 dark:text-emerald-400 normal-case">· dto. bulto -{{ fc(store.descuentoBulto) }}</span>
           </span>
           <span class="block text-lg font-mono-data font-bold text-slate-900 dark:text-white leading-tight">{{ fc(store.total) }}</span>
+          <span v-if="store.hayPendiente" class="block text-[10px] font-bold text-emerald-600 dark:text-emerald-400 leading-tight">
+            A entregar ahora: {{ fc(store.totalEntrega) }}
+          </span>
         </button>
         <button
           type="button"

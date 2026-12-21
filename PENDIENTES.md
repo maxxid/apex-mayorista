@@ -111,6 +111,15 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Autoventa: entrega parcial con carrito Pedido / Entrega ahora — 21/12/2026
+
+- **Carrito (`CartSheet.vue`):** debajo de los productos pedidos se agrega el separador `--- entrega ahora ---`. Manteniendo presionado un producto (touch o mouse, ~180 ms) se lo arrastra con feedback visual y auto-scroll hacia/desde Pedido o Entrega ahora. También hay botones de respaldo (`Entregar`, `A pedido`, `Entregar todo` / `Volver todo a pedido`) y los steppers permiten entregar solo una parte: el resto queda prometido en la misma línea (se muestra en ambas secciones).
+- **Totales y pago:** se muestran por separado subtotal pedido, descuento bulto pedido, total pedido, subtotal entregado, descuento bulto entregado y total a cobrar ahora. Las sugerencias de efectivo incluyen **Total entregado** y **Total pedido** además de `$5.000`, `$10.000` y `$20.000`; el vuelto, los cobros, la caja de ruta y la cuenta corriente se calculan solo sobre lo entregado. El botón confirma “parcial” cuando queda pendiente.
+- **Backend (`crear_autoventa`):** cada ítem acepta `cantidad_entregada` (por defecto la cantidad pedida). El `Pedido` guarda lo pedido y lo pendiente con `cantidad_entregada` por ítem y queda `REPROGRAMADO` si falta entregar; la `Venta`, el stock FEFO, la caja de ruta, la boleta y la cta. corriente se mueven solo por lo entregado. El descuento por bulto del pedido y el de la entrega se calculan por separado; la boleta usa el descuento entregado. El remanente puede incorporarse a un reparto y entregarse después.
+- **Offline e idempotencia:** el payload encolado incluye `cantidad_entregada` y los descuentos congelados de pedido y entrega; el ticket provisional muestra solo lo entregado. La respuesta idempotente devuelve estado y totales del pedido. La pantalla de éxito avisa “Entrega parcial registrada/guardada offline” y el saldo prometido.
+- **Tests:** seis casos nuevos en `tests/test_autoventa.py` (multi-ítem, cta. corriente, validaciones, idempotencia, stock solo entregado, remanente en reparto), tres en `tests/test_bulto.py` (descuento recalculado, bulto completo, offline) y contrato de UI/payload en `tests/test_autoventa_entrega_parcial.py`.
+- **Verificación:** Chrome móvil (390×844) y desktop (1280×900) con long-press drag real por touch y mouse, ajuste de cantidad 3 → 2 pendientes + 1 entregada, sugerencias de pago ($1.000 entregado / $3.500 pedido), venta parcial confirmada: Venta $1.000, Pedido $3.500 `REPROGRAMADO`, stock solo bajó lo entregado, caja $1.000 y boleta generada. Sin errores de consola. Build OK.
+
 ### Autoventa: bloquear scroll del fondo al abrir ficha del cliente y sheets — 19/12/2026
 
 - **Bug:** al hacer swipe con la ficha del cliente abierta en mobile, el fondo seguía scrolleando porque los sheets de Autoventa no bloqueaban el scroll de la página.

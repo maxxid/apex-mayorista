@@ -21,6 +21,7 @@ ROLES = ("admin", "preventista")
 class ItemAutoventa(BaseModel):
     producto_id: int
     cantidad: float
+    cantidad_entregada: Optional[float] = None
     unidad_pedido: str = "unidad"
     precio_unitario: Optional[float] = None
 
@@ -43,6 +44,8 @@ class AutoventaRequest(BaseModel):
     offline_sync: bool = False
     descuento_bulto: Optional[float] = None
     descuento_detalle: Optional[List[dict]] = None
+    descuento_pedido: Optional[float] = None
+    descuento_pedido_detalle: Optional[List[dict]] = None
 
 
 class IniciarRutaRequest(BaseModel):
@@ -173,6 +176,8 @@ def crear(
             offline_sync=body.offline_sync,
             descuento_bulto=body.descuento_bulto,
             descuento_detalle=body.descuento_detalle,
+            descuento_pedido=body.descuento_pedido,
+            descuento_pedido_detalle=body.descuento_pedido_detalle,
         )
     except autoventa_service.RequiereConfirmacionStock as e:
         raise HTTPException(

@@ -93,7 +93,13 @@ def _iso_local(fecha: Optional[datetime]) -> str:
 def _resultado_existente(db: Session, pedido: Pedido, venta: Venta) -> dict:
     return {
         "venta": {"id": venta.id, "numero": venta.numero, "total": float(venta.total)},
-        "pedido": {"id": pedido.id, "numero": pedido.numero},
+        "pedido": {
+            "id": pedido.id,
+            "numero": pedido.numero,
+            "estado": pedido.estado,
+            "total_pedido": float(pedido.total),
+            "total_entregado": float(venta.total),
+        },
         "ticket": _datos_ticket(db, venta, pedido),
         "warnings": [],
         "idempotente": True,
@@ -318,16 +324,24 @@ def crear_autoventa(
     offline_sync: bool = False,
     descuento_bulto: Optional[float] = None,
     descuento_detalle: Optional[list] = None,
+    descuento_pedido: Optional[float] = None,
+    descuento_pedido_detalle: Optional[list] = None,
 ) -> dict:
     """Crea pedido + venta + descuento de stock + cobro.
+
+    Soporta entrega parcial: cada ítem puede traer ``cantidad_entregada``
+    (por defecto se entrega la cantidad pedida completa). El pedido guarda lo
+    pedido y lo pendiente; la venta, el stock, la caja y los cobros se mueven
+    solo por la cantidad entregada ahora.
 
     Todo lo que puede fallar (productos, precios, caja de la ruta y cobros) se
     valida antes de confirmar. La venta confirmada es el punto de no-retorno;
     después solo se registran los cobros y la boleta.
 
     Args:
-        items: [{producto_id, cantidad, unidad_pedido}]
-        cobros: [{medio_pago, monto}] — obligatorio salvo cuenta corriente.
+        items: [{producto_id, cantidad, cantidad_entregada, unidad_pedido}]
+        cobros: [{medio_pago, monto}] — obligatorio salvo cuenta corriente y
+            debe sumar el total entregado ahora.
         forzar_stock: confirma la venta aunque falte stock (el frontend lo
             manda después de mostrar los warnings).
 
@@ -365,8 +379,12 @@ def crear_autoventa(
     lista_precio_id = getattr(cliente, "lista_precio_id", None)
     warnings = []
     resueltos = []
-    lineas_bulto = []
-    subtotal = 0.0
+    lineas_bulto_pedido = []
+    lineas_bulto_entrega = []
+    subtotal_pedido = 0.0
+    subtotal_entrega = 0.0
+    hay_entrega = False
+    hay_pendiente = False
 
     # Resolver precios, grupos y stock antes de tocar la base.
     for idx, it in enumerate(items):
@@ -375,13 +393,32 @@ def crear_autoventa(
             raise ValueError(f"Producto {it['producto_id']} no encontrado")
 
         unidad_solicitada = "bulto" if (it.get("unidad_pedido") or "unidad").lower() == "bulto" else "unidad"
-        cantidad = float(it["cantidad"])
-        if cantidad <= 0:
+        cantidad_pedida = float(it["cantidad"])
+        if cantidad_pedida <= 0:
             raise ValueError("La cantidad debe ser mayor a 0")
+
+        entregada_raw = it.get("cantidad_entregada")
+        if entregada_raw is None:
+            cantidad_entrega = cantidad_pedida
+        else:
+            try:
+                cantidad_entrega = float(entregada_raw)
+            except (TypeError, ValueError):
+                raise ValueError("La cantidad entregada es inválida")
+        if cantidad_entrega < -1e-9:
+            raise ValueError("La cantidad entregada no puede ser negativa")
+        if cantidad_entrega > cantidad_pedida + 1e-9:
+            raise ValueError("La cantidad entregada no puede superar la cantidad pedida")
+        cantidad_entrega = round(max(0.0, min(cantidad_pedida, cantidad_entrega)), 3)
+        if cantidad_entrega > 0:
+            hay_entrega = True
+        if cantidad_entrega < cantidad_pedida - 1e-9:
+            hay_pendiente = True
 
         precio_service.validar_tipo_venta(producto, unidad_solicitada)
         factor = float(producto.unidades_por_bulto or 1) or 1.0
-        cantidad_base = cantidad * factor if unidad_solicitada == "bulto" else cantidad
+        base_pedida = cantidad_pedida * factor if unidad_solicitada == "bulto" else cantidad_pedida
+        base_entrega = cantidad_entrega * factor if unidad_solicitada == "bulto" else cantidad_entrega
         venta_bulto_ok = precio_service.venta_bulto_habilitada(producto)
         grupo = producto.grupo_bulto if (
             venta_bulto_ok and producto.grupo_bulto and producto.grupo_bulto.activo
@@ -393,7 +430,8 @@ def crear_autoventa(
             # Los productos agrupados se venden por unidad; el bulto es una
             # regla de precio sobre la suma de unidades del grupo.
             unidad = "unidad"
-            cantidad_linea = cantidad_base
+            cantidad_linea_pedida = base_pedida
+            cantidad_linea_entrega = base_entrega
             if precio_congelado is not None:
                 precio = float(precio_congelado)
             else:
@@ -413,7 +451,8 @@ def crear_autoventa(
             precio_bulto_unidad = precio_bulto_ref / factor if factor else precio
         else:
             unidad = unidad_solicitada
-            cantidad_linea = cantidad
+            cantidad_linea_pedida = cantidad_pedida
+            cantidad_linea_entrega = cantidad_entrega
             if precio_congelado is not None:
                 precio = float(precio_congelado)
             else:
@@ -443,43 +482,60 @@ def crear_autoventa(
         precio_unidad_ref = round(float(precio_unidad_ref), 2)
         precio_bulto_unidad = round(float(precio_bulto_unidad), 2)
 
-        disp = stock_service.disponible(db, producto.id)
-        if disp is not None and (disp - cantidad_base) < 0:
-            warnings.append(
-                f"Stock de {producto.nombre} insuficiente: disponible {disp:g}, "
-                f"se venden {cantidad_base:g} u."
-            )
+        if base_entrega > 0:
+            disp = stock_service.disponible(db, producto.id)
+            if disp is not None and (disp - base_entrega) < 0:
+                warnings.append(
+                    f"Stock de {producto.nombre} insuficiente: disponible {disp:g}, "
+                    f"se venden {base_entrega:g} u."
+                )
 
-        subtotal_item = round(cantidad_linea * precio, 2)
-        subtotal = round(subtotal + subtotal_item, 2)
+        subtotal_item = round(cantidad_linea_pedida * precio, 2)
+        subtotal_item_entrega = round(cantidad_linea_entrega * precio, 2)
+        subtotal_pedido = round(subtotal_pedido + subtotal_item, 2)
+        subtotal_entrega = round(subtotal_entrega + subtotal_item_entrega, 2)
         grupo_nombre = grupo.nombre if grupo else None
         grupo_unidades = int(grupo.unidades_por_bulto) if grupo else None
         resueltos.append({
             "producto": producto,
             "unidad": unidad,
-            "cantidad": cantidad_linea,
+            "cantidad": cantidad_linea_pedida,
+            "cantidad_entregada": cantidad_linea_entrega,
             "precio": precio,
             "subtotal": subtotal_item,
+            "subtotal_entrega": subtotal_item_entrega,
         })
-        lineas_bulto.append({
+        base_linea = {
             "linea_id": idx,
             "producto_id": producto.id,
             "grupo_bulto_id": producto.grupo_bulto_id if venta_bulto_ok else None,
             "grupo_bulto_nombre": grupo_nombre,
             "grupo_unidades": grupo_unidades,
-            "cantidad_base": cantidad_base,
             "precio_unidad": precio_unidad_ref,
             "precio_bulto_unidad": precio_bulto_unidad,
-        })
+        }
+        lineas_bulto_pedido.append({**base_linea, "cantidad_base": base_pedida})
+        lineas_bulto_entrega.append({**base_linea, "cantidad_base": base_entrega})
 
-    calculo = bulto_service.calcular(lineas_bulto)
-    if offline_sync and descuento_bulto is not None:
-        descuento = round(max(0.0, min(float(descuento_bulto), subtotal)), 2)
-        detalle_descuento = descuento_detalle or calculo["detalle"]
+    if not hay_entrega:
+        raise ValueError("Agregá al menos un producto para entregar ahora")
+
+    calculo_pedido = bulto_service.calcular(lineas_bulto_pedido)
+    calculo_entrega = bulto_service.calcular(lineas_bulto_entrega)
+    if offline_sync and descuento_pedido is not None:
+        descuento_pedido_val = round(max(0.0, min(float(descuento_pedido), subtotal_pedido)), 2)
+        detalle_pedido = descuento_pedido_detalle or calculo_pedido["detalle"]
     else:
-        descuento = calculo["descuento"]
-        detalle_descuento = calculo["detalle"]
-    total = round(subtotal - descuento, 2)
+        descuento_pedido_val = calculo_pedido["descuento"]
+        detalle_pedido = calculo_pedido["detalle"]
+    if offline_sync and descuento_bulto is not None:
+        descuento_entrega = round(max(0.0, min(float(descuento_bulto), subtotal_entrega)), 2)
+        detalle_entrega = descuento_detalle or calculo_entrega["detalle"]
+    else:
+        descuento_entrega = calculo_entrega["descuento"]
+        detalle_entrega = calculo_entrega["detalle"]
+    total_pedido = round(subtotal_pedido - descuento_pedido_val, 2)
+    total_entrega = round(subtotal_entrega - descuento_entrega, 2)
 
     condicion = (condicion_pago or "CONTRA_ENTREGA").strip().upper()
     if condicion in CONDICIONES_CTA_CORRIENTE:
@@ -497,9 +553,9 @@ def crear_autoventa(
         if not cobros_norm:
             raise ValueError("Registrá al menos un cobro para la venta")
         suma_cobros = round(sum(c["monto"] for c in cobros_norm), 2)
-        if abs(suma_cobros - total) > 0.01:
+        if abs(suma_cobros - total_entrega) > 0.01:
             raise ValueError(
-                f"Los cobros suman ${suma_cobros:,.2f} y el total es ${total:,.2f}"
+                f"Los cobros suman ${suma_cobros:,.2f} y el total entregado es ${total_entrega:,.2f}"
             )
         medios = {c["medio_pago"] for c in cobros_norm}
         medio_venta = next(iter(medios)) if len(medios) == 1 else "mixto"
@@ -543,13 +599,13 @@ def crear_autoventa(
             descuento=0.0,
             subtotal=r["subtotal"],
             es_bonificacion=False,
-            cantidad_entregada=r["cantidad"],
+            cantidad_entregada=r["cantidad_entregada"],
         ))
 
-    pedido.subtotal = subtotal
-    pedido.descuento = descuento
-    pedido.descuento_detalle = detalle_descuento
-    pedido.total = total
+    pedido.subtotal = subtotal_pedido
+    pedido.descuento = descuento_pedido_val
+    pedido.descuento_detalle = detalle_pedido
+    pedido.total = total_pedido
 
     # crear_venta comitea -> commitea también el pedido y sus items.
     venta = venta_service.crear_venta(
@@ -561,8 +617,10 @@ def crear_autoventa(
     )
 
     for r in resueltos:
+        if r["cantidad_entregada"] <= 0:
+            continue
         venta_service.agregar_item(
-            db, venta, r["producto"].id, r["cantidad"],
+            db, venta, r["producto"].id, r["cantidad_entregada"],
             precio_unitario=r["precio"],
             unidad_pedido=r["unidad"],
         )
@@ -575,13 +633,17 @@ def crear_autoventa(
         registrar_caja=False,
         emitir_afip=False,
         verificar_credito=False,
-        descuento=descuento,
-        descuento_detalle=detalle_descuento,
+        descuento=descuento_entrega,
+        descuento_detalle=detalle_entrega,
     )
 
     pedido.venta_id = venta.id
-    pedido.estado = "ENTREGADO"
-    pedido.fecha_entrega = datetime.now(timezone.utc)
+    if hay_pendiente:
+        pedido.estado = "REPROGRAMADO"
+        pedido.fecha_entrega = None
+    else:
+        pedido.estado = "ENTREGADO"
+        pedido.fecha_entrega = datetime.now(timezone.utc)
     db.commit()
 
     for cobro in cobros_norm:
@@ -590,7 +652,7 @@ def crear_autoventa(
         )
 
     try:
-        comprobante_service.generar_boleta(db, pedido)
+        comprobante_service.generar_boleta(db, pedido, descuento=descuento_entrega)
     except Exception as e:
         logger.warning(f"No se pudo generar la boleta del pedido {pedido.numero}: {e}")
 
@@ -599,7 +661,13 @@ def crear_autoventa(
 
     return {
         "venta": {"id": venta.id, "numero": venta.numero, "total": float(venta.total)},
-        "pedido": {"id": pedido.id, "numero": pedido.numero},
+        "pedido": {
+            "id": pedido.id,
+            "numero": pedido.numero,
+            "estado": pedido.estado,
+            "total_pedido": float(pedido.total),
+            "total_entregado": float(venta.total),
+        },
         "ticket": _datos_ticket(db, venta, pedido),
         "warnings": warnings,
     }

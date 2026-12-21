@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useAutoventaStore } from '@/stores/autoventa'
 import { useScrollLock } from '@/composables/useScrollLock'
 import { formatCurrency as fc } from '@/composables/useUtils'
@@ -46,7 +46,15 @@ const esEfectivo = computed(() => medioSel.value === 'efectivo')
 const esMixto = computed(() => medioSel.value === 'mixto')
 const esCta = computed(() => medioSel.value === 'cta')
 
-const total = computed(() => store.total)
+// Total del pedido (entregado ahora + prometido) vs. importe a cobrar ahora
+// (solo lo que el usuario pasó a "Entrega ahora").
+const totalPedido = computed(() => store.total)
+const total = computed(() => store.totalEntrega)
+const hayPendiente = computed(() => store.hayPendiente)
+const hayDiferenciaTotales = computed(() => Math.abs(totalPedido.value - total.value) > 0.005)
+const lineasPedido = computed(() => store.carrito.filter(l => store.pendienteLinea(l) > 0))
+const lineasEntrega = computed(() => store.carrito.filter(l => store.entregaLinea(l) > 0))
+
 const esLocal = computed(() => String(store.cliente?.id || '').startsWith('local-'))
 const guardarOffline = computed(() => !props.online || esLocal.value)
 
@@ -88,8 +96,194 @@ const valido = computed(() =>
   total.value > 0 && mixtoValido.value && pagaValido.value && ctaValido.value
 )
 
+// ── Drag & drop: mantener presionado un producto y arrastrarlo entre
+// "Pedido" (lo prometido) y "Entrega ahora" ────────────────────────────────
+const scrollRef = ref(null)
+const drag = reactive({ active: false, key: '', from: '', over: '', x: 0, y: 0, line: null })
+let press = null
+let dragTouchId = null
+let dragScrollTimer = null
+const LONG_PRESS_MS = 180
+
+function _keyLinea(l) {
+  return `${l.producto_id}:${l.unidad}`
+}
+
+function _puedeArrastrar(target) {
+  return !target?.closest?.('button, input, select, textarea, a')
+}
+
+function _limpiarPress() {
+  if (press?.timer) clearTimeout(press.timer)
+  press = null
+  dragTouchId = null
+}
+
+function _detenerAutoScroll() {
+  if (dragScrollTimer) {
+    clearInterval(dragScrollTimer)
+    dragScrollTimer = null
+  }
+}
+
+function _cancelarDrag() {
+  _limpiarPress()
+  _detenerAutoScroll()
+  drag.active = false
+  drag.key = ''
+  drag.from = ''
+  drag.over = ''
+  drag.line = null
+}
+
+function _autoScroll() {
+  if (!drag.active || !scrollRef.value) return
+  const el = scrollRef.value
+  const rect = el.getBoundingClientRect()
+  const margen = 64
+  if (drag.y > rect.bottom - margen) el.scrollTop += 14
+  else if (drag.y < rect.top + margen) el.scrollTop -= 14
+}
+
+function _actualizarZona(x, y) {
+  const el = document.elementFromPoint(x, y)
+  const zona = el?.closest?.('[data-drop-zone]')
+  drag.over = zona ? (zona.getAttribute('data-drop-zone') || '') : ''
+}
+
+function _activarDrag() {
+  if (!press || press.active) return
+  press.active = true
+  drag.active = true
+  drag.key = press.key
+  drag.from = press.from
+  drag.over = press.from
+  drag.x = press.x
+  drag.y = press.y
+  drag.line = press.line
+  _detenerAutoScroll()
+  dragScrollTimer = setInterval(_autoScroll, 32)
+  try { navigator.vibrate?.(12) } catch { /* opcional */ }
+}
+
+function _iniciarPress(clientX, clientY, line, from) {
+  _limpiarPress()
+  const p = {
+    key: _keyLinea(line),
+    from,
+    line: { ...line },
+    startX: clientX,
+    startY: clientY,
+    x: clientX,
+    y: clientY,
+    active: false,
+    timer: null,
+  }
+  press = p
+  p.timer = setTimeout(() => {
+    if (press === p) _activarDrag()
+  }, LONG_PRESS_MS)
+}
+
+function _moverPress(clientX, clientY) {
+  if (!press) return false
+  const dx = clientX - press.startX
+  const dy = clientY - press.startY
+  if (!press.active) {
+    if (Math.hypot(dx, dy) > 10) {
+      _limpiarPress()
+      return false
+    }
+    return false
+  }
+  press.x = clientX
+  press.y = clientY
+  drag.x = clientX
+  drag.y = clientY
+  _actualizarZona(clientX, clientY)
+  return true
+}
+
+function _soltarPress() {
+  const wasActive = Boolean(press?.active && drag.active)
+  const from = drag.from
+  const over = drag.over
+  const line = drag.line
+  _cancelarDrag()
+  if (wasActive && line && over && over !== from) {
+    store.moverLineaEntrega(line, over === 'entrega')
+  }
+}
+
+function onTouchStart(e, line, from) {
+  if (!props.open || e.touches.length !== 1 || !_puedeArrastrar(e.target)) return
+  const t = e.touches[0]
+  dragTouchId = t.identifier
+  _iniciarPress(t.clientX, t.clientY, line, from)
+}
+
+function onMouseDown(e, line, from) {
+  if (!props.open || e.button !== 0 || !_puedeArrastrar(e.target)) return
+  e.preventDefault()
+  _iniciarPress(e.clientX, e.clientY, line, from)
+}
+
+function onWindowTouchMove(e) {
+  if (!press) return
+  const t = Array.from(e.touches || []).find(x => x.identifier === dragTouchId) || e.touches?.[0]
+  if (!t) return
+  const active = Boolean(press?.active)
+  _moverPress(t.clientX, t.clientY)
+  if (active) {
+    if (e.cancelable) e.preventDefault()
+  }
+}
+
+function onWindowTouchEnd(e) {
+  if (!press) return
+  const t = Array.from(e.changedTouches || []).find(x => x.identifier === dragTouchId)
+  if (press.active) {
+    _soltarPress()
+    return
+  }
+  if (t || dragTouchId == null) _cancelarDrag()
+}
+
+function onWindowMouseMove(e) {
+  if (!press) return
+  if (press.active) e.preventDefault()
+  _moverPress(e.clientX, e.clientY)
+}
+
+function onWindowMouseUp() {
+  if (!press) return
+  if (press.active) _soltarPress()
+  else _cancelarDrag()
+}
+
+onMounted(() => {
+  window.addEventListener('touchmove', onWindowTouchMove, { passive: false })
+  window.addEventListener('touchend', onWindowTouchEnd)
+  window.addEventListener('touchcancel', onWindowTouchEnd)
+  window.addEventListener('mousemove', onWindowMouseMove)
+  window.addEventListener('mouseup', onWindowMouseUp)
+})
+
+onUnmounted(() => {
+  _cancelarDrag()
+  window.removeEventListener('touchmove', onWindowTouchMove)
+  window.removeEventListener('touchend', onWindowTouchEnd)
+  window.removeEventListener('touchcancel', onWindowTouchEnd)
+  window.removeEventListener('mousemove', onWindowMouseMove)
+  window.removeEventListener('mouseup', onWindowMouseUp)
+  clearTimeout(vaciarTimer)
+})
+
 watch(() => props.open, (abierto) => {
-  if (!abierto) return
+  if (!abierto) {
+    _cancelarDrag()
+    return
+  }
   medioSel.value = 'efectivo'
   pagaCon.value = ''
   mixto.value = [{ medio: 'efectivo', monto: '' }]
@@ -140,6 +334,7 @@ function confirmar() {
       <div
         v-if="open"
         class="fixed inset-0 z-50 bg-slate-50 dark:bg-slate-950 flex flex-col"
+        :class="{ 'select-none': drag.active }"
       >
         <!-- Header -->
         <div class="bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 pt-[env(safe-area-inset-top)]">
@@ -176,44 +371,155 @@ function confirmar() {
         </div>
 
         <!-- Contenido -->
-        <div class="flex-1 overflow-y-auto overscroll-contain max-w-md mx-auto w-full">
-          <!-- Líneas -->
-          <div class="p-3 space-y-2">
-            <p v-if="!store.carrito.length" class="text-center text-xs text-slate-400 py-10">
-              El carrito está vacío.
+        <div ref="scrollRef" class="flex-1 overflow-y-auto overscroll-contain max-w-md mx-auto w-full">
+          <!-- Líneas: Pedido (lo prometido) + separador + Entrega ahora -->
+          <div class="p-3">
+            <div v-if="store.carrito.length" class="flex items-center justify-between gap-2 mb-1.5 px-1">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                Pedido
+                <span v-if="hayPendiente" class="normal-case font-semibold text-slate-400">· lo prometido queda acá</span>
+              </p>
+              <button
+                v-if="!drag.active"
+                type="button"
+                class="text-[10px] font-bold text-brand-600 dark:text-brand-400 hover:underline flex items-center gap-1"
+                @click="lineasPedido.length ? store.entregarTodo() : store.volverTodoPedido()"
+              >
+                <template v-if="lineasPedido.length">Entregar todo <i class="fa-solid fa-arrow-down text-[9px]"></i></template>
+                <template v-else>Volver todo a pedido <i class="fa-solid fa-arrow-up text-[9px]"></i></template>
+              </button>
+            </div>
+
+            <div
+              data-drop-zone="pedido"
+              class="rounded-2xl transition-all p-0.5 -m-0.5 space-y-2"
+              :class="drag.active && drag.over === 'pedido' && drag.from !== 'pedido'
+                ? 'ring-2 ring-brand-400 bg-brand-50/70 dark:bg-brand-900/20'
+                : ''"
+            >
+              <p v-if="!store.carrito.length" class="text-center text-xs text-slate-400 py-10">
+                El carrito está vacío.
+              </p>
+              <p
+                v-else-if="!lineasPedido.length"
+                class="text-center text-[11px] text-slate-400 bg-white/60 dark:bg-slate-900/40 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl py-4 px-3"
+              >
+                Todo se entrega ahora. Arrastrá un producto acá si querés dejarlo prometido.
+              </p>
+
+              <div
+                v-for="l in lineasPedido"
+                :key="`pedido:${l.producto_id}:${l.unidad}`"
+                class="flex items-center gap-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2 select-none transition-all"
+                :class="drag.active && drag.key === _keyLinea(l) ? 'opacity-40' : ''"
+                @touchstart="onTouchStart($event, l, 'pedido')"
+                @mousedown="onMouseDown($event, l, 'pedido')"
+                @contextmenu.prevent
+              >
+                <i class="fa-solid fa-grip-lines text-[10px] text-slate-300 dark:text-slate-600 shrink-0 pointer-events-none"></i>
+                <div class="w-10 h-10 shrink-0 rounded-xl bg-brand-50 dark:bg-brand-900/30 flex items-center justify-center text-xl pointer-events-none">📦</div>
+                <div class="min-w-0 flex-1 pointer-events-none">
+                  <p class="text-xs font-bold text-slate-900 dark:text-white leading-tight line-clamp-1">{{ l.nombre }}</p>
+                  <p class="text-[10px] text-slate-500 dark:text-slate-400">
+                    <template v-if="l.unidad === 'bulto'">bulto <span v-if="l.unidades_por_bulto > 1">×{{ l.unidades_por_bulto }} u</span></template>
+                    <template v-else>unidad</template>
+                    · {{ fc(l.precio_unitario) }}
+                  </p>
+                  <p class="text-[11px] font-mono-data font-bold text-slate-900 dark:text-white mt-0.5">
+                    {{ fc(store.pendienteLinea(l) * l.precio_unitario) }}
+                  </p>
+                </div>
+                <div class="flex flex-col items-end gap-1 shrink-0">
+                  <QuantityStepper
+                    :model-value="store.pendienteLinea(l)"
+                    size="sm"
+                    @update:model-value="store.setCantidadPendiente(l, $event)"
+                  />
+                  <div class="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-label="Entregar ahora"
+                      class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 px-1 whitespace-nowrap"
+                      @click.stop="store.moverLineaEntrega(l, true)"
+                    >
+                      <i class="fa-solid fa-arrow-down"></i> Entregar
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Quitar del pedido"
+                      class="text-[10px] text-red-500 dark:text-red-400 hover:text-red-600 px-1 whitespace-nowrap"
+                      @click.stop="store.setCantidadPendiente(l, 0)"
+                    >
+                      <i class="fa-solid fa-trash-can"></i> Quitar
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Separador Entrega ahora -->
+            <div class="flex items-center gap-2 py-2.5">
+              <div class="h-px flex-1 bg-slate-200 dark:bg-slate-700"></div>
+              <span class="text-[10px] font-bold uppercase tracking-[0.18em] text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                Entrega ahora
+              </span>
+              <div class="h-px flex-1 bg-slate-200 dark:bg-slate-700"></div>
+            </div>
+            <p class="text-[10px] text-slate-400 text-center -mt-1.5 pb-1.5 leading-snug">
+              Mantené presionado un producto y arrastralo acá. Si entregás solo una parte, ajustá la cantidad en Entrega ahora y el resto queda prometido.
             </p>
 
             <div
-              v-for="l in store.carrito"
-              :key="`${l.producto_id}:${l.unidad}`"
-              class="flex items-center gap-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-2"
+              data-drop-zone="entrega"
+              class="rounded-2xl transition-all p-0.5 -m-0.5 space-y-2 min-h-[3.5rem]"
+              :class="drag.active && drag.over === 'entrega' && drag.from !== 'entrega'
+                ? 'ring-2 ring-emerald-400 bg-emerald-50/70 dark:bg-emerald-900/20'
+                : ''"
             >
-              <div class="w-12 h-12 shrink-0 rounded-xl bg-brand-50 dark:bg-brand-900/30 flex items-center justify-center text-xl">🛒</div>
-              <div class="min-w-0 flex-1">
-                <p class="text-xs font-bold text-slate-900 dark:text-white leading-tight line-clamp-1">{{ l.nombre }}</p>
-                <p class="text-[10px] text-slate-500 dark:text-slate-400">
-                  <template v-if="l.unidad === 'bulto'">bulto <span v-if="l.unidades_por_bulto > 1">×{{ l.unidades_por_bulto }} u</span></template>
-                  <template v-else>unidad</template>
-                  · {{ fc(l.precio_unitario) }}
-                </p>
-                <p class="text-[11px] font-mono-data font-bold text-slate-900 dark:text-white mt-0.5">
-                  {{ fc(l.cantidad * l.precio_unitario) }}
-                </p>
-              </div>
-              <div class="flex flex-col items-end gap-1">
-                <QuantityStepper
-                  :model-value="l.cantidad"
-                  size="sm"
-                  @update:model-value="store.setCantidad(l, l.unidad, $event)"
-                />
-                <button
-                  type="button"
-                  aria-label="Quitar del carrito"
-                  class="text-[10px] text-red-500 dark:text-red-400 hover:text-red-600 px-1"
-                  @click="store.setCantidad(l, l.unidad, 0)"
-                >
-                  <i class="fa-solid fa-trash-can"></i> Quitar
-                </button>
+              <p
+                v-if="!lineasEntrega.length"
+                class="text-center text-[11px] text-slate-400 bg-white/60 dark:bg-slate-900/40 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl py-4 px-3"
+              >
+                Arrastrá productos acá para entregarlos ahora.
+              </p>
+
+              <div
+                v-for="l in lineasEntrega"
+                :key="`entrega:${l.producto_id}:${l.unidad}`"
+                class="flex items-center gap-2.5 rounded-2xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800/70 p-2 select-none transition-all"
+                :class="drag.active && drag.key === _keyLinea(l) ? 'opacity-40' : ''"
+                @touchstart="onTouchStart($event, l, 'entrega')"
+                @mousedown="onMouseDown($event, l, 'entrega')"
+                @contextmenu.prevent
+              >
+                <i class="fa-solid fa-grip-lines text-[10px] text-emerald-300 dark:text-emerald-700 shrink-0 pointer-events-none"></i>
+                <div class="w-10 h-10 shrink-0 rounded-xl bg-emerald-50 dark:bg-emerald-900/30 flex items-center justify-center text-xl pointer-events-none">📦</div>
+                <div class="min-w-0 flex-1 pointer-events-none">
+                  <p class="text-xs font-bold text-slate-900 dark:text-white leading-tight line-clamp-1">{{ l.nombre }}</p>
+                  <p class="text-[10px] text-slate-500 dark:text-slate-400">
+                    <template v-if="l.unidad === 'bulto'">bulto <span v-if="l.unidades_por_bulto > 1">×{{ l.unidades_por_bulto }} u</span></template>
+                    <template v-else>unidad</template>
+                    · {{ fc(l.precio_unitario) }}
+                  </p>
+                  <p class="text-[11px] font-mono-data font-bold text-emerald-700 dark:text-emerald-300 mt-0.5">
+                    {{ fc(store.entregaLinea(l) * l.precio_unitario) }}
+                  </p>
+                </div>
+                <div class="flex flex-col items-end gap-1 shrink-0">
+                  <QuantityStepper
+                    :model-value="store.entregaLinea(l)"
+                    size="sm"
+                    @update:model-value="store.setCantidadEntrega(l, $event)"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Volver al pedido"
+                    class="text-[10px] text-slate-400 hover:text-brand-600 dark:hover:text-brand-300 px-1"
+                    @click.stop="store.moverLineaEntrega(l, false)"
+                  >
+                    <i class="fa-solid fa-arrow-up"></i> A pedido
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -237,18 +543,54 @@ function confirmar() {
                   Descuento aplicado: -{{ fc(g.monto) }}
                 </p>
               </div>
-              <div class="flex justify-between text-xs text-slate-500 dark:text-slate-400">
-                <span>Subtotal</span>
-                <span class="font-mono-data">{{ fc(store.subtotal) }}</span>
-              </div>
-              <div v-if="store.descuentoBulto > 0" class="flex justify-between text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                <span>Descuento bulto mixto</span>
-                <span class="font-mono-data">-{{ fc(store.descuentoBulto) }}</span>
-              </div>
-              <div class="flex justify-between text-sm font-bold text-slate-900 dark:text-white border-t border-slate-200 dark:border-slate-700 pt-1.5">
-                <span>Total</span>
-                <span class="font-mono-data">{{ fc(total) }}</span>
-              </div>
+              <template v-if="hayPendiente">
+                <div class="flex justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span>Subtotal pedido</span>
+                  <span class="font-mono-data">{{ fc(store.subtotal) }}</span>
+                </div>
+                <div v-if="store.descuentoBulto > 0" class="flex justify-between text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                  <span>Descuento bulto pedido</span>
+                  <span class="font-mono-data">-{{ fc(store.descuentoBulto) }}</span>
+                </div>
+                <div class="flex justify-between text-xs text-slate-600 dark:text-slate-300">
+                  <span class="font-semibold">Total pedido</span>
+                  <span class="font-mono-data">{{ fc(totalPedido) }}</span>
+                </div>
+                <div class="border-t border-slate-200 dark:border-slate-700 pt-1.5 space-y-1">
+                  <p class="text-[10px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
+                    Entrega ahora
+                  </p>
+                  <div class="flex justify-between text-xs text-slate-500 dark:text-slate-400">
+                    <span>Subtotal entregado</span>
+                    <span class="font-mono-data">{{ fc(store.subtotalEntrega) }}</span>
+                  </div>
+                  <div v-if="store.descuentoBultoEntrega > 0" class="flex justify-between text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                    <span>Descuento bulto entregado</span>
+                    <span class="font-mono-data">-{{ fc(store.descuentoBultoEntrega) }}</span>
+                  </div>
+                  <div class="flex justify-between text-sm font-bold text-slate-900 dark:text-white">
+                    <span>Total a cobrar ahora</span>
+                    <span class="font-mono-data text-emerald-600 dark:text-emerald-400">{{ fc(total) }}</span>
+                  </div>
+                </div>
+                <p class="text-[9px] text-slate-400 text-right leading-snug">
+                  El descuento por bulto se recalcula sobre lo que se entrega ahora.
+                </p>
+              </template>
+              <template v-else>
+                <div class="flex justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span>Subtotal</span>
+                  <span class="font-mono-data">{{ fc(store.subtotal) }}</span>
+                </div>
+                <div v-if="store.descuentoBulto > 0" class="flex justify-between text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                  <span>Descuento bulto</span>
+                  <span class="font-mono-data">-{{ fc(store.descuentoBulto) }}</span>
+                </div>
+                <div class="flex justify-between text-sm font-bold text-slate-900 dark:text-white border-t border-slate-200 dark:border-slate-700 pt-1.5">
+                  <span>Total</span>
+                  <span class="font-mono-data">{{ fc(total) }}</span>
+                </div>
+              </template>
             </div>
           </div>
 
@@ -285,15 +627,45 @@ function confirmar() {
                   class="flex-1 min-w-0 px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-right font-mono-data outline-none focus:border-brand-500"
                 />
               </div>
-              <div class="flex gap-1.5">
+
+              <div v-if="hayDiferenciaTotales" class="grid grid-cols-2 gap-1.5">
                 <button
-                  v-for="(monto, i) in [total, 5000, 10000, 20000]"
-                  :key="i"
                   type="button"
-                  class="flex-1 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-[10px] font-bold font-mono-data text-slate-600 dark:text-slate-300 hover:bg-brand-50 dark:hover:bg-brand-900/30 hover:text-brand-700 dark:hover:text-brand-300 transition-colors"
-                  @click="pagaCon = Number(monto)"
+                  class="py-1.5 px-2 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors text-left"
+                  @click="pagaCon = total"
+                >
+                  <span class="block text-[9px] font-bold uppercase tracking-wide opacity-80">Total entregado</span>
+                  <span class="block text-[11px] font-mono-data font-bold">{{ fc(total) }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="py-1.5 px-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-brand-50 dark:hover:bg-brand-900/30 hover:text-brand-700 dark:hover:text-brand-300 transition-colors text-left"
+                  @click="pagaCon = totalPedido"
+                >
+                  <span class="block text-[9px] font-bold uppercase tracking-wide opacity-70">Total pedido</span>
+                  <span class="block text-[11px] font-mono-data font-bold">{{ fc(totalPedido) }}</span>
+                </button>
+              </div>
+              <button
+                v-else
+                type="button"
+                class="w-full py-1.5 px-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-brand-50 dark:hover:bg-brand-900/30 hover:text-brand-700 dark:hover:text-brand-300 transition-colors flex items-center justify-between"
+                @click="pagaCon = total"
+              >
+                <span class="text-[10px] font-bold uppercase tracking-wide">Total</span>
+                <span class="text-[11px] font-mono-data font-bold">{{ fc(total) }}</span>
+              </button>
+
+              <div class="grid grid-cols-3 gap-1.5">
+                <button
+                  v-for="monto in [5000, 10000, 20000]"
+                  :key="monto"
+                  type="button"
+                  class="py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-[10px] font-bold font-mono-data text-slate-600 dark:text-slate-300 hover:bg-brand-50 dark:hover:bg-brand-900/30 hover:text-brand-700 dark:hover:text-brand-300 transition-colors"
+                  @click="pagaCon = monto"
                 >{{ fc(monto) }}</button>
               </div>
+
               <div
                 v-if="pagaConNumero > 0"
                 class="flex items-center justify-between text-sm"
@@ -375,7 +747,7 @@ function confirmar() {
                 <input v-model="ctaConfirmado" type="checkbox" class="mt-0.5 accent-brand-600" />
                 <span>Supera el límite de crédito del cliente. Confirmar de todos modos.</span>
               </label>
-              <p v-else class="text-[10px] text-slate-400">No se registra cobro: suma al saldo del cliente.</p>
+              <p v-else class="text-[10px] text-slate-400">No se registra cobro: suma al saldo del cliente por lo entregado ahora.</p>
             </div>
           </div>
         </div>
@@ -387,10 +759,15 @@ function confirmar() {
               <i class="fa-solid fa-cloud-arrow-down mr-1"></i>
               Se guarda en el teléfono y se sincroniza al volver la conexión.
             </p>
+            <p v-if="store.carrito.length && !lineasEntrega.length" class="text-[10px] font-semibold text-brand-700 dark:text-brand-300 bg-brand-50 dark:bg-brand-900/30 border border-brand-200 dark:border-brand-800 rounded-lg px-2 py-1 text-center">
+              <i class="fa-solid fa-arrow-down mr-1"></i>
+              Pasá al menos un producto a <strong>Entrega ahora</strong> para confirmar.
+            </p>
             <div class="flex items-center gap-3">
               <div class="min-w-0">
-                <span class="block text-[10px] text-slate-400 uppercase font-bold">Total</span>
+                <span class="block text-[10px] text-slate-400 uppercase font-bold">{{ hayPendiente ? 'A cobrar ahora' : 'Total' }}</span>
                 <span class="block text-xl font-mono-data font-bold text-slate-900 dark:text-white">{{ fc(total) }}</span>
+                <span v-if="hayPendiente" class="block text-[10px] text-slate-400 font-mono-data">Pedido {{ fc(totalPedido) }}</span>
               </div>
               <button
                 type="button"
@@ -401,10 +778,22 @@ function confirmar() {
               >
                 <i v-if="store.ventaEnCurso" class="fa-solid fa-circle-notch animate-spin"></i>
                 <i v-else class="fa-solid" :class="guardarOffline ? 'fa-cloud-arrow-down' : 'fa-check'"></i>
-                {{ guardarOffline ? 'Guardar venta offline' : 'Confirmar venta' }}
+                {{ guardarOffline
+                  ? (hayPendiente ? 'Guardar parcial offline' : 'Guardar venta offline')
+                  : (hayPendiente ? 'Confirmar parcial' : 'Confirmar venta') }}
               </button>
             </div>
           </div>
+        </div>
+
+        <!-- Fantasma del producto mientras se arrastra -->
+        <div
+          v-if="drag.active && drag.line"
+          class="fixed z-[70] pointer-events-none w-56 max-w-[70vw] rounded-2xl bg-white dark:bg-slate-900 border border-brand-300 dark:border-brand-700 shadow-2xl px-3 py-2"
+          :style="{ left: `${drag.x}px`, top: `${drag.y}px`, transform: 'translate(-50%, -50%) rotate(-1deg)' }"
+        >
+          <p class="text-xs font-bold text-slate-900 dark:text-white truncate">{{ drag.line.nombre }}</p>
+          <p class="text-[10px] text-slate-400 mt-0.5">Soltá en {{ drag.over === 'entrega' ? 'Entrega ahora' : (drag.over === 'pedido' ? 'Pedido' : 'una zona') }}</p>
         </div>
       </div>
     </Transition>

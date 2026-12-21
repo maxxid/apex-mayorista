@@ -52,9 +52,13 @@ def _estilos():
 
 def _items_boleta(pedido):
     filas = []
-    for item in pedido.items:
+    items = list(pedido.items or [])
+    hay_entregas = any(float(item.cantidad_entregada or 0) > 0 for item in items)
+    for item in items:
         entregada = float(item.cantidad_entregada or 0)
-        cantidad = entregada if entregada > 0 else float(item.cantidad or 0)
+        if hay_entregas and entregada <= 0:
+            continue
+        cantidad = entregada if hay_entregas else float(item.cantidad or 0)
         filas.append({
             "producto": item.producto.nombre if item.producto else f"Producto {item.producto_id}",
             "unidad": "bulto" if (item.unidad_pedido or "unidad") == "bulto" else "u.",
@@ -155,13 +159,15 @@ def _documento(titulo_doc, numero, entidad, filas, total, firma=True, extra=None
     return buffer.getvalue()
 
 
-def boleta_venta_pdf(pedido, numero, filas=None) -> bytes:
+def boleta_venta_pdf(pedido, numero, filas=None, descuento=None) -> bytes:
     filas = filas if filas is not None else _items_boleta(pedido)
     total = sum(f["subtotal"] for f in filas)
+    if descuento is None:
+        descuento = getattr(pedido, "descuento", 0)
     return _documento(
         "BOLETA DE VENTA", numero, pedido, filas, total,
         extra=[["Pedido", pedido.numero or "—"]],
-        descuento=float(getattr(pedido, "descuento", 0) or 0),
+        descuento=float(descuento or 0),
     )
 
 

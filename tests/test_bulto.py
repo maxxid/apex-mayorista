@@ -170,6 +170,136 @@ def test_autoventa_offline_usa_descuento_congelado(db):
     assert resultado["ticket"]["descuento"] == 100.0
 
 
+def test_autoventa_entrega_parcial_recalcula_bulto_sobre_entregado(db, monkeypatch):
+    from app.models.pedido import Pedido
+    from app.services import documentos_pdf
+
+    administrador = _admin(db)
+    cliente = _cliente(db)
+    grupo = _grupo(db)
+    a = _producto(db, grupo, "Alfajor A", "A-P1", 100, 90)
+    b = _producto(db, grupo, "Alfajor B", "B-P1", 200, 180)
+    ruta = autoventa_service.iniciar_ruta(db, administrador.id)
+
+    boletas = []
+    original = documentos_pdf.boleta_venta_pdf
+
+    def espia_boleta(pedido, numero, filas=None, descuento=None):
+        boletas.append(descuento)
+        return original(pedido, numero, filas=filas, descuento=descuento)
+
+    monkeypatch.setattr(documentos_pdf, "boleta_venta_pdf", espia_boleta)
+
+    resultado = autoventa_service.crear_autoventa(
+        db,
+        cliente_id=cliente.id,
+        items=[
+            {"producto_id": a.id, "cantidad": 10, "cantidad_entregada": 6, "unidad_pedido": "unidad"},
+            {"producto_id": b.id, "cantidad": 4, "cantidad_entregada": 2, "unidad_pedido": "unidad"},
+        ],
+        condicion_pago="CONTRA_ENTREGA",
+        cobros=[{"medio_pago": "efectivo", "monto": 1000}],
+        preventista_id=administrador.id,
+        reparto_id=ruta["reparto_id"],
+    )
+
+    # Pedido: 14 unidades completan 1 bulto (descuento 154,29).
+    pedido = db.query(Pedido).filter(Pedido.id == resultado["pedido"]["id"]).first()
+    assert pedido.total == pytest.approx(1645.71, abs=0.01)
+    assert pedido.descuento == pytest.approx(154.29, abs=0.01)
+    assert pedido.estado == "REPROGRAMADO"
+
+    # Entrega: 8 unidades no completan bulto -> sin descuento.
+    assert resultado["venta"]["total"] == 1000.0
+    assert resultado["ticket"]["subtotal"] == 1000.0
+    assert resultado["ticket"]["descuento"] == 0.0
+    assert resultado["ticket"]["total"] == 1000.0
+    assert [i["cantidad"] for i in resultado["ticket"]["items"]] == [6.0, 2.0]
+    assert boletas == [0.0]
+    assert db.query(Producto).filter(Producto.id == a.id).first().stock_actual == 94.0
+    assert db.query(Producto).filter(Producto.id == b.id).first().stock_actual == 98.0
+
+
+def test_autoventa_entrega_parcial_con_bulto_completo_descuenta_entregado(db, monkeypatch):
+    from app.models.pedido import Pedido
+    from app.services import documentos_pdf
+
+    administrador = _admin(db)
+    cliente = _cliente(db)
+    grupo = _grupo(db)
+    a = _producto(db, grupo, "Alfajor A", "A-P2", 100, 90)
+    b = _producto(db, grupo, "Alfajor B", "B-P2", 200, 180)
+    ruta = autoventa_service.iniciar_ruta(db, administrador.id)
+
+    boletas = []
+    original = documentos_pdf.boleta_venta_pdf
+
+    def espia_boleta(pedido, numero, filas=None, descuento=None):
+        boletas.append(descuento)
+        return original(pedido, numero, filas=filas, descuento=descuento)
+
+    monkeypatch.setattr(documentos_pdf, "boleta_venta_pdf", espia_boleta)
+
+    resultado = autoventa_service.crear_autoventa(
+        db,
+        cliente_id=cliente.id,
+        items=[
+            {"producto_id": a.id, "cantidad": 10, "cantidad_entregada": 10, "unidad_pedido": "unidad"},
+            {"producto_id": b.id, "cantidad": 4, "cantidad_entregada": 2, "unidad_pedido": "unidad"},
+        ],
+        condicion_pago="CONTRA_ENTREGA",
+        cobros=[{"medio_pago": "efectivo", "monto": 1260}],
+        preventista_id=administrador.id,
+        reparto_id=ruta["reparto_id"],
+    )
+
+    # Pedido 14 u. -> dto 154,29. Entrega 12 u. (bulto completo) -> dto 140,00.
+    pedido = db.query(Pedido).filter(Pedido.id == resultado["pedido"]["id"]).first()
+    assert pedido.total == pytest.approx(1645.71, abs=0.01)
+    assert resultado["ticket"]["subtotal"] == 1400.0
+    assert resultado["ticket"]["descuento"] == pytest.approx(140.0, abs=0.01)
+    assert resultado["ticket"]["total"] == pytest.approx(1260.0, abs=0.01)
+    assert len(boletas) == 1
+    assert boletas[0] == pytest.approx(140.0, abs=0.01)
+
+
+def test_autoventa_entrega_parcial_offline_congela_descuentos(db):
+    from app.models.pedido import Pedido
+
+    administrador = _admin(db)
+    cliente = _cliente(db)
+    grupo = _grupo(db)
+    a = _producto(db, grupo, "Alfajor A", "A-P3", 100, 90)
+    ruta = autoventa_service.iniciar_ruta(db, administrador.id)
+
+    resultado = autoventa_service.crear_autoventa(
+        db,
+        cliente_id=cliente.id,
+        items=[{
+            "producto_id": a.id,
+            "cantidad": 10,
+            "cantidad_entregada": 4,
+            "unidad_pedido": "unidad",
+            "precio_unitario": 100,
+        }],
+        condicion_pago="CONTRA_ENTREGA",
+        cobros=[{"medio_pago": "efectivo", "monto": 400}],
+        preventista_id=administrador.id,
+        reparto_id=ruta["reparto_id"],
+        offline_sync=True,
+        descuento_pedido=100.0,
+        descuento_bulto=0.0,
+        descuento_detalle=[],
+    )
+
+    pedido = db.query(Pedido).filter(Pedido.id == resultado["pedido"]["id"]).first()
+    assert pedido.descuento == 100.0
+    assert pedido.total == 900.0
+    assert resultado["venta"]["total"] == 400.0
+    assert resultado["ticket"]["descuento"] == 0.0
+    assert resultado["ticket"]["total"] == 400.0
+
+
 def test_catalogo_incluye_grupo_y_precio_bulto_unidad(db):
     cliente = _cliente(db)
     grupo = _grupo(db)
