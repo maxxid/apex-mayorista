@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import api from '@/services/api'
 import { useToastStore } from '@/stores/toasts'
 import { formatCurrency as fc, formatDateShort as fd } from '@/composables/useUtils'
+import { useScrollLock } from '@/composables/useScrollLock'
 
 const toast = useToastStore()
 const router = useRouter()
@@ -193,6 +194,112 @@ watch(columnas, (cols) => {
     columnaActiva.value = cols[0].estado
   }
 })
+
+// ── Overlays: bloqueo de scroll de fondo y botón atrás de Android ────────
+// Mientras el detalle o un modal están abiertos no se scrollea la pantalla de
+// atrás (el panel de detalle tiene su propio scroll con overscroll-contain).
+const overlayAbierto = computed(() =>
+  showDetalle.value || showWarnings.value || showAnular.value || showDescartarLote.value || showResultadoLote.value
+)
+useScrollLock(overlayAbierto)
+
+// Cada overlay abierto deja una entrada en el historial (misma URL): el botón
+// atrás de Android cierra primero el overlay de arriba (modal, o el detalle)
+// en vez de irse de la pantalla. Al cerrar con la X/backdrop se saca también
+// esa entrada para no ensuciar el historial.
+const OVERLAY_ESTADO = '__pipelineOverlay'
+const pilaOverlays = []
+let ignorarPopstate = 0
+let cerrandoDesdeAtras = false
+let ignorarWatchOverlays = false
+
+const overlaysVisibles = computed(() => [
+  showDetalle.value && 'detalle',
+  showWarnings.value && 'warnings',
+  showAnular.value && 'anular',
+  showDescartarLote.value && 'descartarLote',
+  showResultadoLote.value && 'resultadoLote',
+].filter(Boolean))
+
+function cerrarOverlayUI(nombre) {
+  if (nombre === 'detalle') {
+    showDetalle.value = false
+    detalle.value = null
+  } else if (nombre === 'warnings') {
+    showWarnings.value = false
+    confirmPendiente.value = null
+    warnings.value = []
+  } else if (nombre === 'anular') {
+    showAnular.value = false
+    anularTarget.value = null
+    motivoAnular.value = ''
+  } else if (nombre === 'descartarLote') {
+    showDescartarLote.value = false
+    loteTarget.value = null
+  } else if (nombre === 'resultadoLote') {
+    showResultadoLote.value = false
+  }
+}
+
+watch(overlaysVisibles, (abiertos) => {
+  if (ignorarWatchOverlays) return
+  if (abiertos.length > pilaOverlays.length) {
+    for (let i = pilaOverlays.length; i < abiertos.length; i++) {
+      pilaOverlays.push(abiertos[i])
+      try {
+        window.history.pushState(
+          { ...(window.history.state || {}), [OVERLAY_ESTADO]: pilaOverlays.length },
+          ''
+        )
+      } catch { /* historial no disponible */ }
+    }
+  } else if (abiertos.length < pilaOverlays.length) {
+    const removidos = pilaOverlays.length - abiertos.length
+    pilaOverlays.length = abiertos.length
+    if (!cerrandoDesdeAtras) {
+      for (let i = 0; i < removidos; i++) {
+        ignorarPopstate += 1
+        try { window.history.back() } catch { ignorarPopstate -= 1 }
+      }
+    }
+  }
+}, { flush: 'sync' })
+
+function onPopStatePipeline() {
+  if (ignorarPopstate > 0) {
+    ignorarPopstate -= 1
+    return
+  }
+  if (!pilaOverlays.length) return
+  const nombre = pilaOverlays[pilaOverlays.length - 1]
+  cerrandoDesdeAtras = true
+  try {
+    cerrarOverlayUI(nombre)
+  } finally {
+    cerrandoDesdeAtras = false
+  }
+}
+
+// Navegación a otra pantalla desde un overlay: se cierran todos sin tocar el
+// historial; quien navega reemplaza la entrada del overlay (ver irAHojaRuta).
+function cerrarOverlaysParaNavegar() {
+  ignorarWatchOverlays = true
+  try {
+    for (const nombre of ['resultadoLote', 'descartarLote', 'anular', 'warnings', 'detalle']) {
+      cerrarOverlayUI(nombre)
+    }
+  } finally {
+    pilaOverlays.length = 0
+    ignorarWatchOverlays = false
+  }
+  // Limpia la marca del overlay del estado actual para que la navegación que
+  // viene (router.replace) no la arrastre a la pantalla siguiente.
+  try {
+    const estado = { ...(window.history.state || {}) }
+    delete estado[OVERLAY_ESTADO]
+    window.history.replaceState(estado, '')
+  } catch { /* historial no disponible */ }
+}
 
 function meta(estado) {
   return ESTADO_META[estado] || ESTADO_META.BORRADOR
@@ -619,8 +726,13 @@ function abrirNuevoPedido(clienteId = null) {
 }
 
 function irAHojaRuta() {
-  cerrarDetalle()
-  router.push('/hoja-ruta')
+  // El detalle dejó una entrada propia en el historial (misma URL). Al
+  // navegar se reemplaza esa entrada para que "atrás" desde Hoja de Ruta
+  // vuelva directo a Pipeline.
+  const conEntradaOverlay = pilaOverlays.length > 0
+  cerrarOverlaysParaNavegar()
+  if (conEntradaOverlay) router.replace('/hoja-ruta')
+  else router.push('/hoja-ruta')
 }
 
 const movimientosDetalle = computed(() => detalle.value ? movimientos(detalle.value.estado) : [])
@@ -645,6 +757,7 @@ watch(search, () => {
 
 onMounted(() => {
   document.addEventListener('click', cerrarMenu)
+  window.addEventListener('popstate', onPopStatePipeline)
   mqAngosto = window.matchMedia('(max-width: 1023px)')
   esAngosto.value = mqAngosto.matches
   mqAngosto.addEventListener('change', onMqAngosto)
@@ -655,6 +768,8 @@ onMounted(() => {
 onUnmounted(() => {
   clearTimeout(searchTimer)
   document.removeEventListener('click', cerrarMenu)
+  window.removeEventListener('popstate', onPopStatePipeline)
+  pilaOverlays.length = 0
   mqAngosto?.removeEventListener('change', onMqAngosto)
 })
 </script>
@@ -1050,7 +1165,7 @@ onUnmounted(() => {
               <div v-for="i in 5" :key="i" class="h-12 rounded-xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse"></div>
             </div>
 
-            <div v-else class="flex-1 overflow-y-auto p-4 space-y-4">
+            <div v-else class="flex-1 overflow-y-auto overscroll-contain p-4 space-y-4">
               <!-- Cliente + estado -->
               <div>
                 <div class="flex items-start gap-2">

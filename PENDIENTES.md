@@ -111,6 +111,12 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Pipeline: el detalle bloquea el scroll de fondo y el botón atrás lo cierra — 21/12/2026
+
+- **Scroll de fondo:** `PipelineView.vue` usa `useScrollLock` cuando hay un overlay abierto (detalle, warnings, descartar, descartar todo o resultado de lote): bloquea html/body y el contenedor scrolleable del shell, y el panel de detalle conserva su propio scroll con `overscroll-contain`. Antes, al llegar al final del detalle o deslizar sobre él, se movía la pantalla de atrás.
+- **Botón atrás de Android:** cada overlay abierto empuja una entrada al historial (misma URL, estado `__pipelineOverlay`); al presionar atrás se cierra el overlay de arriba (primero un modal si hay uno sobre el detalle, después el detalle) sin salir de Pipeline. Al cerrar con X/backdrop/Entendido se saca esa entrada con `history.back()` para que el siguiente atrás siga el curso normal (vuelve a Dashboard). Si se navega a Hoja de Ruta desde el detalle, la entrada se reemplaza (`router.replace`) y se limpia la marca del historial para que atrás desde Hoja de Ruta vuelva a Pipeline.
+- **Verificación:** E2E local Chrome móvil 390×844 y escritorio 1280×900: detalle con 20 ítems (scroller 1449 px) → rueda hasta el fondo sin mover `window.scrollY` (342 px) y con body/html/shell en `overflow: hidden`; atrás cierra el detalle y queda en `/app/pipeline`; X limpia la entrada y el atrás siguiente va a Dashboard; con modal sobre detalle, atrás 1 cierra el modal, atrás 2 el detalle, atrás 3 Dashboard; ídem warnings sobre detalle; “Ir a Hoja de Ruta” → `/app/hoja-ruta` sin marca residual y atrás vuelve a Pipeline. Sin errores de consola. Tests en `tests/test_pipeline_overlay_scroll_back.py`.
+
 ### Pipeline: columna Nuevos, swipe de tarjetas, acciones en lote y remito impreso — 21/12/2026
 
 - **Estado BORRADOR → Nuevos:** la columna y el badge pasan a mostrarse como “Nuevos” (singular “Nuevo”); el estado interno sigue siendo `BORRADOR` para no romper datos ni transiciones. También en el historial del cliente.
