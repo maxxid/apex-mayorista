@@ -591,6 +591,20 @@ def _migrate_new_columns():
                 "ON clientes (idempotency_key)"
             ))
             conn.commit()
+        # visitas_cliente: ruta de autoventa + clave de idempotencia (reintentos
+        # offline no duplican la visita) y fecha capturada en el teléfono.
+        existentes_vis = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(visitas_cliente)"))]
+        if existentes_vis:
+            if "reparto_id" not in existentes_vis:
+                conn.execute(sa.text("ALTER TABLE visitas_cliente ADD COLUMN reparto_id INTEGER"))
+                conn.commit()
+            if "idempotency_key" not in existentes_vis:
+                conn.execute(sa.text("ALTER TABLE visitas_cliente ADD COLUMN idempotency_key VARCHAR(64)"))
+                conn.execute(sa.text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_visitas_cliente_idempotency_key "
+                    "ON visitas_cliente (idempotency_key)"
+                ))
+                conn.commit()
     finally:
         conn.close()
 

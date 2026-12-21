@@ -33,6 +33,7 @@ def test_sheets_de_cliente_y_autoventa_usan_scroll_lock():
         "ClientPickerSheet.vue",
         "CartSheet.vue",
         "CobrarSaldoSheet.vue",
+        "NoCompraSheet.vue",
     ]
     for nombre in archivos:
         t = _texto(COMPONENTES / nombre)

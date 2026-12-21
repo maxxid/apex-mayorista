@@ -68,7 +68,7 @@ function iniciar() {
             v-if="!online"
             class="text-[11px] font-semibold text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-xl px-3 py-2 text-center"
           >
-            <i class="fa-solid fa-wifi-slash mr-1"></i>
+            <i class="fa-solid fa-plug-circle-xmark mr-1"></i>
             Sin conexión no se puede iniciar una ruta nueva. Conectate y prepará el modo offline antes de salir.
           </p>
 

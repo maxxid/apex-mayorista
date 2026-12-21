@@ -471,6 +471,21 @@ def mover_en_pipeline(
     return pedido, []
 
 
+def _normalizar_fecha_visita(fecha=None) -> datetime:
+    """Normaliza la fecha de la visita a UTC (aware), preservando la hora local
+    capturada offline. Si no viene, usa el momento actual."""
+    if fecha is None:
+        return datetime.now(timezone.utc)
+    if isinstance(fecha, str):
+        try:
+            fecha = datetime.fromisoformat(fecha.strip().replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError("La fecha de la visita es inválida")
+    if fecha.tzinfo is None:
+        return fecha.replace(tzinfo=timezone.utc)
+    return fecha.astimezone(timezone.utc)
+
+
 def registrar_visita(
     db: Session,
     cliente: Cliente,
@@ -480,21 +495,41 @@ def registrar_visita(
     pedido: Optional[Pedido] = None,
     lat=None,
     lng=None,
+    fecha=None,
+    idempotency_key: Optional[str] = None,
+    reparto_id: Optional[int] = None,
 ) -> VisitaCliente:
     if resultado not in RESULTADOS_VISITA:
         raise ValueError(f"Resultado de visita inválido: {resultado}")
+
+    clave = (idempotency_key or "").strip() or None
+    if clave:
+        existente = db.query(VisitaCliente).filter(VisitaCliente.idempotency_key == clave).first()
+        if existente is not None:
+            return existente
+
     visita = VisitaCliente(
         cliente_id=cliente.id,
         usuario_id=usuario.id,
-        fecha=datetime.now(timezone.utc),
+        fecha=_normalizar_fecha_visita(fecha),
         resultado=resultado,
         motivo_no_compra=motivo_no_compra,
         pedido_id=pedido.id if pedido else None,
+        reparto_id=reparto_id,
+        idempotency_key=clave,
         lat=lat,
         lng=lng,
     )
     db.add(visita)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if clave:
+            existente = db.query(VisitaCliente).filter(VisitaCliente.idempotency_key == clave).first()
+            if existente is not None:
+                return existente
+        raise ValueError("No se pudo registrar la visita; reintentá")
     db.refresh(visita)
     return visita
 

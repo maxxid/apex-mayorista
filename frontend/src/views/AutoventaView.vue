@@ -14,6 +14,7 @@ import CartSheet from '@/components/autoventa/CartSheet.vue'
 import PrinterSheet from '@/components/autoventa/PrinterSheet.vue'
 import TicketPreview from '@/components/autoventa/TicketPreview.vue'
 import SaleSuccessSheet from '@/components/autoventa/SaleSuccessSheet.vue'
+import NoCompraSheet from '@/components/autoventa/NoCompraSheet.vue'
 import CajaSheet from '@/components/autoventa/CajaSheet.vue'
 import CobrarSaldoSheet from '@/components/autoventa/CobrarSaldoSheet.vue'
 import RouteModal from '@/components/autoventa/RouteModal.vue'
@@ -63,6 +64,8 @@ const showExito = ref(false)
 const showOffline = ref(false)
 const showStockConfirm = ref(false)
 const showReintentar = ref(false)
+const showNoCompra = ref(false)
+const registrandoNoCompra = ref(false)
 const menuAbierto = ref(false)
 
 const warningsStock = ref([])
@@ -438,6 +441,42 @@ async function nuevaVenta() {
   window.scrollTo({ top: 0 })
 }
 
+// ── Visita sin compra (cierra la visita desde Autoventa) ─────────────────
+function abrirNoCompra() {
+  if (!store.cliente || !store.ruta) return
+  showCarrito.value = false
+  showNoCompra.value = true
+}
+
+async function onRegistrarNoCompra({ motivo, detalle }) {
+  if (registrandoNoCompra.value || !store.cliente) return
+  registrandoNoCompra.value = true
+  const coords = store.online ? await capturarCoords() : { lat: null, lng: null }
+  try {
+    const res = await store.registrarVisitaNoCompra({
+      motivo,
+      detalle,
+      lat: coords.lat,
+      lng: coords.lng,
+    })
+    showNoCompra.value = false
+    showCarrito.value = false
+    store.cancelarIntento()
+    store.limpiarResultado()
+    if (res?.offline) {
+      toast.warning('Visita sin compra guardada offline; se sincroniza al volver')
+    } else {
+      toast.success('Visita sin compra registrada')
+    }
+    await store.limpiarCliente()
+    showCliente.value = true
+  } catch (e) {
+    toast.error(e?.message || 'No se pudo registrar la visita sin compra')
+  } finally {
+    registrandoNoCompra.value = false
+  }
+}
+
 // ── Impresión ────────────────────────────────────────────────────────────
 function ticketParaImprimir() {
   const ticket = store.resultadoVenta?.ticket
@@ -588,7 +627,7 @@ function cerrarSesionMenu() {
                 : 'text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-900/50'"
               @click="showOffline = true"
             >
-              <i class="fa-solid" :class="store.online ? 'fa-cloud' : 'fa-wifi-slash'"></i>
+              <i class="fa-solid" :class="store.online ? 'fa-cloud' : 'fa-plug-circle-xmark'"></i>
               <span
                 v-if="store.pendientesCount"
                 class="absolute -top-0.5 -right-0.5 min-w-[1rem] h-4 px-0.5 flex items-center justify-center rounded-full bg-amber-500 text-white text-[9px] font-bold"
@@ -662,6 +701,14 @@ function cerrarSesionMenu() {
                 </button>
                 <button
                   type="button"
+                  class="w-full text-left px-3 py-2.5 text-xs font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/20 flex items-center gap-2.5 disabled:opacity-40 disabled:hover:bg-transparent"
+                  :disabled="!store.cliente || !store.ruta"
+                  @click="showNoCompra = true; cerrarSesionMenu()"
+                >
+                  <i class="fa-solid fa-store-slash text-amber-500 w-4"></i> Visita sin compra
+                </button>
+                <button
+                  type="button"
                   class="w-full text-left px-3 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5"
                   @click="showOffline = true; cerrarSesionMenu()"
                 >
@@ -719,7 +766,7 @@ function cerrarSesionMenu() {
         <!-- Offline -->
         <p v-if="!store.online" class="pb-2">
           <span class="block text-[10px] font-bold text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-xl px-2 py-1.5 text-center">
-            <i class="fa-solid fa-wifi-slash mr-1"></i> Sin conexión: las ventas se guardan y se sincronizan al volver
+            <i class="fa-solid fa-plug-circle-xmark mr-1"></i> Sin conexión: ventas, pedidos y visitas se guardan y se sincronizan al volver
           </span>
         </p>
       </div>
@@ -794,8 +841,11 @@ function cerrarSesionMenu() {
                 · dto. bulto -{{ fc(store.descuentoBulto) }}
               </span>
             </p>
-            <p v-if="store.hayPendiente" class="mt-0.5 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+            <p v-if="store.hayPendiente && store.hayEntregaAhora" class="mt-0.5 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
               A entregar ahora: {{ fc(store.totalEntrega) }}
+            </p>
+            <p v-else-if="store.carrito.length && !store.hayEntregaAhora" class="mt-0.5 text-[11px] font-bold text-amber-600 dark:text-amber-400">
+              Solo pedido · sin entrega ahora
             </p>
           </button>
         </div>
@@ -945,9 +995,20 @@ function cerrarSesionMenu() {
             <span v-if="store.descuentoBulto > 0" class="text-emerald-600 dark:text-emerald-400 normal-case">· dto. bulto -{{ fc(store.descuentoBulto) }}</span>
           </span>
           <span class="block text-lg font-mono-data font-bold text-slate-900 dark:text-white leading-tight">{{ fc(store.total) }}</span>
-          <span v-if="store.hayPendiente" class="block text-[10px] font-bold text-emerald-600 dark:text-emerald-400 leading-tight">
+          <span v-if="store.hayPendiente && store.hayEntregaAhora" class="block text-[10px] font-bold text-emerald-600 dark:text-emerald-400 leading-tight">
             A entregar ahora: {{ fc(store.totalEntrega) }}
           </span>
+          <span v-else-if="store.carrito.length && !store.hayEntregaAhora" class="block text-[10px] font-bold text-amber-600 dark:text-amber-400 leading-tight">
+            Solo pedido · sin entrega ahora
+          </span>
+        </button>
+        <button
+          type="button"
+          class="shrink-0 px-3 py-3 rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 text-sm font-bold hover:bg-amber-100 dark:hover:bg-amber-900/50 active:bg-amber-200 dark:active:bg-amber-900 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-amber-500/40 flex items-center gap-1.5"
+          @click="showNoCompra = true"
+        >
+          <i class="fa-solid fa-store-slash text-xs"></i>
+          No compró
         </button>
         <button
           type="button"
@@ -998,6 +1059,17 @@ function cerrarSesionMenu() {
       @elegir-cliente="showCliente = true"
       @cobrar-saldo="abrirCobroSaldo"
       @info-cliente="abrirInfoCliente(store.cliente)"
+      @no-compra="abrirNoCompra"
+    />
+
+    <NoCompraSheet
+      :open="showNoCompra"
+      :cliente="store.cliente"
+      :online="store.online"
+      :con-carrito="store.carrito.length > 0"
+      :guardando="registrandoNoCompra"
+      @close="showNoCompra = false"
+      @registrar="onRegistrarNoCompra"
     />
 
     <PrinterSheet :open="showImpresora" @close="showImpresora = false" />

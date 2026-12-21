@@ -25,6 +25,8 @@ class VisitaCliente(Base):
     resultado = Column(String(20), nullable=True)
     motivo_no_compra = Column(Text, nullable=True)
     pedido_id = Column(Integer, ForeignKey("pedidos.id"), nullable=True)
+    reparto_id = Column(Integer, ForeignKey("repartos.id"), nullable=True, index=True)
+    idempotency_key = Column(String(64), unique=True, index=True, nullable=True)
 
     lat = Column(Float, nullable=True)
     lng = Column(Float, nullable=True)

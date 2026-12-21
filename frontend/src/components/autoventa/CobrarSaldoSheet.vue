@@ -113,7 +113,7 @@ async function confirmar() {
             </div>
 
             <p v-if="!online" class="rounded-xl bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 px-3 py-2 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-              <i class="fa-solid fa-wifi-slash mr-1"></i>
+              <i class="fa-solid fa-plug-circle-xmark mr-1"></i>
               Necesitás conexión para cobrar un saldo pendiente.
             </p>
 

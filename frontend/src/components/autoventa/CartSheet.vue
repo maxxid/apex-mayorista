@@ -11,7 +11,7 @@ const props = defineProps({
   online: { type: Boolean, default: true },
 })
 
-const emit = defineEmits(['close', 'confirmar', 'elegir-cliente', 'cobrar-saldo', 'info-cliente'])
+const emit = defineEmits(['close', 'confirmar', 'elegir-cliente', 'cobrar-saldo', 'info-cliente', 'no-compra'])
 
 const store = useAutoventaStore()
 useScrollLock(() => props.open)
@@ -54,6 +54,9 @@ const hayPendiente = computed(() => store.hayPendiente)
 const hayDiferenciaTotales = computed(() => Math.abs(totalPedido.value - total.value) > 0.005)
 const lineasPedido = computed(() => store.carrito.filter(l => store.pendienteLinea(l) > 0))
 const lineasEntrega = computed(() => store.carrito.filter(l => store.entregaLinea(l) > 0))
+// Solo pedido: hay productos en el carrito pero ninguno pasa a "Entrega ahora".
+// Se confirma el pedido sin venta, sin cobro y sin mover stock.
+const esSoloPedido = computed(() => !lineasEntrega.value.length && lineasPedido.value.length > 0)
 
 const esLocal = computed(() => String(store.cliente?.id || '').startsWith('local-'))
 const guardarOffline = computed(() => !props.online || esLocal.value)
@@ -93,7 +96,9 @@ const pagaValido = computed(() =>
 const ctaValido = computed(() => !esCta.value || !excedeLimite.value || ctaConfirmado.value)
 
 const valido = computed(() =>
-  total.value > 0 && mixtoValido.value && pagaValido.value && ctaValido.value
+  esSoloPedido.value
+    ? totalPedido.value > 0
+    : (total.value > 0 && mixtoValido.value && pagaValido.value && ctaValido.value)
 )
 
 // ── Drag & drop: mantener presionado un producto y arrastrarlo entre
@@ -315,6 +320,15 @@ function quitarFila(i) {
 
 function confirmar() {
   if (!valido.value || store.ventaEnCurso) return
+  if (esSoloPedido.value) {
+    emit('confirmar', {
+      condicion_pago: 'CONTRA_ENTREGA',
+      cobros: null,
+      pagaCon: null,
+      solo_pedido: true,
+    })
+    return
+  }
   emit('confirmar', {
     condicion_pago: medioActual.value.condicion,
     cobros: cobros.value,
@@ -350,7 +364,14 @@ function confirmar() {
             <h2 class="font-display font-bold text-base">Carrito</h2>
             <button
               type="button"
-              class="ml-auto text-[11px] font-bold px-2.5 py-1.5 rounded-lg transition-colors outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
+              class="ml-auto text-[11px] font-bold px-2.5 py-1.5 rounded-lg text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/20 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-amber-500/40 whitespace-nowrap"
+              @click="emit('no-compra')"
+            >
+              <i class="fa-solid fa-store-slash mr-1"></i>No compró
+            </button>
+            <button
+              type="button"
+              class="text-[11px] font-bold px-2.5 py-1.5 rounded-lg transition-colors outline-none focus-visible:ring-2 focus-visible:ring-red-500/40"
               :class="vaciarArmado
                 ? 'bg-red-600 text-white'
                 : 'text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20'"
@@ -365,7 +386,7 @@ function confirmar() {
           </div>
           <p v-if="!online" class="px-3 pb-2 max-w-md mx-auto w-full">
             <span class="block text-[10px] font-bold text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1.5">
-              Sin conexión: la venta se guarda y se sincroniza al volver.
+              Sin conexión: se guarda en el teléfono y se sincroniza al volver.
             </span>
           </p>
         </div>
@@ -377,7 +398,8 @@ function confirmar() {
             <div v-if="store.carrito.length" class="flex items-center justify-between gap-2 mb-1.5 px-1">
               <p class="text-[10px] font-bold uppercase tracking-wide text-slate-400">
                 Pedido
-                <span v-if="hayPendiente" class="normal-case font-semibold text-slate-400">· lo prometido queda acá</span>
+                <span v-if="esSoloPedido" class="normal-case font-semibold text-amber-600 dark:text-amber-400">· sin entrega hoy</span>
+                <span v-else-if="hayPendiente" class="normal-case font-semibold text-slate-400">· lo prometido queda acá</span>
               </p>
               <button
                 v-if="!drag.active"
@@ -481,6 +503,9 @@ function confirmar() {
                 class="text-center text-[11px] text-slate-400 bg-white/60 dark:bg-slate-900/40 border border-dashed border-slate-200 dark:border-slate-700 rounded-2xl py-4 px-3"
               >
                 Arrastrá productos acá para entregarlos ahora.
+                <template v-if="store.carrito.length">
+                  Si no pasás ninguno, se confirma <span class="font-semibold text-slate-500 dark:text-slate-300">solo como pedido</span>.
+                </template>
               </p>
 
               <div
@@ -543,7 +568,25 @@ function confirmar() {
                   Descuento aplicado: -{{ fc(g.monto) }}
                 </p>
               </div>
-              <template v-if="hayPendiente">
+              <template v-if="esSoloPedido">
+                <div class="flex justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span>Subtotal pedido</span>
+                  <span class="font-mono-data">{{ fc(store.subtotal) }}</span>
+                </div>
+                <div v-if="store.descuentoBulto > 0" class="flex justify-between text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                  <span>Descuento bulto</span>
+                  <span class="font-mono-data">-{{ fc(store.descuentoBulto) }}</span>
+                </div>
+                <div class="flex justify-between text-sm font-bold text-slate-900 dark:text-white border-t border-slate-200 dark:border-slate-700 pt-1.5">
+                  <span>Total del pedido</span>
+                  <span class="font-mono-data">{{ fc(totalPedido) }}</span>
+                </div>
+                <p class="text-[10px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1 leading-snug">
+                  <i class="fa-solid fa-clock-rotate-left mr-1"></i>
+                  No se entrega ni se cobra nada ahora. Queda pendiente para el próximo reparto.
+                </p>
+              </template>
+              <template v-else-if="hayPendiente">
                 <div class="flex justify-between text-xs text-slate-500 dark:text-slate-400">
                   <span>Subtotal pedido</span>
                   <span class="font-mono-data">{{ fc(store.subtotal) }}</span>
@@ -594,8 +637,8 @@ function confirmar() {
             </div>
           </div>
 
-          <!-- Pago -->
-          <div class="px-3 pb-4 space-y-2">
+          <!-- Pago (solo cuando se entrega algo ahora) -->
+          <div v-if="!esSoloPedido" class="px-3 pb-4 space-y-2">
             <p class="text-[10px] font-bold uppercase tracking-wide text-slate-400 px-1">Pago</p>
             <div class="grid grid-cols-3 gap-1.5">
               <button
@@ -759,15 +802,15 @@ function confirmar() {
               <i class="fa-solid fa-cloud-arrow-down mr-1"></i>
               Se guarda en el teléfono y se sincroniza al volver la conexión.
             </p>
-            <p v-if="store.carrito.length && !lineasEntrega.length" class="text-[10px] font-semibold text-brand-700 dark:text-brand-300 bg-brand-50 dark:bg-brand-900/30 border border-brand-200 dark:border-brand-800 rounded-lg px-2 py-1 text-center">
-              <i class="fa-solid fa-arrow-down mr-1"></i>
-              Pasá al menos un producto a <strong>Entrega ahora</strong> para confirmar.
+            <p v-if="esSoloPedido" class="text-[10px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1 text-center">
+              <i class="fa-solid fa-clock-rotate-left mr-1"></i>
+              Solo pedido: no se entrega ni se cobra ahora.
             </p>
             <div class="flex items-center gap-3">
               <div class="min-w-0">
-                <span class="block text-[10px] text-slate-400 uppercase font-bold">{{ hayPendiente ? 'A cobrar ahora' : 'Total' }}</span>
-                <span class="block text-xl font-mono-data font-bold text-slate-900 dark:text-white">{{ fc(total) }}</span>
-                <span v-if="hayPendiente" class="block text-[10px] text-slate-400 font-mono-data">Pedido {{ fc(totalPedido) }}</span>
+                <span class="block text-[10px] text-slate-400 uppercase font-bold">{{ esSoloPedido ? 'Total pedido' : (hayPendiente ? 'A cobrar ahora' : 'Total') }}</span>
+                <span class="block text-xl font-mono-data font-bold text-slate-900 dark:text-white">{{ fc(esSoloPedido ? totalPedido : total) }}</span>
+                <span v-if="hayPendiente && !esSoloPedido" class="block text-[10px] text-slate-400 font-mono-data">Pedido {{ fc(totalPedido) }}</span>
               </div>
               <button
                 type="button"
@@ -779,8 +822,8 @@ function confirmar() {
                 <i v-if="store.ventaEnCurso" class="fa-solid fa-circle-notch animate-spin"></i>
                 <i v-else class="fa-solid" :class="guardarOffline ? 'fa-cloud-arrow-down' : 'fa-check'"></i>
                 {{ guardarOffline
-                  ? (hayPendiente ? 'Guardar parcial offline' : 'Guardar venta offline')
-                  : (hayPendiente ? 'Confirmar parcial' : 'Confirmar venta') }}
+                  ? (esSoloPedido ? 'Guardar pedido offline' : (hayPendiente ? 'Guardar parcial offline' : 'Guardar venta offline'))
+                  : (esSoloPedido ? 'Confirmar pedido' : (hayPendiente ? 'Confirmar parcial' : 'Confirmar venta')) }}
               </button>
             </div>
           </div>

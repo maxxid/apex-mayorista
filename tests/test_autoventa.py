@@ -611,21 +611,7 @@ def test_autoventa_entrega_parcial_valida_cantidades(db):
             reparto_id=ruta["reparto_id"],
         )
 
-    with pytest.raises(ValueError, match="al menos un producto para entregar ahora"):
-        autoventa_service.crear_autoventa(
-            db,
-            cliente_id=cliente.id,
-            items=[{
-                "producto_id": prod.id,
-                "cantidad": 2,
-                "cantidad_entregada": 0,
-                "unidad_pedido": "unidad",
-            }],
-            condicion_pago="CONTRA_ENTREGA",
-            cobros=[{"medio_pago": "efectivo", "monto": 0}],
-            preventista_id=admin.id,
-            reparto_id=ruta["reparto_id"],
-        )
+    # Un intento sin entrega ya no falla: se registra como solo pedido.
     assert db.query(Venta).count() == 0
     assert db.query(Pedido).count() == 0
 
@@ -800,3 +786,214 @@ def test_autoventa_parcial_remanente_se_entrega_en_reparto(db):
     item = db.query(PedidoItem).filter(PedidoItem.pedido_id == pedido.id).first()
     assert item.cantidad_entregada == 10.0
     assert db.query(Producto).filter(Producto.id == prod.id).first().stock_actual == 40.0
+
+
+def test_autoventa_solo_pedido_crea_pedido_sin_venta_ni_movimientos(db):
+    from app.models.pedido import PedidoItem
+    from app.models.visita_cliente import VisitaCliente
+
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=0, precio=1000.0)
+    ruta = autoventa_service.iniciar_ruta(db, admin.id)
+
+    resultado = autoventa_service.crear_autoventa(
+        db,
+        cliente_id=cliente.id,
+        items=[{
+            "producto_id": prod.id,
+            "cantidad": 10,
+            "cantidad_entregada": 0,
+            "unidad_pedido": "unidad",
+        }],
+        condicion_pago="CONTRA_ENTREGA",
+        cobros=[{"medio_pago": "efectivo", "monto": 10000}],
+        preventista_id=admin.id,
+        reparto_id=ruta["reparto_id"],
+        lat=-34.6,
+        lng=-58.4,
+        idempotency_key="solo-pedido-1",
+    )
+
+    assert resultado["solo_pedido"] is True
+    assert resultado["venta"] is None
+    assert resultado["ticket"] is None
+    assert resultado["warnings"] == []
+    assert resultado["pedido"]["estado"] == "REPROGRAMADO"
+    assert resultado["pedido"]["total_pedido"] == 10000.0
+    assert resultado["pedido"]["total_entregado"] == 0.0
+
+    pedido = db.query(Pedido).filter(Pedido.id == resultado["pedido"]["id"]).first()
+    assert pedido.estado == "REPROGRAMADO"
+    assert pedido.venta_id is None
+    assert pedido.fecha_entrega is None
+    assert pedido.origen == "AUTOVENTA"
+    item = db.query(PedidoItem).filter(PedidoItem.pedido_id == pedido.id).first()
+    assert item.cantidad == 10.0
+    assert item.cantidad_entregada == 0.0
+
+    assert db.query(Venta).count() == 0
+    assert db.query(Comprobante).count() == 0
+    assert db.query(MovimientoStock).count() == 0
+    assert db.query(MovimientoCaja).count() == 0
+    assert db.query(Producto).filter(Producto.id == prod.id).first().stock_actual == 0.0
+    caja = db.query(CajaReparto).filter(CajaReparto.reparto_id == ruta["reparto_id"]).first()
+    assert caja.totales_por_medio in ({}, None)
+    assert caja.estado == "ABIERTA"
+    db.refresh(cliente)
+    assert cliente.saldo_cta_corriente == 0.0
+
+    visitas = db.query(VisitaCliente).filter(VisitaCliente.pedido_id == pedido.id).all()
+    assert len(visitas) == 1
+    assert visitas[0].resultado == "COMPRO"
+    assert visitas[0].cliente_id == cliente.id
+    assert visitas[0].usuario_id == admin.id
+    assert visitas[0].reparto_id == ruta["reparto_id"]
+    assert visitas[0].lat == -34.6
+
+
+def test_autoventa_solo_pedido_idempotente_no_duplica(db):
+    from app.models.visita_cliente import VisitaCliente
+
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=50, precio=1000.0)
+    ruta = autoventa_service.iniciar_ruta(db, admin.id)
+    datos = dict(
+        cliente_id=cliente.id,
+        items=[{
+            "producto_id": prod.id,
+            "cantidad": 5,
+            "cantidad_entregada": 0,
+            "unidad_pedido": "unidad",
+        }],
+        condicion_pago="CONTRA_ENTREGA",
+        cobros=None,
+        preventista_id=admin.id,
+        reparto_id=ruta["reparto_id"],
+        idempotency_key="solo-idem-1",
+    )
+
+    primero = autoventa_service.crear_autoventa(db, **datos)
+    segundo = autoventa_service.crear_autoventa(db, **datos)
+
+    assert segundo.get("idempotente") is True
+    assert segundo["solo_pedido"] is True
+    assert segundo["venta"] is None
+    assert segundo["pedido"]["id"] == primero["pedido"]["id"]
+    assert segundo["pedido"]["estado"] == "REPROGRAMADO"
+    assert db.query(Pedido).count() == 1
+    assert db.query(Venta).count() == 0
+    assert db.query(VisitaCliente).filter(
+        VisitaCliente.pedido_id == primero["pedido"]["id"]
+    ).count() == 1
+    assert db.query(Producto).filter(Producto.id == prod.id).first().stock_actual == 50.0
+
+
+def test_autoventa_registra_visita_compra_en_venta_y_parcial(db):
+    from app.models.visita_cliente import VisitaCliente
+
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=50, precio=1000.0)
+    ruta = autoventa_service.iniciar_ruta(db, admin.id)
+
+    venta = autoventa_service.crear_autoventa(
+        db,
+        cliente_id=cliente.id,
+        items=[{
+            "producto_id": prod.id,
+            "cantidad": 2,
+            "cantidad_entregada": 2,
+            "unidad_pedido": "unidad",
+        }],
+        condicion_pago="CONTRA_ENTREGA",
+        cobros=[{"medio_pago": "efectivo", "monto": 2000}],
+        preventista_id=admin.id,
+        reparto_id=ruta["reparto_id"],
+        idempotency_key="visita-venta-1",
+    )
+    # Reintento idempotente: no duplica la visita.
+    autoventa_service.crear_autoventa(
+        db,
+        cliente_id=cliente.id,
+        items=[{
+            "producto_id": prod.id,
+            "cantidad": 2,
+            "cantidad_entregada": 2,
+            "unidad_pedido": "unidad",
+        }],
+        condicion_pago="CONTRA_ENTREGA",
+        cobros=[{"medio_pago": "efectivo", "monto": 2000}],
+        preventista_id=admin.id,
+        reparto_id=ruta["reparto_id"],
+        idempotency_key="visita-venta-1",
+    )
+    parcial = autoventa_service.crear_autoventa(
+        db,
+        cliente_id=cliente.id,
+        items=[{
+            "producto_id": prod.id,
+            "cantidad": 3,
+            "cantidad_entregada": 1,
+            "unidad_pedido": "unidad",
+        }],
+        condicion_pago="CONTRA_ENTREGA",
+        cobros=[{"medio_pago": "efectivo", "monto": 1000}],
+        preventista_id=admin.id,
+        reparto_id=ruta["reparto_id"],
+        idempotency_key="visita-parcial-1",
+    )
+
+    for resultado in (venta, parcial):
+        visitas = db.query(VisitaCliente).filter(
+            VisitaCliente.pedido_id == resultado["pedido"]["id"]
+        ).all()
+        assert len(visitas) == 1
+        assert visitas[0].resultado == "COMPRO"
+        assert visitas[0].reparto_id == ruta["reparto_id"]
+        assert visitas[0].cliente_id == cliente.id
+    assert db.query(VisitaCliente).count() == 2
+    assert db.query(Venta).count() == 2
+
+
+def test_autoventa_solo_pedido_se_puede_cargar_en_reparto_y_entregar(db):
+    from app.models.pedido import Pedido, PedidoItem
+    from app.services import entrega_service, reparto_service
+
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=20, precio=500.0)
+    ruta = autoventa_service.iniciar_ruta(db, admin.id)
+
+    resultado = autoventa_service.crear_autoventa(
+        db,
+        cliente_id=cliente.id,
+        items=[{
+            "producto_id": prod.id,
+            "cantidad": 4,
+            "cantidad_entregada": 0,
+            "unidad_pedido": "unidad",
+        }],
+        condicion_pago="CONTRA_ENTREGA",
+        cobros=None,
+        preventista_id=admin.id,
+        reparto_id=ruta["reparto_id"],
+    )
+    pedido = db.query(Pedido).filter(Pedido.id == resultado["pedido"]["id"]).first()
+    assert pedido.estado == "REPROGRAMADO"
+
+    reparto = reparto_service.crear(db, datetime.now(timezone.utc))
+    reparto_pedido = reparto_service.agregar_pedido(db, reparto, pedido)
+    for estado in ("EN_PREPARACION", "CARGADO", "EN_RUTA"):
+        reparto_service.cambiar_estado(db, reparto, estado)
+
+    venta2, _warnings = entrega_service.entregar(db, reparto_pedido, "ENTREGADO")
+
+    assert venta2 is not None
+    assert venta2.total == 2000.0
+    db.refresh(pedido)
+    assert pedido.estado == "ENTREGADO"
+    item = db.query(PedidoItem).filter(PedidoItem.pedido_id == pedido.id).first()
+    assert item.cantidad_entregada == 4.0
+    assert db.query(Producto).filter(Producto.id == prod.id).first().stock_actual == 16.0

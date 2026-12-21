@@ -190,7 +190,8 @@ def crear(
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    return RespuestaData(data=resultado, message="Venta registrada")
+    mensaje = "Pedido registrado" if resultado.get("solo_pedido") else "Venta registrada"
+    return RespuestaData(data=resultado, message=mensaje)
 
 
 @router.get("/ticket-config", response_model=RespuestaData)

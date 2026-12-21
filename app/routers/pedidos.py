@@ -17,7 +17,9 @@ from app.database import get_db
 from app.models.cliente import Cliente
 from app.models.pedido import Pedido, PedidoItem
 from app.models.producto import Producto
+from app.models.reparto import Reparto
 from app.models.usuario import Usuario
+from app.models.visita_cliente import VisitaCliente
 from app.schemas.common import RespuestaData, RespuestaLista
 from app.services import auditoria_service, pedido_service
 
@@ -146,6 +148,9 @@ class VisitaRequest(BaseModel):
     pedido_id: Optional[int] = None
     lat: Optional[float] = None
     lng: Optional[float] = None
+    fecha: Optional[datetime] = None
+    idempotency_key: Optional[str] = Field(None, max_length=64)
+    reparto_id: Optional[int] = None
 
 
 class ColgadosAnularRequest(BaseModel):
@@ -273,6 +278,21 @@ def registrar_visita(
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
 ):
+    # Reintento idempotente (sincronización offline): si la visita ya se había
+    # registrado, devolverla aunque la ruta se haya cerrado después.
+    clave = (data.idempotency_key or "").strip()
+    if clave:
+        existente = (
+            db.query(VisitaCliente)
+            .filter(VisitaCliente.idempotency_key == clave)
+            .first()
+        )
+        if existente is not None:
+            return RespuestaData(
+                data={"id": existente.id, "resultado": existente.resultado, "idempotente": True},
+                message="Visita registrada",
+            )
+
     cliente = _cliente_o_404(db, data.cliente_id)
     pedido = None
     if data.pedido_id:
@@ -280,11 +300,28 @@ def registrar_visita(
         if not pedido:
             raise HTTPException(status_code=404, detail="Pedido no encontrado")
         _autorizar_pedido(user, pedido)
+
+    # Visitas de la ruta de autoventa (sincronización offline): la ruta debe
+    # seguir activa y pertenecer al usuario, igual que una venta de autoventa.
+    reparto_id = data.reparto_id
+    if reparto_id is not None:
+        reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
+        if reparto is None or reparto.origen != "AUTOVENTA" or reparto.estado != "EN_RUTA":
+            raise HTTPException(
+                status_code=400,
+                detail="La ruta de la visita ya no está activa. Iniciá una ruta para sincronizar.",
+            )
+        if (user.rol or "").lower() != "admin" and reparto.repartidor_id != user.id:
+            raise HTTPException(status_code=403, detail="La ruta no te pertenece")
+
     try:
         visita = pedido_service.registrar_visita(
             db, cliente, user, data.resultado,
             motivo_no_compra=data.motivo_no_compra, pedido=pedido,
             lat=data.lat, lng=data.lng,
+            fecha=data.fecha,
+            idempotency_key=data.idempotency_key,
+            reparto_id=reparto_id,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

@@ -25,6 +25,12 @@ const preparadoTexto = computed(() => {
 
 const errores = computed(() => store.cola.filter(o => o.estado === 'error').length)
 
+function etiquetaOp(op) {
+  if (op.tipo === 'cliente') return 'Cliente nuevo'
+  if (op.tipo === 'visita') return 'Visita sin compra'
+  return op.solo_pedido ? `Pedido ${op.numero_local || ''}` : `Venta ${op.numero_local || ''}`
+}
+
 async function preparar() {
   try {
     await store.prepararOffline()
@@ -75,14 +81,14 @@ async function probar() {
                 class="w-9 h-9 rounded-full flex items-center justify-center shrink-0"
                 :class="store.online ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-300'"
               >
-                <i class="fa-solid" :class="store.online ? 'fa-wifi' : 'fa-wifi-slash'"></i>
+                <i class="fa-solid" :class="store.online ? 'fa-wifi' : 'fa-plug-circle-xmark'"></i>
               </span>
               <div class="min-w-0 flex-1">
                 <p class="text-sm font-bold text-slate-900 dark:text-white">
                   {{ store.online ? 'Con conexión' : 'Sin conexión' }}
                 </p>
                 <p class="text-[10px] text-slate-400">
-                  {{ store.online ? 'Las ventas se registran en el servidor.' : 'Las ventas se guardan en el teléfono.' }}
+                  {{ store.online ? 'Ventas, pedidos y visitas se registran en el servidor.' : 'Ventas, pedidos y visitas se guardan en el teléfono.' }}
                 </p>
               </div>
               <button
@@ -131,7 +137,7 @@ async function probar() {
               </div>
 
               <p v-if="!store.cola.length" class="text-[11px] text-slate-400">
-                No hay ventas ni clientes pendientes.
+                No hay ventas, pedidos, visitas ni clientes pendientes.
               </p>
               <div v-else class="space-y-1.5">
                 <div
@@ -141,7 +147,7 @@ async function probar() {
                 >
                   <div class="flex items-center gap-2">
                     <span class="text-[11px] font-bold text-slate-700 dark:text-slate-200">
-                      {{ op.tipo === 'cliente' ? 'Cliente nuevo' : `Venta ${op.numero_local || ''}` }}
+                      {{ etiquetaOp(op) }}
                     </span>
                     <span
                       class="ml-auto text-[9px] font-bold px-1.5 py-0.5 rounded"
@@ -151,9 +157,16 @@ async function probar() {
                     >{{ op.estado === 'error' ? 'REVISAR' : 'PENDIENTE' }}</span>
                   </div>
                   <div class="flex items-center gap-2 text-[10px] text-slate-400">
-                    <span v-if="op.ticket?.total">{{ fc(op.ticket.total) }}</span>
-                    <span v-if="op.payload?.nombre">{{ op.payload.nombre }}</span>
-                    <span v-if="op.payload?.cliente_id" class="truncate">Cliente: {{ op.payload.cliente_id }}</span>
+                    <template v-if="op.tipo === 'visita'">
+                      <span class="truncate">{{ op.cliente_nombre || `Cliente: ${op.payload?.cliente_id || ''}` }}</span>
+                      <span v-if="op.motivo_no_compra" class="truncate">· {{ op.motivo_no_compra }}</span>
+                    </template>
+                    <template v-else>
+                      <span v-if="op.ticket?.total || op.total">{{ fc(op.ticket?.total || op.total) }}</span>
+                      <span v-if="op.payload?.nombre">{{ op.payload.nombre }}</span>
+                      <span v-if="op.cliente_nombre" class="truncate">{{ op.cliente_nombre }}</span>
+                      <span v-else-if="op.payload?.cliente_id" class="truncate">Cliente: {{ op.payload.cliente_id }}</span>
+                    </template>
                   </div>
                   <p v-if="op.error" class="text-[10px] text-red-600 dark:text-red-400 mt-1">{{ op.error }}</p>
                 </div>
@@ -178,15 +191,15 @@ async function probar() {
                   @click="reintentar"
                 >Reintentar</button>
               </div>
-              <p v-if="store.ventasPendientes" class="text-[10px] text-red-600 dark:text-red-400 font-semibold">
-                No cierres la ruta hasta sincronizar {{ store.ventasPendientes }} venta(s).
+              <p v-if="store.operacionesRutaPendientes" class="text-[10px] text-red-600 dark:text-red-400 font-semibold">
+                No cierres la ruta hasta sincronizar {{ store.operacionesRutaPendientes }} operación(es) de venta, pedido o visita.
               </p>
             </div>
 
             <p class="text-[10px] text-slate-400 leading-relaxed">
-              Las ventas offline se registran con precios congelados y se sincronizan
-              al volver la conexión. Si falta stock, se registran igual y quedan
-              marcadas para revisión.
+              Las ventas y pedidos offline se registran con precios congelados y las visitas
+              sin compra guardan su hora real; todo se sincroniza al volver la conexión.
+              Si falta stock, se registran igual y quedan marcadas para revisión.
             </p>
           </div>
         </div>

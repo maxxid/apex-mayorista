@@ -205,9 +205,14 @@ export const useAutoventaStore = defineStore('autoventa', () => {
   const descuentoBultoEntrega = computed(() => calculoBultoEntrega.value.descuento)
   const detalleBultoEntrega = computed(() => calculoBultoEntrega.value.detalle)
   const totalEntrega = computed(() => Math.max(0, _round2(subtotalEntrega.value - descuentoBultoEntrega.value)))
+  const hayEntregaAhora = computed(() => entregaLineas.value.length > 0)
+  // Solo pedido: hay productos en el carrito pero nada pasa a "Entrega ahora".
+  const esSoloPedido = computed(() => carrito.value.length > 0 && !hayEntregaAhora.value)
 
   const pendientesCount = computed(() => cola.value.length)
   const ventasPendientes = computed(() => cola.value.filter(o => o.tipo === 'venta').length)
+  const visitasPendientes = computed(() => cola.value.filter(o => o.tipo === 'visita').length)
+  const operacionesRutaPendientes = computed(() => ventasPendientes.value + visitasPendientes.value)
   const offlineListo = computed(() => Boolean(offlineMeta.value?.preparedAt))
   const esClienteLocal = computed(() => String(cliente.value?.id || '').startsWith('local-'))
 
@@ -340,7 +345,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     if (!online.value) {
       throw new Error('Necesitás conexión para cerrar la ruta y rendir la caja.')
     }
-    if (cola.value.some(o => o.tipo === 'venta')) {
+    if (cola.value.some(o => o.tipo === 'venta' || o.tipo === 'visita')) {
       throw new Error(
         `Tenés ${ventaPendienteTexto()} sin sincronizar. Conectate, sincronizá y después cerrá la ruta.`
       )
@@ -362,8 +367,12 @@ export const useAutoventaStore = defineStore('autoventa', () => {
   }
 
   function ventaPendienteTexto() {
-    const n = ventasPendientes.value
-    return `${n} venta${n === 1 ? '' : 's'} offline`
+    const ventas = cola.value.filter(o => o.tipo === 'venta').length
+    const visitas = cola.value.filter(o => o.tipo === 'visita').length
+    const partes = []
+    if (ventas) partes.push(`${ventas} operación${ventas === 1 ? '' : 'es'} de venta/pedido`)
+    if (visitas) partes.push(`${visitas} visita${visitas === 1 ? '' : 's'} sin compra`)
+    return partes.join(' y ') || '0 operaciones'
   }
 
   // ── Clientes offline ───────────────────────────────────────────────────
@@ -995,33 +1004,71 @@ export const useAutoventaStore = defineStore('autoventa', () => {
 
   function _encolarVenta(payload, { pagaCon = null } = {}) {
     const numeroLocal = codigoOffline()
-    const ticket = _ticketProvisional({ ...payload, numero_local: numeroLocal }, pagaCon)
     const totalPedido = total.value
+    const soloPedido = !entregaLineas.value.length
     const esParcial = hayPendiente.value
+    const payloadFinal = soloPedido
+      ? {
+          ...payload,
+          numero_local: numeroLocal,
+          offline_sync: true,
+          forzar_stock: true,
+          condicion_pago: 'CONTRA_ENTREGA',
+          cobros: null,
+          descuento_bulto: 0,
+          descuento_detalle: [],
+        }
+      : {
+          ...payload,
+          numero_local: numeroLocal,
+          offline_sync: true,
+          forzar_stock: true,
+        }
+    const ticket = soloPedido
+      ? null
+      : _ticketProvisional({ ...payloadFinal, numero_local: numeroLocal }, pagaCon)
     const op = {
       id: `op-${nuevaKey()}`,
       tipo: 'venta',
       numero_local: numeroLocal,
-      payload: {
-        ...payload,
-        numero_local: numeroLocal,
-        offline_sync: true,
-        forzar_stock: true,
-      },
+      payload: payloadFinal,
       ticket,
-      paga_con: pagaCon,
+      cliente_nombre: cliente.value?.nombre || '',
+      total: soloPedido ? totalPedido : ticket.total,
+      total_pedido: totalPedido,
+      solo_pedido: soloPedido,
+      paga_con: soloPedido ? null : pagaCon,
       estado: 'pendiente',
       error: '',
       creado: new Date().toISOString(),
       venta_id: null,
+      pedido_id: null,
       numero_real: null,
+      pedido_numero: null,
       ticket_real: null,
       warnings: [],
     }
     cola.value.push(op)
     _guardarCola()
+    if (soloPedido) {
+      return {
+        offline: true,
+        solo_pedido: true,
+        venta: null,
+        pedido: {
+          id: null,
+          numero: '',
+          estado: 'REPROGRAMADO',
+          total_pedido: totalPedido,
+          total_entregado: 0,
+        },
+        ticket: null,
+        warnings: [],
+      }
+    }
     return {
       offline: true,
+      solo_pedido: false,
       venta: { id: null, numero: numeroLocal, total: ticket.total },
       pedido: {
         id: null,
@@ -1035,18 +1082,19 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     }
   }
 
-  async function confirmarVenta({ condicion_pago, cobros, lat = null, lng = null, forzar_stock = false, pagaCon = null }) {
+  async function confirmarVenta({ condicion_pago, cobros, lat = null, lng = null, forzar_stock = false, pagaCon = null } = {}) {
     if (!cliente.value) throw new Error('Elegí un cliente primero')
     if (!carrito.value.length) throw new Error('El carrito está vacío')
     if (!ruta.value) throw new Error('Iniciá una ruta primero')
-    if (!(totalEntrega.value > 0)) throw new Error('Pasá al menos un producto a Entrega ahora')
+    const soloPedido = !entregaLineas.value.length
+    if (!soloPedido && !(totalEntrega.value > 0)) throw new Error('El total a entregar es inválido')
     if (!idempotencyKey.value) idempotencyKey.value = nuevaKey()
 
     const payload = {
       cliente_id: cliente.value.id,
       items: armarItems(),
-      condicion_pago,
-      cobros: cobros && cobros.length ? cobros : null,
+      condicion_pago: soloPedido ? 'CONTRA_ENTREGA' : condicion_pago,
+      cobros: soloPedido ? null : (cobros && cobros.length ? cobros : null),
       lat,
       lng,
       idempotency_key: idempotencyKey.value,
@@ -1087,6 +1135,55 @@ export const useAutoventaStore = defineStore('autoventa', () => {
       if (esErrorDeRed(e)) {
         _marcarSinRed()
         return cerrarVenta(_encolarVenta(payload, { pagaCon }))
+      }
+      throw e
+    }
+  }
+
+  // ── Visita sin compra (Autoventa) ──────────────────────────────────────
+  // Se registra en /api/pedidos/visitas con la hora real de la visita y una
+  // clave de idempotencia. Offline se encola y se sincroniza al volver.
+  function _encolarVisita(payload) {
+    const op = {
+      id: `op-${nuevaKey()}`,
+      tipo: 'visita',
+      payload,
+      cliente_nombre: cliente.value?.nombre || '',
+      motivo_no_compra: payload.motivo_no_compra || '',
+      estado: 'pendiente',
+      error: '',
+      creado: payload.fecha || new Date().toISOString(),
+    }
+    cola.value.push(op)
+    _guardarCola()
+    return { offline: true, visita: null, pendiente: true }
+  }
+
+  async function registrarVisitaNoCompra({ motivo, detalle = '', lat = null, lng = null } = {}) {
+    if (!ruta.value) throw new Error('Iniciá una ruta primero')
+    if (!cliente.value) throw new Error('Elegí un cliente primero')
+    const motivoLimpio = String(motivo || '').trim()
+    if (!motivoLimpio) throw new Error('Elegí un motivo')
+    const payload = {
+      cliente_id: cliente.value.id,
+      resultado: 'NO_COMPRO',
+      motivo_no_compra: [motivoLimpio, String(detalle || '').trim()].filter(Boolean).join(': '),
+      lat,
+      lng,
+      fecha: new Date().toISOString(),
+      idempotency_key: nuevaKey(),
+      reparto_id: ruta.value.reparto_id,
+    }
+    if (!online.value || esClienteLocal.value) {
+      return _encolarVisita(payload)
+    }
+    try {
+      const data = _obj(await api.post('/api/pedidos/visitas', payload))
+      return { offline: false, visita: data, pendiente: false }
+    } catch (e) {
+      if (esErrorDeRed(e)) {
+        _marcarSinRed()
+        return _encolarVisita(payload)
       }
       throw e
     }
@@ -1284,19 +1381,26 @@ export const useAutoventaStore = defineStore('autoventa', () => {
       forzar_stock: true,
     }
     const resultado = await api.post('/api/autoventa', payload)
+    const soloPedido = Boolean(resultado.solo_pedido) || !resultado.venta
     op.venta_id = resultado.venta?.id || null
-    op.numero_real = resultado.venta?.numero || null
+    op.pedido_id = resultado.pedido?.id || null
+    op.pedido_numero = resultado.pedido?.numero || null
+    op.numero_real = resultado.venta?.numero || resultado.pedido?.numero || null
     op.ticket_real = resultado.ticket || null
     op.warnings = resultado.warnings || []
     if (op.warnings.length) {
-      toast.warning(`Venta ${op.numero_local}: quedó con ${op.warnings.length} faltante(s) de stock`)
+      const etiqueta = soloPedido ? `Pedido ${op.numero_local}` : `Venta ${op.numero_local}`
+      toast.warning(`${etiqueta}: quedó con ${op.warnings.length} faltante(s) de stock`)
     }
     sincronizadas.value = [
       {
         numero_local: op.numero_local,
         venta_id: op.venta_id,
-        venta_numero: op.numero_real,
-        total: op.ticket?.total || 0,
+        venta_numero: resultado.venta?.numero || null,
+        pedido_id: op.pedido_id,
+        pedido_numero: op.pedido_numero,
+        solo_pedido: soloPedido,
+        total: op.ticket?.total ?? op.total ?? resultado.pedido?.total_pedido ?? 0,
         fecha: new Date().toISOString(),
         ticket: op.ticket_real,
       },
@@ -1306,6 +1410,34 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     cola.value = cola.value.filter(o => o.id !== op.id)
     _guardarCola()
     return resultado
+  }
+
+  async function _sincronizarVisita(op) {
+    const clienteId = _resolverClienteId(op.payload.cliente_id)
+    if (clienteId == null) {
+      throw new Error('El cliente offline todavía no se creó en el servidor')
+    }
+    const payload = {
+      ...op.payload,
+      cliente_id: clienteId,
+    }
+    const data = _obj(await api.post('/api/pedidos/visitas', payload))
+    sincronizadas.value = [
+      {
+        tipo: 'visita',
+        numero_local: '',
+        cliente_nombre: op.cliente_nombre || '',
+        motivo_no_compra: op.motivo_no_compra || '',
+        visita_id: data?.id || null,
+        resultado: data?.resultado || 'NO_COMPRO',
+        fecha: op.creado || new Date().toISOString(),
+      },
+      ...sincronizadas.value,
+    ].slice(0, 30)
+    guardarJSON(CLAVE_SINCRONIZADAS, sincronizadas.value)
+    cola.value = cola.value.filter(o => o.id !== op.id)
+    _guardarCola()
+    return data
   }
 
   async function sincronizarCola() {
@@ -1323,6 +1455,9 @@ export const useAutoventaStore = defineStore('autoventa', () => {
             subidas++
           } else if (op.tipo === 'venta') {
             await _sincronizarVenta(op)
+            subidas++
+          } else if (op.tipo === 'visita') {
+            await _sincronizarVisita(op)
             subidas++
           }
         } catch (e) {
@@ -1402,9 +1537,11 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     carrito, itemsCount, subtotal, descuentoBulto, detalleBulto, total,
     entregaLineas, subtotalEntrega, descuentoBultoEntrega, detalleBultoEntrega, totalEntrega,
     hayPendiente,
+    esSoloPedido, hayEntregaAhora,
     ventaEnCurso, idempotencyKey, resultadoVenta,
     online, cola, negocio, sincronizadas, offlineMeta, preparandoOffline, offlineProgress,
-    sincronizando, pendientesCount, ventasPendientes, offlineListo, esClienteLocal,
+    sincronizando, pendientesCount, ventasPendientes, visitasPendientes,
+    operacionesRutaPendientes, offlineListo, esClienteLocal,
     initOffline, prepararOffline, sincronizarCola, reintentarCola, probarConexion,
     buscarClientes, crearCliente, crearClienteOffline, obtenerZonas, obtenerListas,
     cargarRuta, iniciarRuta, cerrarRuta,
@@ -1414,6 +1551,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     pendienteLinea, entregaLinea, setCantidadPendiente, setCantidadEntrega,
     moverLineaEntrega, entregarTodo, volverTodoPedido,
     confirmarVenta, cobrarSaldo, cancelarIntento, limpiarResultado,
+    registrarVisitaNoCompra,
     ticketDe, persistirCarrito,
   }
 })

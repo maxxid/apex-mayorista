@@ -22,7 +22,9 @@ const warnings = computed(() => props.resultado?.warnings || [])
 const esOffline = computed(() => Boolean(props.resultado?.offline))
 const esEfectivo = computed(() => (ticket.value?.medio_pago || '') === 'efectivo')
 const mostrarVuelto = computed(() => esEfectivo.value && props.vuelto != null && props.vuelto > 0)
-const esParcial = computed(() => pedido.value?.estado === 'REPROGRAMADO')
+// Solo pedido: se registró el pedido sin entrega ni cobro (no hay venta ni ticket).
+const esSoloPedido = computed(() => Boolean(props.resultado?.solo_pedido) || (!venta.value && Boolean(pedido.value)))
+const esParcial = computed(() => !esSoloPedido.value && pedido.value?.estado === 'REPROGRAMADO')
 const pendientePedido = computed(() => {
   const totalPedido = Number(pedido.value?.total_pedido)
   const entregado = Number(pedido.value?.total_entregado ?? ticket.value?.total)
@@ -49,12 +51,14 @@ const pendientePedido = computed(() => {
                 ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400'
                 : 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400'"
             >
-              <i class="fa-solid text-3xl" :class="esOffline ? 'fa-cloud-arrow-down' : 'fa-check'"></i>
+              <i class="fa-solid text-3xl" :class="esOffline ? 'fa-cloud-arrow-down' : (esSoloPedido ? 'fa-clipboard-check' : 'fa-check')"></i>
             </span>
             <h2 class="font-display font-bold text-lg text-slate-900 dark:text-white">
-              {{ esOffline
-                ? (esParcial ? 'Entrega parcial guardada offline' : 'Venta guardada offline')
-                : (esParcial ? 'Entrega parcial registrada' : 'Venta registrada') }}
+              {{ esSoloPedido
+                ? (esOffline ? 'Pedido guardado offline' : 'Pedido registrado')
+                : (esOffline
+                    ? (esParcial ? 'Entrega parcial guardada offline' : 'Venta guardada offline')
+                    : (esParcial ? 'Entrega parcial registrada' : 'Venta registrada')) }}
             </h2>
             <p v-if="venta" class="text-xs text-slate-500 dark:text-slate-400">
               Venta <span class="font-mono-data font-bold text-slate-700 dark:text-slate-200">{{ venta.numero }}</span>
@@ -62,12 +66,25 @@ const pendientePedido = computed(() => {
                 · Pedido <span class="font-mono-data">{{ pedido.numero }}</span>
               </template>
             </p>
+            <p v-else-if="pedido" class="text-xs text-slate-500 dark:text-slate-400">
+              <template v-if="!esOffline && pedido.numero">
+                Pedido <span class="font-mono-data font-bold text-slate-700 dark:text-slate-200">{{ pedido.numero }}</span>
+              </template>
+              <template v-else>Solo pedido · sin entrega ni cobro</template>
+            </p>
             <p
               v-if="esParcial"
               class="text-[11px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-xl px-2.5 py-1.5"
             >
               <i class="fa-solid fa-clock-rotate-left mr-1"></i>
               Lo que no se entregó quedó prometido en el pedido<template v-if="pendientePedido > 0"> por {{ fc(pendientePedido) }}</template>.
+            </p>
+            <p
+              v-if="esSoloPedido"
+              class="text-[11px] font-semibold text-brand-700 dark:text-brand-300 bg-brand-50 dark:bg-brand-900/30 border border-brand-200 dark:border-brand-800 rounded-xl px-2.5 py-1.5"
+            >
+              <i class="fa-solid fa-clock-rotate-left mr-1"></i>
+              Quedó pendiente para el próximo reparto. No se entregó ni se cobró nada ahora.
             </p>
             <p v-if="esOffline" class="text-[10px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1">
               Se sincroniza al volver la conexión. El número real se asigna en ese momento.
@@ -89,6 +106,20 @@ const pendientePedido = computed(() => {
               <span class="font-mono-data font-bold text-emerald-600 dark:text-emerald-400">{{ fc(vuelto) }}</span>
             </div>
           </div>
+          <div v-else-if="esSoloPedido && pedido" class="rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3 space-y-1.5">
+            <div class="flex justify-between text-sm">
+              <span class="text-slate-500 dark:text-slate-400">Total pedido</span>
+              <span class="font-mono-data font-bold text-lg text-slate-900 dark:text-white">{{ fc(Number(pedido.total_pedido) || 0) }}</span>
+            </div>
+            <div class="flex justify-between text-xs">
+              <span class="text-slate-500 dark:text-slate-400">Entrega ahora</span>
+              <span class="font-bold text-amber-600 dark:text-amber-400">Sin entrega</span>
+            </div>
+            <div class="flex justify-between text-xs">
+              <span class="text-slate-500 dark:text-slate-400">Cobro</span>
+              <span class="font-bold text-slate-700 dark:text-slate-200">Sin cobro</span>
+            </div>
+          </div>
 
           <!-- Warnings de stock -->
           <div v-if="warnings.length" class="rounded-2xl bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 p-3">
@@ -100,8 +131,8 @@ const pendientePedido = computed(() => {
             </ul>
           </div>
 
-          <!-- Impresión -->
-          <div v-if="impresora.enabled" class="space-y-2">
+          <!-- Impresión (solo pedidos con venta/ticket) -->
+          <div v-if="impresora.enabled && !esSoloPedido" class="space-y-2">
             <button
               type="button"
               class="w-full py-3 rounded-2xl bg-brand-600 text-white text-sm font-bold hover:bg-brand-700 active:bg-brand-800 transition-colors disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50 flex items-center justify-center gap-2"
@@ -123,8 +154,9 @@ const pendientePedido = computed(() => {
           </div>
 
           <!-- Acciones -->
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid gap-2" :class="esSoloPedido ? 'grid-cols-1' : 'grid-cols-2'">
             <button
+              v-if="!esSoloPedido"
               type="button"
               class="py-3 rounded-2xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-sm font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
               @click="emit('ver-ticket')"
@@ -136,12 +168,12 @@ const pendientePedido = computed(() => {
               class="py-3 rounded-2xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 active:bg-emerald-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50"
               @click="emit('nueva')"
             >
-              <i class="fa-solid fa-plus mr-1"></i> Nueva venta
+              <i class="fa-solid fa-plus mr-1"></i> {{ esSoloPedido ? 'Seguir vendiendo' : 'Nueva venta' }}
             </button>
           </div>
 
           <button
-            v-if="pendientes > 0"
+            v-if="pendientes > 0 && !esSoloPedido"
             type="button"
             class="w-full text-center text-[11px] font-bold text-amber-700 dark:text-amber-300 hover:underline"
             @click="emit('imprimir-pendientes')"
