@@ -111,6 +111,12 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Aviso superior de sin conexión: se oculta solo a los 3 segundos — 21/12/2026
+
+- **Problema:** al quedarse sin wifi (mientras el celular pasaba a datos móviles), el banner rojo fijo de `OfflineIndicator.vue` (`fixed top-0`) tapaba el encabezado con botones e info de uso.
+- **Fix:** el aviso informativo (sin conexión o catálogo desactualizado sin pendientes) se muestra 3 segundos y se oculta solo (`AVISO_MS = 3000`, `avisoVisible` + `watch([showIndicator, autoOcultar])`). Si sigue sin conexión y cambia el contador de pendientes no reaparece. Los avisos ámbar con acciones (ventas/caja sin subir o venta rechazada: Sincronizar / Descartar) siguen visibles hasta resolverse. Si la conexión vuelve a cortarse, se muestra de nuevo por 3 s.
+- **Verificación:** Chrome móvil (390×844): rojo visible a los 0,35 s y 1,85 s, oculto a los 3,65 s; reaparece al cortar de nuevo; ámbar con venta rechazada sigue visible a los 4,2 s y desaparece al resolverse. Tests en `tests/test_offline_aviso_temporal.py` + los existentes de indicadores (114 en verde). Build OK.
+
 ### Service worker: aviso de versión nueva en vez de recargar la app sola — 21/12/2026
 
 - **Qué pasaba:** al abrir la app después de un deploy, el SW nuevo se instalaba apenas cargaba la página (`install` hacía `skipWaiting()` y `activate` hacía `clients.claim()`), disparaba `controllerchange` y `App.vue` recargaba la página entera a los pocos segundos (lo que tarda en bajar e instalar el shell). Confirmado en los logs de nginx: cada vez que cambiaba `sw.js` (stamp por commit) la apertura siguiente hacía `sw.js` + `cache.addAll` + recarga 1-5 s después; en aperturas sin deploy nuevo no pasaba.

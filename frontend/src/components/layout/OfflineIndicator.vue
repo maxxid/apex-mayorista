@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, onUnmounted, computed } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { totalDeVenta, useOfflineSales } from '@/composables/useOfflineSales'
 import { useOfflineSync } from '@/composables/useOfflineSync'
 import { useOfflineCaja } from '@/composables/useOfflineCaja'
@@ -119,6 +119,7 @@ onUnmounted(() => {
   window.removeEventListener('offline', onOffline)
   window.removeEventListener('apex-pending-sales-updated', loadPendingCount)
   window.removeEventListener('apex-pending-caja-updated', loadPendingCount)
+  clearTimeout(ocultarTimer)
 })
 
 // `navigator.onLine` solo sabe si hay una tarjeta de red conectada: hay
@@ -130,6 +131,50 @@ const showIndicator = computed(() =>
     || pendingCajaCount.value > 0
 )
 const indicatorClass = computed(() => isOffline.value ? 'bg-red-600' : 'bg-amber-500')
+
+// El aviso va fijo arriba y tapa el encabezado (botones e info que se usa):
+// - Rojo (sin conexión / datos viejos) o catálogo desactualizado sin nada que
+//   hacer: es informativo, se muestra 3 segundos y se va.
+// - Ámbar con ventas/caja pendientes o una venta rechazada: tiene acciones
+//   (Sincronizar / Descartar), así que queda visible hasta resolverse.
+const AVISO_MS = 3000
+const avisoVisible = ref(false)
+let ocultarTimer = null
+
+const autoOcultar = computed(() =>
+  isOffline.value || (!pendingSalesCount.value && !pendingCajaCount.value && !ventaRechazada.value)
+)
+
+function ocultarAviso() {
+  clearTimeout(ocultarTimer)
+  ocultarTimer = null
+  avisoVisible.value = false
+}
+
+function mostrarAvisoTemporal() {
+  avisoVisible.value = true
+  clearTimeout(ocultarTimer)
+  ocultarTimer = setTimeout(() => {
+    ocultarTimer = null
+    avisoVisible.value = false
+  }, AVISO_MS)
+}
+
+watch([showIndicator, autoOcultar], ([mostrar, auto], [mostrarAntes, autoAntes]) => {
+  if (!mostrar) {
+    ocultarAviso()
+    return
+  }
+  if (!auto) {
+    clearTimeout(ocultarTimer)
+    ocultarTimer = null
+    avisoVisible.value = true
+    return
+  }
+  // Se muestra al aparecer o al pasar de un aviso con acciones a uno informativo.
+  // Si sigue sin conexión y cambia el contador de pendientes, no se re-muestra.
+  if (!mostrarAntes || autoAntes === false) mostrarAvisoTemporal()
+}, { immediate: true })
 
 // Cuánto tiene el catálogo que se está usando. Es la pregunta que importa
 // cuando no hay red: si el precio que se cobra es el de hoy o el de ayer.
@@ -157,7 +202,7 @@ const antiguedadCatalogo = computed(() => haceCuanto(productosStore.datosDe))
     leave-from-class="opacity-100 translate-y-0"
     leave-to-class="opacity-0 -translate-y-1"
   >
-    <div v-if="showIndicator" class="fixed top-0 left-0 right-0 z-[200] text-white text-xs text-center py-1.5 px-4 font-medium" :class="indicatorClass">
+    <div v-if="showIndicator && avisoVisible" class="fixed top-0 left-0 right-0 z-[200] text-white text-xs text-center py-1.5 px-4 font-medium" :class="indicatorClass">
       <template v-if="isOffline">
         <i class="fa-solid fa-circle-exclamation mr-1.5"></i>
         Modo offline — trabajando con los datos de la última sesión.
