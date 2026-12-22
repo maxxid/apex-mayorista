@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload, selectinload
@@ -21,7 +22,7 @@ from app.models.reparto import Reparto
 from app.models.usuario import Usuario
 from app.models.visita_cliente import VisitaCliente
 from app.schemas.common import RespuestaData, RespuestaLista
-from app.services import auditoria_service, pedido_service
+from app.services import auditoria_service, documentos_pdf, pedido_service
 
 router = APIRouter(prefix="/api/pedidos", tags=["Pedidos"])
 
@@ -141,6 +142,11 @@ class LotePipelineRequest(BaseModel):
     accion: str
     pedido_ids: List[int] = []
     motivo: Optional[str] = None
+
+
+class PipelinePdfRequest(BaseModel):
+    pedido_ids: List[int] = []
+    incluir_resumen: bool = False
 
 
 class RemitoImpresoRequest(BaseModel):
@@ -633,6 +639,92 @@ def lote_pipeline(
     return RespuestaData(
         data=resumen,
         message=f"{hechos} pedido(s) procesado(s)",
+    )
+
+
+@router.post("/pipeline/pdf")
+def pipeline_pdf(
+    data: PipelinePdfRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    """PDF con los tickets/remitos de los pedidos confirmados indicados.
+
+    Al generarlo, esos pedidos pasan automáticamente de CONFIRMADO a PREPARADO
+    y quedan marcados con el remito impreso. Con ``incluir_resumen`` el PDF
+    arranca con una página de resumen (listado + totales + productos a preparar).
+    """
+    ids: List[int] = []
+    for pid in data.pedido_ids or []:
+        if pid not in ids:
+            ids.append(pid)
+    if not ids:
+        raise HTTPException(status_code=400, detail="No hay pedidos confirmados para generar el PDF")
+
+    pedidos_bd = (
+        db.query(Pedido)
+        .options(
+            joinedload(Pedido.cliente).joinedload(Cliente.zona),
+            joinedload(Pedido.preventista),
+            selectinload(Pedido.items).joinedload(PedidoItem.producto),
+        )
+        .filter(Pedido.id.in_(ids))
+        .all()
+    )
+    por_id = {p.id: p for p in pedidos_bd}
+    pedidos: List[Pedido] = []
+    omitidos = 0
+    for pid in ids:
+        pedido = por_id.get(pid)
+        if pedido is None:
+            omitidos += 1
+            continue
+        _autorizar_pedido(user, pedido)
+        if pedido.estado != "CONFIRMADO":
+            omitidos += 1
+            continue
+        pedidos.append(pedido)
+    if not pedidos:
+        raise HTTPException(status_code=400, detail="No hay pedidos confirmados para generar el PDF")
+
+    try:
+        pdf = documentos_pdf.pedidos_confirmados_pdf(
+            pedidos, incluir_resumen=bool(data.incluir_resumen)
+        )
+    except documentos_pdf.ReportlabNoDisponible as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    # El PDF se generó bien: pasan a Preparado con el remito marcado impreso.
+    for pedido in pedidos:
+        pedido.estado = "PREPARADO"
+        pedido.remito_impreso = True
+    db.commit()
+    for pedido in pedidos:
+        auditoria_service.registrar(db, user.id, "pedido_estado_pipeline", None, pedido.numero, {
+            "pedido_id": pedido.id,
+            "desde": "CONFIRMADO",
+            "hasta": "PREPARADO",
+            "motivo": "PDF de pedidos",
+            "lote": "pdf_pedidos",
+        })
+        auditoria_service.registrar(db, user.id, "pedido_remito_impreso", None, pedido.numero, {
+            "pedido_id": pedido.id,
+            "impreso": True,
+            "lote": True,
+        })
+
+    marca = (datetime.now(timezone.utc) - timedelta(hours=3)).strftime("%Y%m%d_%H%M")
+    prefijo = "pedidos_confirmados_resumen" if data.incluir_resumen else "pedidos_confirmados"
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{prefijo}_{marca}.pdf"',
+            "X-Pedidos-Incluidos": str(len(pedidos)),
+            "X-Pedidos-Omitidos": str(omitidos),
+        },
     )
 
 

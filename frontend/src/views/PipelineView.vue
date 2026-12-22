@@ -156,6 +156,8 @@ const loteTarget = ref(null)
 const showResultadoLote = ref(false)
 const resultadoLote = ref(null)
 const marcandoRemito = ref(false)
+const generandoPdf = ref(false)
+const pdfColumna = ref(null)
 
 // Swipe de tarjetas
 const swipe = ref(null)
@@ -454,7 +456,7 @@ function swipeHabilitadoCard(p) {
 }
 
 function onSwipeStart(e, p) {
-  if (ejecutando.value || ejecutandoLote.value) return
+  if (ejecutando.value || ejecutandoLote.value || generandoPdf.value) return
   if (!swipeHabilitadoCard(p)) return
   if (e.pointerType === 'mouse') {
     if (e.button !== 0) return
@@ -535,10 +537,71 @@ function onCardClick(p) {
 
 // ── Acciones en lote de la columna Nuevos ───────────────────────────────
 function pedirDescartarLote(col) {
-  if (ejecutandoLote.value) return
+  if (ejecutandoLote.value || generandoPdf.value) return
   cerrarMenu()
   loteTarget.value = col
   showDescartarLote.value = true
+}
+
+// ── PDF de pedidos confirmados ──────────────────────────────────────────
+// Los tickets de todos los pedidos de la columna Confirmado en un PDF (con o
+// sin página de resumen). Al generarlo, el backend los pasa a Preparado.
+function _errorPdf(e) {
+  const detalle = e?.data?.detail
+  if (typeof detalle === 'string') {
+    try {
+      const parsed = JSON.parse(detalle)
+      if (parsed?.detail) return String(parsed.detail)
+    } catch { /* texto plano */ }
+    return detalle
+  }
+  return e?.message || 'No se pudo generar el PDF'
+}
+
+function _descargarPdf(blob, nombre) {
+  const url = window.URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = nombre
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => window.URL.revokeObjectURL(url), 1000)
+}
+
+async function generarPdfConfirmados(col, incluirResumen = false) {
+  if (generandoPdf.value || ejecutando.value || ejecutandoLote.value) return
+  cerrarMenu()
+  const ids = (col?.pedidos || []).map(p => p.id)
+  if (!ids.length) return
+  generandoPdf.value = true
+  pdfColumna.value = col?.estado || null
+  try {
+    const blob = await api.request(
+      'POST',
+      '/api/pedidos/pipeline/pdf',
+      { pedido_ids: ids, incluir_resumen: !!incluirResumen },
+      null,
+      { responseType: 'blob' },
+    )
+    const ahora = new Date()
+    const dos = (n) => String(n).padStart(2, '0')
+    const marca = `${ahora.getFullYear()}${dos(ahora.getMonth() + 1)}${dos(ahora.getDate())}_${dos(ahora.getHours())}${dos(ahora.getMinutes())}`
+    const nombre = `${incluirResumen ? 'pedidos_confirmados_resumen' : 'pedidos_confirmados'}_${marca}.pdf`
+    _descargarPdf(blob, nombre)
+    await cargar(true)
+    if (showDetalle.value && detalle.value?.id) {
+      await abrirDetalle({ id: detalle.value.id }, true)
+    }
+    toast.success(
+      `${incluirResumen ? 'PDF con resumen generado' : 'PDF generado'} · ${ids.length} pedido(s) pasaron a Preparado`
+    )
+  } catch (e) {
+    toast.error(_errorPdf(e))
+  } finally {
+    generandoPdf.value = false
+    pdfColumna.value = null
+  }
 }
 
 function cerrarDescartarLote() {
@@ -554,7 +617,7 @@ async function confirmarDescartarLote() {
 }
 
 async function ejecutarLote(accion, col) {
-  if (ejecutandoLote.value) return
+  if (ejecutandoLote.value || generandoPdf.value) return
   cerrarMenu()
   const ids = (col?.pedidos || []).map(p => p.id)
   if (!ids.length) return
@@ -616,7 +679,7 @@ async function toggleRemitoImpreso(p) {
 
 async function intentarMover(pedido, destino) {
   if (!pedido || pedido.estado === destino) return
-  if (ejecutando.value || ejecutandoLote.value) return
+  if (ejecutando.value || ejecutandoLote.value || generandoPdf.value) return
   cerrarMenu()
   if (!puedeMover(pedido.estado, destino)) {
     toast.info(mensajeNoPermitido(pedido.estado, destino))
@@ -959,46 +1022,77 @@ onUnmounted(() => {
               v-if="col.estado === 'BORRADOR' && col.pedidos.length"
               type="button"
               class="-mr-1 w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors disabled:opacity-40 outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
-              :disabled="ejecutando || ejecutandoLote"
+              :disabled="ejecutando || ejecutandoLote || generandoPdf"
               aria-label="Opciones de pedidos nuevos"
               title="Acciones para todos los pedidos nuevos"
               @click="toggleMenuColumna($event, col.estado)"
             >
               <i class="fa-solid text-xs" :class="ejecutandoLote && loteColumna === col.estado ? 'fa-circle-notch animate-spin' : 'fa-ellipsis-vertical'"></i>
             </button>
+            <button
+              v-else-if="col.estado === 'CONFIRMADO' && col.pedidos.length"
+              type="button"
+              class="-mr-1 w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors disabled:opacity-40 outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+              :disabled="ejecutando || ejecutandoLote || generandoPdf"
+              aria-label="Opciones de pedidos confirmados"
+              title="Generar el PDF de todos los pedidos confirmados"
+              @click="toggleMenuColumna($event, col.estado)"
+            >
+              <i class="fa-solid text-xs" :class="generandoPdf && pdfColumna === col.estado ? 'fa-circle-notch animate-spin' : 'fa-ellipsis-vertical'"></i>
+            </button>
           </header>
 
-          <!-- Menú de acciones de la columna Nuevos -->
+          <!-- Menú de acciones de la columna (Nuevos / Confirmado) -->
           <div
             v-if="menuColumna === col.estado"
             class="absolute right-2 top-10 z-30 w-64 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl py-1"
             @click.stop
           >
-            <button
-              type="button"
-              class="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-40"
-              :disabled="ejecutando || ejecutandoLote"
-              @click="ejecutarLote('confirmar_todos', col)"
-            >
-              <i class="fa-solid fa-check-double w-3.5 text-center text-emerald-600 dark:text-emerald-400"></i> Confirmar todo
-            </button>
-            <button
-              type="button"
-              class="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-40"
-              :disabled="ejecutando || ejecutandoLote"
-              @click="ejecutarLote('confirmar_con_stock', col)"
-            >
-              <i class="fa-solid fa-boxes-stacked w-3.5 text-center text-sky-600 dark:text-sky-400"></i> Confirmar solo stock disponible
-            </button>
-            <hr class="border-slate-100 dark:border-slate-800 my-1" />
-            <button
-              type="button"
-              class="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/20 transition-colors disabled:opacity-40"
-              :disabled="ejecutando || ejecutandoLote"
-              @click="pedirDescartarLote(col)"
-            >
-              <i class="fa-solid fa-trash-can w-3.5 text-center"></i> Descartar todo
-            </button>
+            <template v-if="col.estado === 'BORRADOR'">
+              <button
+                type="button"
+                class="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-40"
+                :disabled="ejecutando || ejecutandoLote || generandoPdf"
+                @click="ejecutarLote('confirmar_todos', col)"
+              >
+                <i class="fa-solid fa-check-double w-3.5 text-center text-emerald-600 dark:text-emerald-400"></i> Confirmar todo
+              </button>
+              <button
+                type="button"
+                class="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-40"
+                :disabled="ejecutando || ejecutandoLote || generandoPdf"
+                @click="ejecutarLote('confirmar_con_stock', col)"
+              >
+                <i class="fa-solid fa-boxes-stacked w-3.5 text-center text-sky-600 dark:text-sky-400"></i> Confirmar solo stock disponible
+              </button>
+              <hr class="border-slate-100 dark:border-slate-800 my-1" />
+              <button
+                type="button"
+                class="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-900/20 transition-colors disabled:opacity-40"
+                :disabled="ejecutando || ejecutandoLote || generandoPdf"
+                @click="pedirDescartarLote(col)"
+              >
+                <i class="fa-solid fa-trash-can w-3.5 text-center"></i> Descartar todo
+              </button>
+            </template>
+            <template v-else-if="col.estado === 'CONFIRMADO'">
+              <button
+                type="button"
+                class="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-40"
+                :disabled="ejecutando || ejecutandoLote || generandoPdf"
+                @click="generarPdfConfirmados(col, false)"
+              >
+                <i class="fa-solid fa-file-pdf w-3.5 text-center text-rose-600 dark:text-rose-400"></i> PDF pedidos
+              </button>
+              <button
+                type="button"
+                class="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-40"
+                :disabled="ejecutando || ejecutandoLote || generandoPdf"
+                @click="generarPdfConfirmados(col, true)"
+              >
+                <i class="fa-solid fa-file-pdf w-3.5 text-center text-rose-600 dark:text-rose-400"></i> PDF pedidos + resumen
+              </button>
+            </template>
           </div>
 
           <p v-if="col.total > 0" class="px-1 -mt-1 mb-2 text-[10px] font-mono-data text-slate-400">

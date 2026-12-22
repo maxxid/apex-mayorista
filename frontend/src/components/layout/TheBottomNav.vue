@@ -5,12 +5,13 @@ import { esLinkOculto } from '@/config/navegacion'
 
 const auth = useAuthStore()
 
+// Sin Caja: en el MVP mayorista era el único ítem visible y la barra inferior
+// solo ocupaba lugar (Caja sigue en el menú lateral).
 const items = [
   { to: '/pos', icon: 'fa-cash-register', label: 'POS' },
   { to: '/cobrar', icon: 'fa-mobile-screen', label: 'Cobrar' },
   { to: '/cargar-mercaderia', icon: 'fa-box-open', label: 'Cargar', roles: ['admin', 'encargado', 'repositor'] },
-  { to: '/control-stock', icon: 'fa-clipboard-list', label: 'Stock', roles: ['admin', 'encargado', 'repositor'] },
-  { to: '/caja', icon: 'fa-vault', label: 'Caja', roles: ['admin', 'encargado', 'cajero'] }
+  { to: '/control-stock', icon: 'fa-clipboard-list', label: 'Stock', roles: ['admin', 'encargado', 'repositor'] }
 ]
 
 function allowed(item) {
@@ -26,7 +27,7 @@ const visibles = computed(() => items.filter(allowed))
 </script>
 
 <template>
-  <nav class="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-[env(safe-area-inset-bottom)]">
+  <nav v-if="visibles.length" class="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-[env(safe-area-inset-bottom)]">
     <div class="flex items-stretch justify-around h-16">
       <router-link
         v-for="item in visibles"

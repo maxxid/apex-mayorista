@@ -111,6 +111,14 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Pipeline: PDF de pedidos confirmados (con o sin resumen) → pasan a Preparado, y sin barra inferior de Caja — 22/12/2026
+
+- **Menú “...” en Confirmado:** igual que en Nuevos, al lado del badge de cantidad; opciones **PDF pedidos** y **PDF pedidos + resumen**. Genera un PDF A4 con un ticket/remito por cada pedido confirmado visible (cliente, dirección, teléfono, pedido, zona, vendedor, condición de pago, entrega, ítems, descuento, total y firma). Con **+ resumen** antepone una página “RESUMEN DE PEDIDOS CONFIRMADOS”: listado de pedidos con zona, pago, ítems y total + total general, y tabla “Productos a preparar” con cantidades agregadas (incluye bonificaciones).
+- **Backend:** `POST /api/pedidos/pipeline/pdf` (`PipelinePdfRequest`: `pedido_ids`, `incluir_resumen`) valida dueño y que sigan CONFIRMADO (los demás se omiten), genera el PDF en memoria (`documentos_pdf.pedidos_confirmados_pdf`), y recién si salió bien pasa los incluidos a `PREPARADO`, les marca `remito_impreso = True` y audita `pedido_estado_pipeline` (`lote: pdf_pedidos`) y `pedido_remito_impreso`. Si reportlab no está disponible responde 503 sin tocar estados. Nombre `pedidos_confirmados[_resumen]_AAAAMMDD_HHMM.pdf`.
+- **Frontend:** descarga por blob, toast con los pedidos que pasaron a Preparado, recarga el tablero y refresca el detalle si estaba abierto; spinner en el “...” de la columna mientras genera.
+- **Barra inferior:** se quitó el ítem **Caja** de `TheBottomNav.vue` (en el MVP era el único visible y solo ocupaba lugar; Caja sigue en el menú lateral) y la barra no se renderiza si no quedan ítems visibles.
+- **Verificación:** pytest (`tests/test_pipeline_pdf.py` con pypdf: 2-4 páginas, contenido, resumen, permisos, 503 sin reportlab, transición y auditoría; contrato en `tests/test_pipeline_pdf_confirmados.py`) y E2E móvil 390×844 / escritorio 1280×900: sin barra inferior, menú en Confirmado, descarga `pedidos_confirmados_...pdf` (3 tickets) → Confirmado 0 / Preparado +3 con remito impreso, luego `pedidos_confirmados_resumen_...pdf` (resumen + 2 tickets) → Preparado 6; capturas revisadas. Suite completa solo con las 3 fallas preexistentes. Sin errores de consola.
+
 ### Autoventa: botón atrás de Android cierra los sheets apilados — 21/12/2026
 
 - **Problema:** con el listado de clientes, el carrito, la ficha del cliente o sus sub-sheets abiertos, el botón atrás salía de Autoventa (o se iba más atrás de lo debido).

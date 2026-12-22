@@ -13,7 +13,7 @@ try:
     from reportlab.lib import colors
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     from reportlab.platypus import (
-        SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer,
+        SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak,
     )
     REPORTLAB_DISPONIBLE = True
 except ImportError:  # pragma: no cover
@@ -70,18 +70,12 @@ def _items_boleta(pedido):
     return filas
 
 
-def _documento(titulo_doc, numero, entidad, filas, total, firma=True, extra=None, descuento=0.0) -> bytes:
-    _asegurar_reportlab()
+def _story_documento(titulo_doc, linea_numero, entidad, filas, total, firma=True, extra=None, descuento=0.0):
+    """Elementos (platypus) de un comprobante: encabezado, cliente, ítems, total y firma."""
     estilos = _estilos()
-    buffer = BytesIO()
-    doc = SimpleDocTemplate(
-        buffer, pagesize=A4,
-        leftMargin=15 * mm, rightMargin=15 * mm,
-        topMargin=15 * mm, bottomMargin=15 * mm,
-    )
     elementos = []
     elementos.append(Paragraph(titulo_doc, estilos["titulo"]))
-    elementos.append(Paragraph(f"N° {numero:06d} · {datetime.now().strftime('%d/%m/%Y %H:%M')}", estilos["normal"]))
+    elementos.append(Paragraph(linea_numero, estilos["normal"]))
     elementos.append(Spacer(1, 4 * mm))
 
     cliente = getattr(entidad, "cliente", None)
@@ -155,6 +149,22 @@ def _documento(titulo_doc, numero, entidad, filas, total, firma=True, extra=None
         ]))
         elementos.append(firma_tabla)
 
+    return elementos
+
+
+def _documento(titulo_doc, numero, entidad, filas, total, firma=True, extra=None, descuento=0.0) -> bytes:
+    _asegurar_reportlab()
+    elementos = _story_documento(
+        titulo_doc,
+        f"N° {numero:06d} · {datetime.now().strftime('%d/%m/%Y %H:%M')}",
+        entidad, filas, total, firma=firma, extra=extra, descuento=descuento,
+    )
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(
+        buffer, pagesize=A4,
+        leftMargin=15 * mm, rightMargin=15 * mm,
+        topMargin=15 * mm, bottomMargin=15 * mm,
+    )
     doc.build(elementos)
     return buffer.getvalue()
 
@@ -178,6 +188,146 @@ def remito_pdf(pedido, numero, filas=None) -> bytes:
         "REMITO / BOLETA DE ENTREGA", numero, pedido, filas, total,
         extra=[["Pedido", pedido.numero or "—"]],
     )
+
+
+CONDICIONES_PAGO_PDF = {
+    "CONTRA_ENTREGA": "Contra entrega",
+    "CUENTA_CORRIENTE": "Cuenta corriente",
+    "ANTICIPADO": "Anticipado",
+}
+
+
+def _pago_label(valor) -> str:
+    if not valor:
+        return "—"
+    return CONDICIONES_PAGO_PDF.get(str(valor).upper(), str(valor))
+
+
+def _story_pedido_entrega(pedido):
+    """Elementos del ticket/remito de un pedido confirmado (una página)."""
+    filas = _items_boleta(pedido)
+    total = sum(f["subtotal"] for f in filas)
+    descuento = float(getattr(pedido, "descuento", 0) or 0)
+    cliente = getattr(pedido, "cliente", None)
+    zona = getattr(getattr(cliente, "zona", None), "nombre", None) or "—"
+    preventista = getattr(getattr(pedido, "preventista", None), "nombre", None) or "—"
+    fecha_entrega = (
+        pedido.fecha_entrega.strftime("%d/%m/%Y")
+        if getattr(pedido, "fecha_entrega", None) else "Sin fecha"
+    )
+    extra = [
+        ["Pedido", pedido.numero or "—"],
+        ["Zona", zona],
+        ["Vendedor", preventista],
+        ["Condición de pago", _pago_label(getattr(pedido, "condicion_pago", None))],
+        ["Entrega", fecha_entrega],
+    ]
+    linea = (
+        f"Pedido {pedido.numero or '—'} · "
+        f"{datetime.now().strftime('%d/%m/%Y %H:%M')}"
+    )
+    return _story_documento(
+        "REMITO / BOLETA DE ENTREGA", linea, pedido, filas, total,
+        extra=extra, descuento=descuento,
+    )
+
+
+def _story_resumen_pedidos(pedidos):
+    """Página de resumen: listado de pedidos + totales por producto."""
+    estilos = _estilos()
+    total_general = sum(float(getattr(p, "total", 0) or 0) for p in pedidos)
+    elementos = [
+        Paragraph("RESUMEN DE PEDIDOS CONFIRMADOS", estilos["titulo"]),
+        Paragraph(
+            f"{len(pedidos)} pedido(s) · Total {_money(total_general)} · "
+            f"{datetime.now().strftime('%d/%m/%Y %H:%M')}",
+            estilos["normal"],
+        ),
+        Spacer(1, 4 * mm),
+    ]
+
+    cuerpo = [["Pedido", "Cliente", "Zona", "Pago", "Ítems", "Total"]]
+    for pedido in pedidos:
+        cliente = getattr(pedido, "cliente", None)
+        zona = getattr(getattr(cliente, "zona", None), "nombre", None) or "—"
+        cuerpo.append([
+            pedido.numero or "—",
+            (cliente.nombre if cliente else "—") or "—",
+            zona,
+            _pago_label(getattr(pedido, "condicion_pago", None)),
+            str(len(pedido.items or [])),
+            _money(getattr(pedido, "total", 0)),
+        ])
+    cuerpo.append(["", "", "", "", "TOTAL", _money(total_general)])
+    tabla = Table(cuerpo, colWidths=[22 * mm, 53 * mm, 27 * mm, 27 * mm, 14 * mm, 32 * mm], repeatRows=1)
+    tabla.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EEEEEE")),
+        ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#F5F5F5")),
+        ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+        ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#CCCCCC")),
+        ("ALIGN", (4, 0), (-1, -1), "RIGHT"),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+    ]))
+    elementos.append(tabla)
+
+    # Totales por producto para preparar la mercadería de todos los pedidos.
+    totales = {}
+    for pedido in pedidos:
+        for item in (pedido.items or []):
+            producto = getattr(item, "producto", None)
+            nombre = producto.nombre if producto else f"Producto {item.producto_id}"
+            if item.es_bonificacion:
+                nombre += " (bonificación)"
+            unidad = "bulto" if (item.unidad_pedido or "unidad") == "bulto" else "u."
+            clave = (nombre, unidad)
+            totales[clave] = totales.get(clave, 0.0) + float(item.cantidad or 0)
+    if totales:
+        elementos.append(Spacer(1, 6 * mm))
+        elementos.append(Paragraph("Productos a preparar", estilos["subtitulo"]))
+        elementos.append(Spacer(1, 2 * mm))
+        cuerpo_prod = [["Producto", "Cantidad", "Unidad"]]
+        for (nombre, unidad) in sorted(totales, key=lambda k: k[0].casefold()):
+            cuerpo_prod.append([nombre, _cantidad(totales[(nombre, unidad)]), unidad])
+        tabla_prod = Table(cuerpo_prod, colWidths=[112 * mm, 28 * mm, 30 * mm], repeatRows=1)
+        tabla_prod.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EEEEEE")),
+            ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+            ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#CCCCCC")),
+            ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ]))
+        elementos.append(tabla_prod)
+    return elementos
+
+
+def pedidos_confirmados_pdf(pedidos, incluir_resumen: bool = False) -> bytes:
+    """PDF único con el ticket/remito de cada pedido confirmado.
+
+    Con ``incluir_resumen`` agrega primero una página de resumen (listado de
+    pedidos con totales y productos a preparar). Cada pedido va en su página.
+    """
+    _asegurar_reportlab()
+    if not pedidos:
+        raise ValueError("No hay pedidos para incluir en el PDF")
+    elementos = []
+    if incluir_resumen:
+        elementos.extend(_story_resumen_pedidos(pedidos))
+        elementos.append(PageBreak())
+    for i, pedido in enumerate(pedidos):
+        if i > 0:
+            elementos.append(PageBreak())
+        elementos.extend(_story_pedido_entrega(pedido))
+
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(
+        buffer, pagesize=A4,
+        leftMargin=15 * mm, rightMargin=15 * mm,
+        topMargin=15 * mm, bottomMargin=15 * mm,
+        title="Pedidos confirmados",
+    )
+    doc.build(elementos)
+    return buffer.getvalue()
 
 
 def consolidado_carga_pdf(reparto, filas) -> bytes:
