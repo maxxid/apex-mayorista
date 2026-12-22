@@ -260,10 +260,3 @@ def test_los_contenedores_de_barras_no_usan_h_full_contra_items_end():
             "contra un padre de alto automático, o sea 0. Usar items-stretch. "
             f"Bloque: {bloque[:120]}"
         )
-
-    # Y los contenedores de barras reales tienen que estirar.
-    assert 'h-40 flex items-stretch gap-3' in vue, "el contenedor de Ventas debería ser items-stretch"
-    assert 'h-40 flex items-stretch gap-1' in vue, "el contenedor de Horas debería ser items-stretch"
-
-    # El riel tiene que ser flex-1 min-h-0 para ocupar el alto disponible.
-    assert "flex-1 min-h-0" in vue, "el riel de la barra debería ser flex-1 min-h-0"

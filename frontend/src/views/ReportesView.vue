@@ -55,20 +55,21 @@
           </div>
           <div class="flex items-center gap-2">
             <span class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">vs semana anterior</span>
-            <BaseBadge :variant="weekly.change >= 0 ? 'success' : 'danger'" size="sm">
+            <span v-if="weekly.change === null" class="text-xs text-slate-500">sin datos</span>
+            <BaseBadge v-else :variant="weekly.change >= 0 ? 'success' : 'danger'" size="sm">
               <i :class="weekly.change >= 0 ? 'fa-solid fa-arrow-trend-up' : 'fa-solid fa-arrow-trend-down'"></i>
               {{ Math.abs(weekly.change) }}%
             </BaseBadge>
           </div>
         </div>
 
-        <div v-if="weeklyBars.length" class="flex items-end gap-1" style="height: 130px;">
+        <div v-if="weeklyMax > 0" class="flex items-end gap-1" style="height: 130px;">
           <div
             v-for="(item, idx) in weeklyBars" :key="idx"
             class="flex-1 flex flex-col items-center gap-1 min-w-0"
           >
             <span class="text-[10px] font-mono-data text-slate-500 font-medium leading-none text-center">
-              {{ item.ventas > 0 ? formatCurrency(item.ventas) : '' }}
+              {{ item.ventas > 0 ? formatCurrencyShort(item.ventas) : '' }}
             </span>
             <div
               class="w-full bg-brand-500 rounded-t-md transition-all duration-500 ease-out hover:bg-brand-600 cursor-default"
@@ -90,7 +91,7 @@
           <div class="space-y-1.5">
             <div v-for="(prod, idx) in weekly.topProducts.slice(0, 5)" :key="idx" class="flex items-center justify-between text-sm">
               <span class="text-slate-700 truncate mr-2">{{ prod.name }}</span>
-              <span class="font-mono-data text-slate-500 text-xs">{{ prod.sold }} u.</span>
+              <span class="font-mono-data text-slate-500 text-xs whitespace-nowrap">{{ Number(prod.sold).toLocaleString('es-AR', { maximumFractionDigits: 2 }) }} u.</span>
             </div>
           </div>
           <p v-if="!weekly.topProducts.length" class="text-xs text-slate-400">Sin datos</p>
@@ -127,20 +128,21 @@
           </div>
           <div class="flex items-center gap-2">
             <span class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">vs mes anterior</span>
-            <BaseBadge :variant="monthly.change >= 0 ? 'success' : 'danger'" size="sm">
+            <span v-if="monthly.change === null" class="text-xs text-slate-500">sin datos</span>
+            <BaseBadge v-else :variant="monthly.change >= 0 ? 'success' : 'danger'" size="sm">
               <i :class="monthly.change >= 0 ? 'fa-solid fa-arrow-trend-up' : 'fa-solid fa-arrow-trend-down'"></i>
               {{ Math.abs(monthly.change) }}%
             </BaseBadge>
           </div>
         </div>
 
-        <div v-if="monthlyBars.length" class="flex items-end gap-1" style="height: 130px;">
+        <div v-if="monthlyMax > 0" class="flex items-end gap-1" style="height: 130px;">
           <div
             v-for="(item, idx) in monthlyBars" :key="idx"
             class="flex-1 flex flex-col items-center gap-1 min-w-0"
           >
             <span class="text-[10px] font-mono-data text-slate-500 font-medium leading-none text-center">
-              {{ item.ventas > 0 ? formatCurrency(item.ventas) : '' }}
+              {{ item.ventas > 0 ? formatCurrencyShort(item.ventas) : '' }}
             </span>
             <div
               class="w-full bg-brand-500 rounded-t-md transition-all duration-500 ease-out hover:bg-brand-600 cursor-default"
@@ -175,7 +177,7 @@
           <div class="space-y-1.5">
             <div v-for="(prod, idx) in monthly.topProducts.slice(0, 5)" :key="idx" class="flex items-center justify-between text-sm">
               <span class="text-slate-700 truncate mr-2">{{ prod.name }}</span>
-              <span class="font-mono-data text-slate-500 text-xs">{{ prod.sold }} u.</span>
+              <span class="font-mono-data text-slate-500 text-xs whitespace-nowrap">{{ Number(prod.sold).toLocaleString('es-AR', { maximumFractionDigits: 2 }) }} u.</span>
             </div>
           </div>
           <p v-if="!monthly.topProducts.length" class="text-xs text-slate-400">Sin datos</p>
@@ -212,20 +214,21 @@
           </div>
           <div class="flex items-center gap-2">
             <span class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">vs trim. anterior</span>
-            <BaseBadge :variant="quarterly.change >= 0 ? 'success' : 'danger'" size="sm">
+            <span v-if="quarterly.change === null" class="text-xs text-slate-500">sin datos</span>
+            <BaseBadge v-else :variant="quarterly.change >= 0 ? 'success' : 'danger'" size="sm">
               <i :class="quarterly.change >= 0 ? 'fa-solid fa-arrow-trend-up' : 'fa-solid fa-arrow-trend-down'"></i>
               {{ Math.abs(quarterly.change) }}%
             </BaseBadge>
           </div>
         </div>
 
-        <div v-if="quarterlyBars.length" class="flex items-end gap-2" style="height: 130px;">
+        <div v-if="quarterlyMax > 0" class="flex items-end gap-2" style="height: 130px;">
           <div
             v-for="(item, idx) in quarterlyBars" :key="idx"
             class="flex-1 flex flex-col items-center gap-1 min-w-0"
           >
             <span class="text-[10px] font-mono-data text-slate-500 font-medium leading-none text-center">
-              {{ item.ventas > 0 ? formatCurrency(item.ventas) : '' }}
+              {{ item.ventas > 0 ? formatCurrencyShort(item.ventas) : '' }}
             </span>
             <div
               class="w-full bg-brand-500 rounded-t-md transition-all duration-500 ease-out hover:bg-brand-600 cursor-default"
@@ -247,7 +250,7 @@
           <div class="space-y-1.5">
             <div v-for="(prod, idx) in quarterly.topProducts.slice(0, 5)" :key="idx" class="flex items-center justify-between text-sm">
               <span class="text-slate-700 truncate mr-2">{{ prod.name }}</span>
-              <span class="font-mono-data text-slate-500 text-xs">{{ prod.sold }} u.</span>
+              <span class="font-mono-data text-slate-500 text-xs whitespace-nowrap">{{ Number(prod.sold).toLocaleString('es-AR', { maximumFractionDigits: 2 }) }} u.</span>
             </div>
           </div>
           <p v-if="!quarterly.topProducts.length" class="text-xs text-slate-400">Sin datos</p>
@@ -624,7 +627,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import api from '@/services/api'
-import { formatCurrency } from '@/composables/useUtils'
+import { formatCurrency, formatCurrencyShort } from '@/composables/useUtils'
 import { useToastStore } from '@/stores/toasts'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseCard from '@/components/ui/BaseCard.vue'
@@ -735,74 +738,16 @@ async function loadStockPorLote(force = false) {
   }, 300)
 }
 
-// ── Mock / fallback data ──────────────────────────────────────────────
+// ── Datos de los períodos ─────────────────────────────────────────────
 
-const weekly = ref({
-  total: 2456800,
-  change: 4.5,
-  topProducts: [
-    { name: 'Leche entera 1L', sold: 245 },
-    { name: 'Pan francés', sold: 198 },
-    { name: 'Yerba mate 500g', sold: 156 },
-    { name: 'Queso cremoso 1kg', sold: 134 },
-    { name: 'Aceite girasol 1.5L', sold: 112 },
-  ],
-})
-
-const weeklyBars = ref([
-  { dia: 'Lun', ventas: 412000 },
-  { dia: 'Mar', ventas: 389500 },
-  { dia: 'Mié', ventas: 456200 },
-  { dia: 'Jue', ventas: 512800 },
-  { dia: 'Vie', ventas: 528300 },
-  { dia: 'Sáb', ventas: 598000 },
-  { dia: 'Dom', ventas: 0 },
-])
-
-const monthly = ref({
-  total: 9875200,
-  change: -2.3,
-  topProducts: [
-    { name: 'Leche entera 1L', sold: 980 },
-    { name: 'Carne picada común', sold: 845 },
-    { name: 'Pan francés', sold: 790 },
-    { name: 'Yerba mate 500g', sold: 632 },
-    { name: 'Huevos x30', sold: 548 },
-  ],
-})
-
-const monthlyBars = ref([
-  { semana: 'Sem 1', ventas: 2340000 },
-  { semana: 'Sem 2', ventas: 2567800 },
-  { semana: 'Sem 3', ventas: 2456800 },
-  { semana: 'Sem 4', ventas: 3154600 },
-])
-
-const monthlyCategories = ref([
-  { categoria: 'Lácteos', total: 2340000 },
-  { categoria: 'Panadería', total: 1890000 },
-  { categoria: 'Carnes', total: 3120000 },
-  { categoria: 'Almacén', total: 1560000 },
-  { categoria: 'Bebidas', total: 965200 },
-])
-
-const quarterly = ref({
-  total: 29876500,
-  change: 8.2,
-  topProducts: [
-    { name: 'Leche entera 1L', sold: 2980 },
-    { name: 'Carne picada común', sold: 2540 },
-    { name: 'Pan francés', sold: 2310 },
-    { name: 'Yerba mate 500g', sold: 1890 },
-    { name: 'Aceite girasol 1.5L', sold: 1720 },
-  ],
-})
-
-const quarterlyBars = ref([
-  { mes: 'Abr', ventas: 9875200 },
-  { mes: 'May', ventas: 10234500 },
-  { mes: 'Jun', ventas: 12046800 },
-])
+const periodoVacio = () => ({ total: null, change: null, topProducts: [] })
+const weekly = ref(periodoVacio())
+const weeklyBars = ref([])
+const monthly = ref(periodoVacio())
+const monthlyBars = ref([])
+const monthlyCategories = ref([])
+const quarterly = ref(periodoVacio())
+const quarterlyBars = ref([])
 
 // ── Computed: max value per dataset for bar scaling ───────────────────
 
@@ -865,73 +810,59 @@ async function syncAll() {
 async function syncWeekly(silent = false) {
   syncingWeekly.value = true
   try {
-    const w = await api.get('/api/dashboard/semanal')
-    if (w) {
-      weekly.value = {
-        total: w.ventas_actual ?? weekly.value.total,
-        change: w.diff_ventas_pct ?? weekly.value.change,
-        topProducts: mapTopProducts(w.top_productos_semana || w.top_productos).length
-          ? mapTopProducts(w.top_productos_semana || w.top_productos)
-          : weekly.value.topProducts,
-      }
-      if (w.dias && w.dias.length) {
-        weeklyBars.value = w.dias.map(d => ({ dia: d.dia, ventas: d.ventas }))
-      }
+    const d = await api.get('/api/dashboard/semanal')
+    weekly.value = {
+      total: d.ventas_actual,
+      change: d.diff_ventas_pct,
+      topProducts: mapTopProducts(d.top_productos_semana),
     }
-    if (!silent) toast.success('Reporte semanal actualizado')
-  } catch {
-    if (!silent) toast.error('Error al cargar reporte semanal')
+    weeklyBars.value = d.dias
+    if (silent !== true) toast.success('Reporte semanal actualizado')
+  } catch (e) {
+    if (silent === true) throw e
+    toast.error('Error al cargar reporte semanal')
+  } finally {
+    syncingWeekly.value = false
   }
-  syncingWeekly.value = false
 }
 
 async function syncMonthly(silent = false) {
   syncingMonthly.value = true
   try {
-    const m = await api.get('/api/dashboard/mensual')
-    if (m) {
-      monthly.value = {
-        total: m.ventas_actual ?? monthly.value.total,
-        change: m.diff_ventas_pct ?? monthly.value.change,
-        topProducts: mapTopProducts(m.top_productos).length
-          ? mapTopProducts(m.top_productos)
-          : monthly.value.topProducts,
-      }
-      if (m.semanas && m.semanas.length) {
-        monthlyBars.value = m.semanas.map(s => ({ semana: s.semana, ventas: s.ventas }))
-      }
-      if (m.por_categoria && m.por_categoria.length) {
-        monthlyCategories.value = m.por_categoria
-      }
+    const d = await api.get('/api/dashboard/mensual')
+    monthly.value = {
+      total: d.ventas_actual,
+      change: d.diff_ventas_pct,
+      topProducts: mapTopProducts(d.top_productos),
     }
-    if (!silent) toast.success('Reporte mensual actualizado')
-  } catch {
-    if (!silent) toast.error('Error al cargar reporte mensual')
+    monthlyBars.value = d.semanas.map(s => ({ ...s, semana: `Sem ${s.semana}` }))
+    monthlyCategories.value = d.por_categoria
+    if (silent !== true) toast.success('Reporte mensual actualizado')
+  } catch (e) {
+    if (silent === true) throw e
+    toast.error('Error al cargar reporte mensual')
+  } finally {
+    syncingMonthly.value = false
   }
-  syncingMonthly.value = false
 }
 
 async function syncQuarterly(silent = false) {
   syncingQuarterly.value = true
   try {
-    const q = await api.get('/api/dashboard/trimestral')
-    if (q) {
-      quarterly.value = {
-        total: q.ventas_actual ?? quarterly.value.total,
-        change: q.diff_ventas_pct ?? quarterly.value.change,
-        topProducts: mapTopProducts(q.top_productos).length
-          ? mapTopProducts(q.top_productos)
-          : quarterly.value.topProducts,
-      }
-      if (q.meses && q.meses.length) {
-        quarterlyBars.value = q.meses.map(m => ({ mes: m.mes, ventas: m.ventas }))
-      }
+    const d = await api.get('/api/dashboard/trimestral')
+    quarterly.value = {
+      total: d.ventas_actual,
+      change: d.diff_ventas_pct,
+      topProducts: mapTopProducts(d.top_productos),
     }
-    if (!silent) toast.success('Reporte trimestral actualizado')
-  } catch {
-    if (!silent) toast.error('Error al cargar reporte trimestral')
+    quarterlyBars.value = d.meses
+    if (silent !== true) toast.success('Reporte trimestral actualizado')
+  } catch (e) {
+    if (silent === true) throw e
+    toast.error('Error al cargar reporte trimestral')
+  } finally {
+    syncingQuarterly.value = false
   }
-  syncingQuarterly.value = false
 }
 
 onMounted(() => { syncAll(); loadStockPorLote(); loadVendidoPorPeso(); loadRecargas() })

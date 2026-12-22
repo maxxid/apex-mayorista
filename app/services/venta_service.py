@@ -11,6 +11,7 @@ Reglas de negocio:
 
 from typing import Optional, List, Tuple
 from datetime import datetime, timezone
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 from app.models.venta import Venta, VentaItem, VentaItemLote
 from app.models.movimiento_stock import MovimientoStock
@@ -18,6 +19,30 @@ from app.models.producto import Producto
 from app.models.cliente import Cliente
 from app.models.movimiento_caja import MovimientoCaja
 from app.services import caja_service, oferta_service, lote_service, recarga_service
+
+
+def unidades_base():
+    """Expresión SQL: unidades vendidas de un VentaItem.
+
+    Un ítem por bulto guarda `cantidad` en bultos y `precio_costo` por unidad,
+    así que para sumar cantidades o costos hay que convertirlo.
+    """
+    por_bulto = (
+        select(Producto.unidades_por_bulto)
+        .where(Producto.id == VentaItem.producto_id)
+        .correlate(VentaItem)
+        .scalar_subquery()
+    )
+    return VentaItem.cantidad * case(
+        (VentaItem.unidad_pedido == "bulto",
+         func.coalesce(VentaItem.unidades_por_bulto, por_bulto, 1)),
+        else_=1,
+    )
+
+
+def costo_vendido():
+    """Expresión SQL: costo total de un VentaItem."""
+    return unidades_base() * func.coalesce(VentaItem.precio_costo, 0)
 
 
 def generar_numero(db: Session, prefijo: str = "V") -> str:

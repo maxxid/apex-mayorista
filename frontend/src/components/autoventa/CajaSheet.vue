@@ -104,11 +104,15 @@ async function cerrarRuta() {
           </div>
 
           <div class="p-4 pt-0 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+            <p v-if="!store.online || store.ventasPendientes" class="text-[10px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1.5 mb-2 text-center">
+              No se puede cerrar la ruta:
+              {{ !store.online ? 'sin conexión' : `${store.ventasPendientes} venta(s) sin sincronizar` }}.
+            </p>
             <button
               type="button"
               class="w-full py-3.5 rounded-2xl text-sm font-bold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-red-500/50"
               :class="armado ? 'bg-red-600 text-white' : 'bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-300 border border-red-200 dark:border-red-800 hover:bg-red-100 dark:hover:bg-red-900/50'"
-              :disabled="!abierta"
+              :disabled="!abierta || !store.online || store.ventasPendientes > 0"
               @click="cerrarRuta"
             >
               <i class="fa-solid fa-lock mr-1.5"></i>

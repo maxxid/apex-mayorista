@@ -149,47 +149,50 @@ No leas el documento completo. Si una tarea toca un módulo, lee solo su secció
 
 ## 3. Dashboard
 
-**Ruta:** `/dashboard` — **Componente:** `DashboardView.vue` — **Roles:** todos
+**Ruta:** `/dashboard` — **Componente:** `DashboardView.vue` + `components/dashboard/` (`DashKpi`, `TendenciaChart`, `BarrasRanking`) — **Roles:** todos, con alcance según el rol
 
 ### Encabezado
 
 | Elemento | Acción |
 |----------|--------|
-| **Título "Dashboard"** | — |
-| **Toggle "Vista simple/completa"** | `simple = !simple` — cambia cantidad de KPIs visibles (solo admin/encargado) |
-| **Botón "Sincronizar"** | `load()` — recarga todos los datos del dashboard |
+| **Selector de período** | Hoy / 7 días / 30 días / Este mes. Se recuerda en el dispositivo |
+| **Botón actualizar** | Recarga. Además se refresca solo cada 60 s con la pantalla visible |
+| **Para resolver** | Alertas ordenadas por gravedad (3 primeras + "Ver más"): faltantes para pedidos confirmados, cajas de ruta sin rendir, crédito excedido, pedidos colgados, sin precio, nuevos, reprogramados y lotes. Llevan a su pantalla si el rol tiene acceso |
 
-### KPIs — Vista Completa (6 cards)
+### Indicadores
 
-| KPI | Descripción |
+| Indicador | Cálculo |
 |-----|-------------|
-| **Ventas Hoy** | Total vendido hoy ($) |
-| **Efectivo Hoy** | Total cobrado en efectivo ($) |
-| **Transferencia** | Total cobrado por transferencia ($) |
-| **Stock Crítico** | Cantidad de productos con stock <= stock_minimo |
-| **Ventas Mes** | Total del mes actual (solo en modo simple: 4 cards) |
-| **Ticket Promedio** | Promedio por ticket (solo en modo simple: 4 cards) |
-| **Recargas Hoy** | Solo aparece si hubo recargas: monto cargado hoy ($) + cantidad y ganancia del adicional. Viene de `recargas_hoy` en `GET /api/dashboard/resumen` |
-| **Stock Total** | Unidades en stock (solo en modo simple) |
-| **Tendencia** | Variación vs período anterior (solo en modo simple) |
+| **Facturado** | Ventas confirmadas del período |
+| **Ganancia bruta** | Facturado − costo, con bultos convertidos a unidades. Avisa si hubo ventas sin costo. Solo admin y encargado |
+| **Pedidos tomados** | Pedidos del período, sin borradores ni anulados |
+| **Compradores** | Clientes distintos que compraron |
+| **Efectividad** | Visitas con compra / visitas |
+| **Por cobrar hoy** | Suma de saldos de cuenta corriente, sin importar el período |
 
-### Gráficos
+La variación compara contra el período anterior **con el mismo tiempo transcurrido** (hoy a las 11 contra ayer hasta las 11).
 
-| Sección | Tipo | Descripción |
-|---------|------|-------------|
-| **Ventas — Últimos 7 Días** | Barras | 7 barras con tooltip al hover |
-| **Picos por Hora (Hoy)** | Barras | Horas 8-20 con badge "24hs" |
+### Bloques
 
-### Listas
+| Bloque | Contenido |
+|---------|------|
+| **Lo que se vende y lo que se entrega** | Líneas por día: pedidos tomados y facturado, con detalle al tocar y vista de tabla |
+| **Pedidos en curso** | Monto pendiente de entregar por estado |
+| **Rutas abiertas** | Avance de paradas, cobrado y días sin rendir. Incluye clientes con visita fijada para hoy |
+| **Qué reponer** | Faltante contra lo comprometido y stock que se agota en 7 días al ritmo de los últimos 30 |
+| **Venta por zona / Preventistas / Productos / Por qué no compraron** | Rankings del período |
+| **Quién te debe más / Clientes para recuperar** | Saldos y uso del límite; clientes sin comprar hace más de 30 días |
 
-| Sección | Descripción |
-|---------|-------------|
-| **Top Productos del Mes** | Lista numerada rankeada por cantidad vendida |
-| **Alertas de Stock** | Dos sub-secciones: críticos + sin stock |
+### Alcance por rol
+
+- **Preventista:** solo sus pedidos, ventas, visitas y rutas; sin márgenes, cuentas ni comparación entre preventistas.
+- **Repartidor:** solo sus rutas y sus entregas.
+- **Cajero y administrativo:** cuentas a cobrar, sin márgenes.
 
 ### API
-- `GET /api/dashboard/resumen` → KPIs, márgenes, tendencia semanal, ventas diarias, picos por hora, top productos, stock crítico
-- Fallback a `mockData` si la API falla
+- `GET /api/dashboard/mayorista?periodo=hoy|7dias|30dias|mes` → todo el tablero (`dashboard_mayorista_service.py`)
+- `GET /api/dashboard/alertas-lotes` → lotes vencidos y por vencer
+- Si la API falla se avisa y se conservan los últimos datos con su hora; no hay datos de ejemplo.
 
 ---
 

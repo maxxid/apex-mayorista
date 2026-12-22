@@ -388,15 +388,16 @@ def _h_caja(db: Session) -> str:
 
 def _h_top(db: Session) -> str:
     from sqlalchemy import func
+    from app.services import venta_service
     inicio_mes = _inicio_dia_utc(datetime.now(TZ_AR).replace(day=1).date())
     filas = (
         db.query(VentaItem.producto_id,
-                 func.sum(VentaItem.cantidad),
+                 func.sum(venta_service.unidades_base()),
                  func.sum(VentaItem.subtotal))
         .join(Venta, Venta.id == VentaItem.venta_id)
         .filter(Venta.estado == "confirmada", Venta.fecha >= inicio_mes)
         .group_by(VentaItem.producto_id)
-        .order_by(func.sum(VentaItem.cantidad).desc())
+        .order_by(func.sum(venta_service.unidades_base()).desc())
         .limit(5)
         .all()
     )

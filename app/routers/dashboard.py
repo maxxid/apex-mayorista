@@ -14,8 +14,10 @@ from app.models.movimiento_caja import MovimientoCaja
 from app.schemas.common import RespuestaData
 from app.auth.dependencies import get_current_user
 from app.models.usuario import Usuario
+from app.services import dashboard_mayorista_service
 from app.services import recarga_service
 from app.services import stock_service
+from app.services import venta_service
 
 router = APIRouter(prefix="/api/dashboard", tags=["Dashboard"])
 
@@ -90,7 +92,7 @@ def _costo_ventas(db, desde, hasta=None):
     la ventana abierta: sin tope, el costo arrastra ventas de cualquier fecha
     futura. Las ventanas nuevas siempre lo pasan.
     """
-    q = db.query(func.coalesce(func.sum(VentaItem.cantidad * func.coalesce(VentaItem.precio_costo, 0)), 0)).join(
+    q = db.query(func.coalesce(func.sum(venta_service.costo_vendido()), 0)).join(
         Venta, VentaItem.venta_id == Venta.id
     ).filter(Venta.estado == "confirmada", Venta.fecha >= desde)
     if hasta is not None:
@@ -329,6 +331,19 @@ def _comparativa_vs_anterior(db, desde, hasta):
     }
 
 
+@router.get("/mayorista", response_model=RespuestaData)
+def resumen_mayorista(
+    periodo: str = Query("7dias", description="hoy | 7dias | 30dias | mes"),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_current_user),
+):
+    """Tablero mayorista. El alcance (global o propio) y los márgenes dependen del rol."""
+    try:
+        return RespuestaData(data=dashboard_mayorista_service.resumen(db, user, periodo, ahora=HOY()))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @router.get("/stock-por-velocidad", response_model=RespuestaData)
 def stock_por_velocidad(
     dias: int = Query(30, ge=7, le=180, description="Ventana para estimar el ritmo de venta"),
@@ -355,7 +370,7 @@ def stock_por_velocidad(
 
     # Ritmo por producto, en la misma consulta: cantidad vendida en la ventana.
     vendidos = dict(
-        db.query(VentaItem.producto_id, func.coalesce(func.sum(VentaItem.cantidad), 0))
+        db.query(VentaItem.producto_id, func.coalesce(func.sum(venta_service.unidades_base()), 0))
         .join(Venta, VentaItem.venta_id == Venta.id)
         .filter(Venta.estado == "confirmada", Venta.fecha >= desde, Venta.fecha < hasta)
         .group_by(VentaItem.producto_id)
@@ -576,10 +591,10 @@ def resumen(db: Session = Depends(get_db), user: Usuario = Depends(get_current_u
 
     # Top productos del mes
     top_items = db.query(
-        VentaItem.producto_id, func.sum(VentaItem.cantidad).label("qty"), func.sum(VentaItem.subtotal).label("total")
+        VentaItem.producto_id, func.sum(venta_service.unidades_base()).label("qty"), func.sum(VentaItem.subtotal).label("total")
     ).join(Venta).filter(
         Venta.estado == "confirmada", Venta.fecha >= inicio_mes
-    ).group_by(VentaItem.producto_id).order_by(func.sum(VentaItem.cantidad).desc()).limit(5).all()
+    ).group_by(VentaItem.producto_id).order_by(func.sum(venta_service.unidades_base()).desc()).limit(5).all()
     top_productos = []
     for t in top_items:
         prod = db.query(Producto).filter(Producto.id == t.producto_id).first()
@@ -661,8 +676,8 @@ def por_categoria(
     filas = db.query(
         Producto.categoria_id,
         func.coalesce(func.sum(VentaItem.subtotal), 0).label("importe"),
-        func.coalesce(func.sum(VentaItem.cantidad), 0).label("cantidad"),
-        func.coalesce(func.sum(VentaItem.cantidad * func.coalesce(VentaItem.precio_costo, 0)), 0).label("costo"),
+        func.coalesce(func.sum(venta_service.unidades_base()), 0).label("cantidad"),
+        func.coalesce(func.sum(venta_service.costo_vendido()), 0).label("costo"),
         func.count(VentaItem.id).label("items"),
         func.count(VentaItem.precio_costo).label("items_con_costo"),
     ).join(
@@ -849,8 +864,8 @@ def productos_por_categoria(
     q = db.query(
         VentaItem.producto_id,
         func.coalesce(func.sum(VentaItem.subtotal), 0).label("importe"),
-        func.coalesce(func.sum(VentaItem.cantidad), 0).label("cantidad"),
-        func.coalesce(func.sum(VentaItem.cantidad * func.coalesce(VentaItem.precio_costo, 0)), 0).label("costo"),
+        func.coalesce(func.sum(venta_service.unidades_base()), 0).label("cantidad"),
+        func.coalesce(func.sum(venta_service.costo_vendido()), 0).label("costo"),
         func.count(VentaItem.id).label("items"),
         func.count(VentaItem.precio_costo).label("items_con_costo"),
     ).join(
@@ -920,7 +935,7 @@ def semanal(db: Session = Depends(get_db), user: Usuario = Depends(get_current_u
         ).scalar() or 0
 
     def _costo_periodo(desde):
-        return db.query(func.coalesce(func.sum(VentaItem.cantidad * func.coalesce(VentaItem.precio_costo, 0)), 0)).join(
+        return db.query(func.coalesce(func.sum(venta_service.costo_vendido()), 0)).join(
             Venta, VentaItem.venta_id == Venta.id
         ).filter(Venta.estado == "confirmada", Venta.fecha >= desde, Venta.fecha < desde + timedelta(days=7)).scalar() or 0
 
@@ -947,7 +962,7 @@ def semanal(db: Session = Depends(get_db), user: Usuario = Depends(get_current_u
         dia_sig = dia + timedelta(days=1)
         total = db.query(func.coalesce(func.sum(Venta.total), 0)).filter(
             Venta.estado == "confirmada", Venta.fecha >= dia, Venta.fecha < dia_sig).scalar() or 0
-        costo = db.query(func.coalesce(func.sum(VentaItem.cantidad * func.coalesce(VentaItem.precio_costo, 0)), 0)).join(
+        costo = db.query(func.coalesce(func.sum(venta_service.costo_vendido()), 0)).join(
             Venta, VentaItem.venta_id == Venta.id
         ).filter(Venta.estado == "confirmada", Venta.fecha >= dia, Venta.fecha < dia_sig).scalar() or 0
         dias_data.append({
@@ -957,27 +972,24 @@ def semanal(db: Session = Depends(get_db), user: Usuario = Depends(get_current_u
 
     # Top 10 productos de la semana
     top = db.query(
-        VentaItem.producto_id, func.sum(VentaItem.cantidad).label("qty"), func.sum(VentaItem.subtotal).label("total")
+        VentaItem.producto_id, func.sum(venta_service.unidades_base()).label("qty"), func.sum(VentaItem.subtotal).label("total")
     ).join(Venta).filter(
         Venta.estado == "confirmada", Venta.fecha >= inicio_actual
-    ).group_by(VentaItem.producto_id).order_by(func.sum(VentaItem.cantidad).desc()).limit(10).all()
+    ).group_by(VentaItem.producto_id).order_by(func.sum(venta_service.unidades_base()).desc()).limit(10).all()
     top_lista = []
     for t in top:
         prod = db.query(Producto).filter(Producto.id == t.producto_id).first()
         top_lista.append({"id": t.producto_id, "nombre": prod.nombre if prod else "?",
                           "cantidad": float(t.qty), "total": float(t.total)})
 
-    def _pct_diff(actual, anterior):
-        return round(((actual - anterior) / max(anterior, 1)) * 100, 1)
-
     return RespuestaData(data={
         "ventas_actual": float(ventas_actual), "ventas_anterior": float(ventas_anterior),
         "costo_actual": float(costo_actual), "costo_anterior": float(costo_anterior),
         "margen_actual": float(margen_actual), "margen_anterior": float(margen_anterior),
         "tickets_actual": tickets_actual, "tickets_anterior": tickets_anterior,
-        "diff_ventas_pct": _pct_diff(ventas_actual, ventas_anterior),
-        "diff_margen_pct": _pct_diff(margen_actual, margen_anterior),
-        "diff_tickets_pct": _pct_diff(tickets_actual, tickets_anterior),
+        "diff_ventas_pct": _var_pct(ventas_actual, ventas_anterior),
+        "diff_margen_pct": _var_pct(margen_actual, margen_anterior),
+        "diff_tickets_pct": _var_pct(tickets_actual, tickets_anterior),
         "dias": dias_data,
         "top_productos_semana": top_lista,
     })
@@ -1052,7 +1064,7 @@ def mensual(db: Session = Depends(get_db), user: Usuario = Depends(get_current_u
 
     def _costo_mes(desde):
         hasta = (desde.replace(day=28) + timedelta(days=4)).replace(day=1)
-        return db.query(func.coalesce(func.sum(VentaItem.cantidad * func.coalesce(VentaItem.precio_costo, 0)), 0)).join(
+        return db.query(func.coalesce(func.sum(venta_service.costo_vendido()), 0)).join(
             Venta, VentaItem.venta_id == Venta.id
         ).filter(Venta.estado == "confirmada", Venta.fecha >= desde, Venta.fecha < hasta).scalar() or 0
 
@@ -1083,10 +1095,10 @@ def mensual(db: Session = Depends(get_db), user: Usuario = Depends(get_current_u
 
     # Top 10 productos del mes
     top = db.query(
-        VentaItem.producto_id, func.sum(VentaItem.cantidad).label("qty"), func.sum(VentaItem.subtotal).label("total")
+        VentaItem.producto_id, func.sum(venta_service.unidades_base()).label("qty"), func.sum(VentaItem.subtotal).label("total")
     ).join(Venta).filter(
         Venta.estado == "confirmada", Venta.fecha >= inicio_actual
-    ).group_by(VentaItem.producto_id).order_by(func.sum(VentaItem.cantidad).desc()).limit(10).all()
+    ).group_by(VentaItem.producto_id).order_by(func.sum(venta_service.unidades_base()).desc()).limit(10).all()
     top_lista = [{"id": t.producto_id, "nombre": (db.query(Producto.nombre).filter(Producto.id == t.producto_id).scalar() or "?"),
                   "cantidad": float(t.qty), "total": float(t.total)} for t in top]
 
@@ -1100,9 +1112,6 @@ def mensual(db: Session = Depends(get_db), user: Usuario = Depends(get_current_u
     ).group_by(Categoria.nombre).order_by(func.sum(VentaItem.subtotal).desc()).all()
     cats_lista = [{"categoria": c[0], "total": float(c[1])} for c in cats if c[1] > 0]
 
-    def _pct(actual, anterior):
-        return round(((actual - anterior) / max(anterior, 1)) * 100, 1)
-
     return RespuestaData(data={
         "ventas_actual": float(ventas_actual), "ventas_anterior": float(ventas_anterior),
         "costo_actual": float(costo_actual), "costo_anterior": float(costo_anterior),
@@ -1110,8 +1119,8 @@ def mensual(db: Session = Depends(get_db), user: Usuario = Depends(get_current_u
         "margen_anterior": float(ventas_anterior - costo_anterior),
         "tickets_actual": tickets_actual, "tickets_anterior": tickets_anterior,
         "ticket_promedio": round(ventas_actual / max(tickets_actual, 1), 2),
-        "diff_ventas_pct": _pct(ventas_actual, ventas_anterior),
-        "diff_margen_pct": _pct(ventas_actual - costo_actual, ventas_anterior - costo_anterior),
+        "diff_ventas_pct": _var_pct(ventas_actual, ventas_anterior),
+        "diff_margen_pct": _var_pct(ventas_actual - costo_actual, ventas_anterior - costo_anterior),
         "semanas": semanas,
         "top_productos": top_lista,
         "por_categoria": cats_lista,
@@ -1122,28 +1131,20 @@ def mensual(db: Session = Depends(get_db), user: Usuario = Depends(get_current_u
 def trimestral(db: Session = Depends(get_db), user: Usuario = Depends(get_current_user)):
     """Reporte trimestral con comparación vs trimestre anterior."""
     local = _local(None)
-    trim_actual = ((local.month - 1) // 3) * 3 + 1
-    inicio_actual = _a_utc(local.replace(month=trim_actual, day=1, hour=0, minute=0, second=0, microsecond=0))
-    trim_anterior = trim_actual - 3
-    if trim_anterior < 1:
-        trim_anterior += 12
-    anio_anterior = local.year if trim_anterior > trim_actual else local.year - 1
-    inicio_anterior = _a_utc(
-        datetime(anio_anterior, trim_anterior, 1, tzinfo=TZ_AR)
+    inicio_local = local.replace(
+        month=(local.month - 1) // 3 * 3 + 1, day=1, hour=0, minute=0, second=0, microsecond=0
     )
+    inicio_actual = _a_utc(inicio_local)
+    inicio_anterior = _a_utc(_add_meses(inicio_local, -3))
 
     def _ventas_trim(desde):
-        hasta = (desde.replace(day=28) + timedelta(days=100)).replace(day=1)
-        if hasta.month - desde.month < 3:
-            hasta = (desde + timedelta(days=92)).replace(day=1)
+        hasta = _add_meses(desde, 3)
         return db.query(func.coalesce(func.sum(Venta.total), 0)).filter(
             Venta.estado == "confirmada", Venta.fecha >= desde, Venta.fecha < hasta
         ).scalar() or 0
 
     def _tickets_trim(desde):
-        hasta = (desde.replace(day=28) + timedelta(days=100)).replace(day=1)
-        if hasta.month - desde.month < 3:
-            hasta = (desde + timedelta(days=92)).replace(day=1)
+        hasta = _add_meses(desde, 3)
         return db.query(func.count(Venta.id)).filter(
             Venta.estado == "confirmada", Venta.fecha >= desde, Venta.fecha < hasta
         ).scalar() or 0
@@ -1162,7 +1163,7 @@ def trimestral(db: Session = Depends(get_db), user: Usuario = Depends(get_curren
         total = db.query(func.coalesce(func.sum(Venta.total), 0)).filter(
             Venta.estado == "confirmada", Venta.fecha >= desde, Venta.fecha < hasta
         ).scalar() or 0
-        costo = db.query(func.coalesce(func.sum(VentaItem.cantidad * func.coalesce(VentaItem.precio_costo, 0)), 0)).join(
+        costo = db.query(func.coalesce(func.sum(venta_service.costo_vendido()), 0)).join(
             Venta, VentaItem.venta_id == Venta.id
         ).filter(Venta.estado == "confirmada", Venta.fecha >= desde, Venta.fecha < hasta).scalar() or 0
         meses_data.append({
@@ -1172,21 +1173,18 @@ def trimestral(db: Session = Depends(get_db), user: Usuario = Depends(get_curren
 
     # Top 10 productos del trimestre
     top = db.query(
-        VentaItem.producto_id, func.sum(VentaItem.cantidad).label("qty"), func.sum(VentaItem.subtotal).label("total")
+        VentaItem.producto_id, func.sum(venta_service.unidades_base()).label("qty"), func.sum(VentaItem.subtotal).label("total")
     ).join(Venta).filter(
         Venta.estado == "confirmada", Venta.fecha >= inicio_actual
-    ).group_by(VentaItem.producto_id).order_by(func.sum(VentaItem.cantidad).desc()).limit(10).all()
+    ).group_by(VentaItem.producto_id).order_by(func.sum(venta_service.unidades_base()).desc()).limit(10).all()
     top_lista = [{"id": t.producto_id, "nombre": (db.query(Producto.nombre).filter(Producto.id == t.producto_id).scalar() or "?"),
                   "cantidad": float(t.qty), "total": float(t.total)} for t in top]
-
-    def _pct(actual, anterior):
-        return round(((actual - anterior) / max(anterior, 1)) * 100, 1)
 
     return RespuestaData(data={
         "ventas_actual": float(ventas_actual), "ventas_anterior": float(ventas_anterior),
         "tickets_actual": tickets_actual, "tickets_anterior": tickets_anterior,
-        "diff_ventas_pct": _pct(ventas_actual, ventas_anterior),
-        "diff_tickets_pct": _pct(tickets_actual, tickets_anterior),
+        "diff_ventas_pct": _var_pct(ventas_actual, ventas_anterior),
+        "diff_tickets_pct": _var_pct(tickets_actual, tickets_anterior),
         "meses": meses_data,
         "top_productos": top_lista,
     })

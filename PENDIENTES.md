@@ -111,6 +111,22 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Reportes: bultos, trimestre anterior y datos de ejemplo — 22/12/2026
+
+- **Bultos:** `semanal`, `mensual`, `trimestral`, `resumen`, `por-categoria`, `stock-por-velocidad` y el top de Telegram contaban un bulto como una unidad: rankings mal ordenados y costo subestimado. La pantalla Reportes mostraba mal las unidades; la ganancia mal calculada viajaba en la API pero no se muestra ahí.
+- **Trimestre anterior:** se comparaba contra el trimestre de otro año, y algunos trimestres abarcaban 4 meses. Ahora usa `_add_meses`.
+- **Sin base previa** la variación es `None` ("sin datos") en vez de un porcentaje gigante.
+- **Pantalla:** se quitaron las cifras y productos de ejemplo que aparecían si no había ventas o fallaba la API; "Datos sincronizados" ya no sale si algo falló.
+- **Tests:** `tests/test_reportes_bultos.py`.
+
+### Dashboard mayorista — 22/12/2026
+
+- **Pedido del dueño:** el Dashboard seguía siendo el del comercio minorista (picos por hora, recargas, efectivo/transferencia). Se rehízo sobre el ciclo preventa → reparto → cobranza. Detalle de pantalla en `MAESTRO.md` §3.
+- **Backend:** `GET /api/dashboard/mayorista` y `app/services/dashboard_mayorista_service.py`. Los endpoints anteriores se conservan (los usan otras vistas).
+- **Bultos:** cantidades y costos se convierten con `venta_service.unidades_base()` / `costo_vendido()`, regla única también para los endpoints viejos.
+- **Frontend:** gráficos SVG propios sin dependencias nuevas, transiciones que respetan `prefers-reduced-motion`, y sin `mockData`: si la API falla se avisa en vez de mostrar cifras inventadas.
+- **Verificación:** `tests/test_dashboard_mayorista.py`; suite completa solo con las 3 fallas preexistentes; prueba en navegador con base sembrada aparte en 360/390/1366 px, claro y oscuro, como admin, preventista y repartidor.
+
 ### Arquitectura Pipeline ↔ Repartos ↔ Hoja de Ruta: puente de Preparados y reglas de estado — 22/12/2026
 
 - **Flujo completo:** Nuevos (`BORRADOR`) → Confirmado (`CONFIRMADO`, compromete ATP) → **PDF pedidos** (marca `remito_impreso` y pasa a `PREPARADO`) → **Repartos** arma la hoja de ruta de la zona (`PLANIFICADO → EN_PREPARACION → CARGADO → EN_RUTA`; al pasar a `EN_RUTA` se abre la caja del reparto y los pedidos pasan a `EN_RUTA`) → **Hoja de Ruta** entrega por parada (genera Venta, descuenta stock FEFO, cobra en caja del reparto, boleta/remito) y deja el pedido `ENTREGADO` / `REPROGRAMADO` / `RECHAZADO`; al cerrar el reparto se rinde la caja. Los reprogramados vuelven a estar disponibles para otro reparto.
