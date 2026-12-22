@@ -112,7 +112,18 @@
               <input v-model="seleccionPendientes" type="checkbox" :value="p.id" class="rounded border-slate-300" />
               <span class="min-w-0 flex-1">
                 <span class="block text-sm text-slate-800 dark:text-slate-100 truncate">{{ p.cliente_nombre }}</span>
-                <span class="block text-[11px] text-slate-400 truncate">{{ p.numero }} · {{ p.direccion || 'Sin dirección' }}</span>
+                <span class="flex items-center gap-1.5 text-[11px] text-slate-400 min-w-0">
+                  <span class="shrink-0">{{ p.numero }}</span>
+                  <span
+                    class="shrink-0 text-[9px] font-bold px-1 py-0.5 rounded"
+                    :class="p.estado === 'PREPARADO'
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                      : p.estado === 'REPROGRAMADO'
+                        ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+                        : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'"
+                  >{{ p.estado }}</span>
+                  <span class="truncate">· {{ p.direccion || 'Sin dirección' }}</span>
+                </span>
               </span>
               <span class="text-xs font-mono-data text-slate-600 dark:text-slate-300">{{ fc(p.total) }}</span>
             </label>

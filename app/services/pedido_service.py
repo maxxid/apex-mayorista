@@ -415,9 +415,24 @@ def confirmar(db: Session, pedido: Pedido, lat=None, lng=None) -> Tuple[Pedido, 
     return pedido, warnings
 
 
+def _validar_sin_reparto_activo(db: Session, pedido: Pedido, accion: str) -> None:
+    """Un pedido en un reparto activo se maneja desde Repartos, no desde Pipeline."""
+    from app.services import reparto_service
+
+    parada = reparto_service.reparto_activo_de_pedido(db, pedido.id)
+    if parada is None:
+        return
+    estado_reparto = parada.reparto.estado if parada.reparto else "activo"
+    raise ValueError(
+        f"El pedido {pedido.numero} está en el reparto #{parada.reparto_id} "
+        f"({estado_reparto}). Quitalo desde Repartos antes de {accion}."
+    )
+
+
 def anular(db: Session, pedido: Pedido, motivo: Optional[str] = None) -> Pedido:
     if pedido.estado == "ANULADO":
         return pedido
+    _validar_sin_reparto_activo(db, pedido, "anularlo")
     validar_transicion(pedido.estado, "ANULADO")
     pedido.estado = "ANULADO"
     if motivo:
@@ -458,7 +473,9 @@ def mover_en_pipeline(
     - BORRADOR → CONFIRMADO usa `confirmar` (valida ítems, ATP/crédito y crea
       la visita; los warnings se devuelven pero no bloquean).
     - A ANULADO usa `anular` (libera el comprometido ATP).
-    - CONFIRMADO ↔ PREPARADO solo cambia el estado; ambos reservan ATP.
+    - CONFIRMADO → PREPARADO solo cambia el estado; ambos reservan ATP.
+    - Si el pedido está en un reparto activo no se puede anular ni bajar de
+      Preparado a Confirmado: primero se quita desde Repartos.
     - El resto se gestiona desde Repartos/Hoja de Ruta.
     """
     nuevo = (nuevo or "").strip().upper()
@@ -473,6 +490,8 @@ def mover_en_pipeline(
         return confirmar(db, pedido)
     if nuevo == "ANULADO":
         return anular(db, pedido, motivo), []
+    if actual == "PREPARADO" and nuevo == "CONFIRMADO":
+        _validar_sin_reparto_activo(db, pedido, "volver a confirmado")
     pedido.estado = nuevo
     db.commit()
     db.refresh(pedido)

@@ -8,6 +8,7 @@ de estado y se calcula el consolidado de carga.
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from app.models.cliente import Cliente
@@ -49,6 +50,20 @@ def _pedidos_en_repartos_activos(db: Session, pedido_ids=None) -> set:
     if pedido_ids:
         query = query.filter(RepartoPedido.pedido_id.in_(pedido_ids))
     return {row[0] for row in query.all()}
+
+
+def reparto_activo_de_pedido(db: Session, pedido_id: int) -> Optional[RepartoPedido]:
+    """Parada pendiente del pedido en un reparto activo (si la hay)."""
+    return (
+        db.query(RepartoPedido)
+        .join(Reparto, Reparto.id == RepartoPedido.reparto_id)
+        .filter(
+            RepartoPedido.pedido_id == pedido_id,
+            Reparto.estado.in_(ESTADOS_ACTIVOS),
+            RepartoPedido.estado_entrega == "PENDIENTE",
+        )
+        .first()
+    )
 
 
 def crear(
@@ -139,21 +154,38 @@ def reordenar(db: Session, reparto: Reparto, orden_dict: Dict[int, int]) -> List
 def pedidos_pendientes_para_zona(
     db: Session, fecha, zona_id: int
 ) -> List[Pedido]:
-    """Pedidos confirmados de clientes de la zona con visita ese día, sin reparto."""
+    """Pedidos de la zona listos para cargar en un reparto, sin reparto activo.
+
+    - ``PREPARADO`` (ticket/remito ya impreso desde Pipeline): entra siempre,
+      sea cual sea el día de visita del cliente; ya está listo para despachar.
+    - ``CONFIRMADO`` y ``REPROGRAMADO``: entran si el cliente tiene visita ese
+      día (regla histórica de armado por zona y día).
+    """
     dia = _a_datetime(fecha).weekday()
-    cliente_ids = [
+    clientes_zona = [
         row[0] for row in db.query(Cliente.id).filter(
             Cliente.activo == True,
             Cliente.zona_id == zona_id,
+        ).all()
+    ]
+    if not clientes_zona:
+        return []
+    clientes_dia = [
+        row[0] for row in db.query(Cliente.id).filter(
+            Cliente.id.in_(clientes_zona),
             Cliente.dia_visita == dia,
         ).all()
     ]
-    if not cliente_ids:
-        return []
     asignados = _pedidos_en_repartos_activos(db)
+    condiciones = [Pedido.estado == "PREPARADO"]
+    if clientes_dia:
+        condiciones.append(and_(
+            Pedido.estado.in_(("CONFIRMADO", "REPROGRAMADO")),
+            Pedido.cliente_id.in_(clientes_dia),
+        ))
     query = db.query(Pedido).filter(
-        Pedido.estado.in_(("CONFIRMADO", "REPROGRAMADO")),
-        Pedido.cliente_id.in_(cliente_ids),
+        Pedido.cliente_id.in_(clientes_zona),
+        or_(*condiciones),
     )
     if asignados:
         query = query.filter(Pedido.id.notin_(list(asignados)))
@@ -194,15 +226,22 @@ def cambiar_estado(db: Session, reparto: Reparto, nuevo: str) -> Reparto:
 
     reparto.estado = nuevo
 
-    objetivo = {
-        "EN_PREPARACION": "PREPARADO",
-        "PLANIFICADO": "CONFIRMADO",
-        "EN_RUTA": "EN_RUTA",
-    }.get(nuevo)
-    if objetivo:
+    if nuevo == "PLANIFICADO":
+        # Volver atrás no debe borrar el avance del Pipeline: si el remito ya
+        # se imprimió el pedido sigue Preparado; si no, vuelve a Confirmado.
         for rp in reparto.pedidos:
-            if rp.pedido:
-                rp.pedido.estado = objetivo
+            pedido = rp.pedido
+            if pedido and pedido.estado in ("CONFIRMADO", "PREPARADO"):
+                pedido.estado = "PREPARADO" if pedido.remito_impreso else "CONFIRMADO"
+    else:
+        objetivo = {
+            "EN_PREPARACION": "PREPARADO",
+            "EN_RUTA": "EN_RUTA",
+        }.get(nuevo)
+        if objetivo:
+            for rp in reparto.pedidos:
+                if rp.pedido:
+                    rp.pedido.estado = objetivo
 
     db.commit()
     db.refresh(reparto)
