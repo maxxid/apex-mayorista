@@ -110,6 +110,8 @@
               type="number"
               min="0"
               :max="item.pendiente"
+              :aria-label="`Cantidad entregada de ${item.producto_nombre}`"
+              @input="recalcularMonto"
               class="w-16 px-2 py-1 text-xs text-right rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"
             />
           </div>
@@ -120,7 +122,12 @@
           <button type="button" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-500" @click="marcarNada">Faltantes 0</button>
         </div>
 
-        <div v-if="entregaTarget?.condicion_pago !== 'CUENTA_CORRIENTE'" class="grid grid-cols-2 gap-2">
+        <div class="flex items-center justify-between text-sm">
+          <span class="text-slate-500">Total a entregar</span>
+          <strong class="font-mono-data text-slate-800 dark:text-slate-100">{{ fc(entregaTotal) }}</strong>
+        </div>
+
+        <div v-if="cobraEnPuerta" class="grid grid-cols-2 gap-2">
           <label class="text-[11px] font-semibold text-slate-500">
             Cobrado
             <input v-model.number="entregaMonto" type="number" min="0" class="mt-1 w-full px-2 py-1.5 text-sm text-right rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100" />
@@ -134,7 +141,14 @@
             </select>
           </label>
         </div>
+        <p v-else-if="entregaTarget?.condicion_pago === 'ANTICIPADO'" class="text-[11px] text-emerald-600">Pedido ya pagado: no se cobra en la calle.</p>
         <p v-else class="text-[11px] text-amber-600">Va a cuenta corriente: no se cobra en la calle.</p>
+        <p v-if="entregaDeuda > 0" role="status" class="text-xs font-semibold rounded-lg p-2 text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-900/20">
+          Quedan {{ fc(entregaDeuda) }} como deuda en la cuenta del cliente.
+        </p>
+        <p v-if="cobroDeMas" role="alert" class="text-xs font-semibold rounded-lg p-2 text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-900/20">
+          Lo cobrado supera el total a entregar.
+        </p>
 
         <div class="space-y-1">
           <p class="text-[11px] font-semibold text-slate-500">Firma del cliente</p>
@@ -155,10 +169,10 @@
         </label>
 
         <div class="grid grid-cols-2 gap-2 pt-1">
-          <button type="button" class="py-2 rounded-lg border border-rose-200 text-rose-600 text-xs font-bold" @click="confirmarEntrega('RECHAZADO')">Rechazado</button>
-          <button type="button" class="py-2 rounded-lg border border-amber-200 text-amber-700 text-xs font-bold" @click="confirmarEntrega('REPROGRAMADO')">Reprogramar</button>
+          <button type="button" class="py-2 rounded-lg border border-rose-200 text-rose-600 text-xs font-bold disabled:opacity-50" :disabled="guardandoEntrega" @click="sinEntrega('RECHAZADO')">Rechazado</button>
+          <button type="button" class="py-2 rounded-lg border border-amber-200 text-amber-700 text-xs font-bold disabled:opacity-50" :disabled="guardandoEntrega" @click="sinEntrega('REPROGRAMADO')">Reprogramar</button>
         </div>
-        <button type="button" class="w-full py-3 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-50" :disabled="guardandoEntrega" @click="confirmarEntrega(null)">
+        <button type="button" class="w-full py-3 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-50" :disabled="guardandoEntrega || cobroDeMas" @click="confirmarEntrega(null)">
           <i :class="guardandoEntrega ? 'fa-solid fa-circle-notch animate-spin' : 'fa-solid fa-check'"></i>
           {{ guardandoEntrega ? 'Guardando…' : 'Confirmar entrega' }}
         </button>
@@ -168,7 +182,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, nextTick, onMounted } from 'vue'
+import { ref, reactive, computed, nextTick, onMounted } from 'vue'
 import api from '@/services/api'
 import { useToastStore } from '@/stores/toasts'
 import { formatCurrency as fc } from '@/composables/useUtils'
@@ -193,6 +207,21 @@ const firmaData = ref(null)
 const fotoData = ref(null)
 const modoEntrega = ref('total')
 let firmando = false
+
+// Mismo criterio que el servidor (entrega_service): precio con descuentos aplicados.
+const entregaTotal = computed(() => {
+  const suma = entregaItems.value.reduce((s, i) => {
+    const cantidad = Math.min(Math.max(Number(entregaCantidades[i.id] || 0), 0), i.pendiente)
+    return s + cantidad * Number(i.precio_neto ?? i.precio_unitario ?? 0)
+  }, 0)
+  return Math.round((suma + Number.EPSILON) * 100) / 100
+})
+const cobraEnPuerta = computed(() => !['CUENTA_CORRIENTE', 'ANTICIPADO'].includes(entregaTarget.value?.condicion_pago))
+const entregaDiferencia = computed(() => cobraEnPuerta.value ? entregaTotal.value - Number(entregaMonto.value || 0) : 0)
+const entregaDeuda = computed(() => entregaDiferencia.value > 0.02 ? entregaDiferencia.value : 0)
+const cobroDeMas = computed(() => entregaDiferencia.value < -0.02)
+
+function recalcularMonto() { entregaMonto.value = entregaTotal.value }
 
 function _lista(resp) { return Array.isArray(resp) ? resp : (resp?.data || []) }
 function _obj(resp) { return resp?.data && !Array.isArray(resp.data) ? resp.data : resp }
@@ -230,7 +259,7 @@ function abrirEntrega(p) {
   entregaTarget.value = p
   entregaItems.value = p.items.map(i => ({ ...i, pendiente: Math.max(0, Number(i.cantidad) - Number(i.cantidad_entregada || 0)) }))
   for (const item of entregaItems.value) entregaCantidades[item.id] = item.pendiente
-  entregaMonto.value = entregaItems.value.reduce((s, i) => s + i.pendiente * Number(i.precio_unitario || 0), 0)
+  recalcularMonto()
   entregaMedio.value = 'efectivo'
   firmaData.value = null
   fotoData.value = null
@@ -296,7 +325,7 @@ function leerFoto(event) {
 function marcarTotal() {
   modoEntrega.value = 'total'
   for (const item of entregaItems.value) entregaCantidades[item.id] = item.pendiente
-  entregaMonto.value = entregaItems.value.reduce((s, i) => s + i.pendiente * Number(i.precio_unitario || 0), 0)
+  recalcularMonto()
 }
 
 function marcarNada() {
@@ -316,8 +345,17 @@ function _geolocalizacion() {
   })
 }
 
+function sinEntrega(estado) {
+  const pregunta = estado === 'REPROGRAMADO'
+    ? '¿Reprogramar? No se entrega ni se cobra nada: el pedido queda pendiente para otro reparto.'
+    : '¿Marcar como rechazado? No se entrega ni se cobra nada y el pedido termina acá.'
+  if (confirm(pregunta)) confirmarEntrega(estado)
+}
+
 async function confirmarEntrega(forzado) {
-  if (!entregaTarget.value) return
+  if (!entregaTarget.value || guardandoEntrega.value) return
+  if (!forzado && entregaDeuda.value > 0
+    && !confirm(`El cliente no paga todo: quedan ${fc(entregaDeuda.value)} como deuda en su cuenta. ¿Confirmar la entrega?`)) return
   guardandoEntrega.value = true
   try {
     const items = entregaItems.value.map(i => ({
@@ -335,11 +373,10 @@ async function confirmarEntrega(forzado) {
       foto_data: fotoData.value,
       ...(await _geolocalizacion()),
     }
-    if (estado !== 'RECHAZADO') {
+    if (!forzado) {
       payload.items_entregados = items
-      if (entregaTarget.value.condicion_pago !== 'CUENTA_CORRIENTE' && Number(entregaMonto.value) > 0) {
-        payload.cobros = [{ medio_pago: entregaMedio.value, monto: Number(entregaMonto.value) }]
-      }
+      const monto = cobraEnPuerta.value ? Number(entregaMonto.value || 0) : 0
+      payload.cobros = monto > 0 ? [{ medio_pago: entregaMedio.value, monto }] : []
     }
 
     const resp = _obj(await api.post('/api/entregas', payload))

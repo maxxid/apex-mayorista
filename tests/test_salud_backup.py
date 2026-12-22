@@ -218,6 +218,10 @@ def test_la_lista_de_la_nube_pagina_hasta_ver_los_respaldos_nuevos(db, backups_d
     """
     from app.services import licencia_service
 
+    # Relativo a hoy: con fechas fijas el respaldo "nuevo" envejece y la prueba
+    # empieza a fallar sola.
+    ultimo = datetime.now(timezone.utc) - timedelta(hours=1)
+
     class _Cliente:
         def __init__(self):
             self.llamadas = []
@@ -228,7 +232,7 @@ def test_la_lista_de_la_nube_pagina_hasta_ver_los_respaldos_nuevos(db, backups_d
                 {
                     "Key": f"backups/m/erp_comercio_2026{i:04d}_120000.db.gz",
                     "Size": 1,
-                    "LastModified": datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(days=i),
+                    "LastModified": ultimo - timedelta(days=300 - i),
                 }
                 for i in range(50)
             ]
@@ -236,7 +240,7 @@ def test_la_lista_de_la_nube_pagina_hasta_ver_los_respaldos_nuevos(db, backups_d
                 {
                     "Key": f"backups/m/erp_comercio_2026102{i}_120000.db.gz",
                     "Size": 1,
-                    "LastModified": datetime(2026, 10, 20 + i, 12, tzinfo=timezone.utc),
+                    "LastModified": ultimo - timedelta(days=9 - i),
                 }
                 for i in range(10)
             ]
@@ -253,7 +257,7 @@ def test_la_lista_de_la_nube_pagina_hasta_ver_los_respaldos_nuevos(db, backups_d
 
     assert len(lista) == 60, "Tendría que traer las dos páginas, no sólo la primera"
     assert cliente.llamadas[1].get("ContinuationToken") == "paso2"
-    assert lista[0]["fecha"].startswith("2026-10-29"), "Lo más nuevo tiene que quedar primero"
+    assert lista[0]["fecha"].startswith(ultimo.strftime("%Y-%m-%d")), "Lo más nuevo tiene que quedar primero"
 
     # Y con eso el chequeo deja de mandar la alerta falsa.
     _respaldo("erp_comercio_20261024_120000.db.gz")

@@ -19,7 +19,7 @@
             <option v-for="z in zonas" :key="z.id" :value="z.id">{{ z.nombre }}</option>
           </select>
         </label>
-        <label v-if="repartidores.length" class="text-xs font-semibold text-slate-500 dark:text-slate-400">
+        <label class="text-xs font-semibold text-slate-500 dark:text-slate-400">
           Repartidor
           <select v-model="repartidorId" class="mt-1 w-full px-2 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100">
             <option value="">Sin asignar</option>
@@ -73,6 +73,19 @@
               </button>
             </div>
           </div>
+          <label v-if="detalle.estado !== 'CERRADO'" class="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-500">
+            Repartidor
+            <select :value="detalle.repartidor_id ?? ''" :disabled="asignando || (detalle.estado === 'EN_RUTA' && !!detalle.repartidor_id)" class="px-2 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 disabled:opacity-60" @change="asignarRepartidor($event.target)">
+              <option value="">Sin asignar</option>
+              <option v-if="detalle.repartidor_id && !repartidores.some(u => u.id === detalle.repartidor_id)" :value="detalle.repartidor_id">{{ detalle.repartidor_nombre }}</option>
+              <option v-for="u in repartidores" :key="u.id" :value="u.id">{{ u.nombre }}</option>
+            </select>
+            <span v-if="!detalle.repartidor_id" class="text-amber-600 dark:text-amber-400">Sin repartidor, nadie lo ve en su Hoja de Ruta.</span>
+          </label>
+          <p v-if="detalle.estado === 'EN_RUTA'" class="text-xs text-slate-500 dark:text-slate-400">
+            Se cierra al rendir la plata, desde
+            <router-link to="/caja" class="font-semibold text-brand-600 dark:text-brand-300 underline">Arqueos y Caja</router-link>.
+          </p>
           <div v-if="warnings.length" class="space-y-1">
             <p v-for="(w, i) in warnings" :key="i" class="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 rounded-lg p-2">{{ w }}</p>
           </div>
@@ -180,11 +193,9 @@
 import { ref, computed, onMounted } from 'vue'
 import api from '@/services/api'
 import { useToastStore } from '@/stores/toasts'
-import { useAuthStore } from '@/stores/auth'
 import { formatCurrency as fc } from '@/composables/useUtils'
 
 const toast = useToastStore()
-const auth = useAuthStore()
 
 const hoy = new Date()
 const fecha = ref(hoy.toISOString().slice(0, 10))
@@ -200,8 +211,9 @@ const consolidado = ref([])
 const agrupamiento = ref('producto')
 const warnings = ref([])
 const armando = ref(false)
+const asignando = ref(false)
 
-const SIGUIENTE = { PLANIFICADO: 'EN_PREPARACION', EN_PREPARACION: 'CARGADO', CARGADO: 'EN_RUTA', EN_RUTA: 'CERRADO' }
+const SIGUIENTE = { PLANIFICADO: 'EN_PREPARACION', EN_PREPARACION: 'CARGADO', CARGADO: 'EN_RUTA' }
 const siguienteEstado = computed(() => detalle.value ? SIGUIENTE[detalle.value.estado] : null)
 
 function _lista(resp) { return Array.isArray(resp) ? resp : (resp?.data || []) }
@@ -211,10 +223,10 @@ async function cargarCatalogos() {
   try {
     const [zs, us] = await Promise.all([
       api.get('/api/zonas', { solo_activas: true }).catch(() => []),
-      auth.currentUser?.rol === 'admin' ? api.get('/api/usuarios', { page_size: 200 }).catch(() => []) : Promise.resolve([]),
+      api.get('/api/repartos/repartidores').catch(() => []),
     ])
     zonas.value = _lista(zs)
-    repartidores.value = _lista(us).filter(u => u.rol === 'repartidor')
+    repartidores.value = _lista(us)
   } catch { /* catálogos opcionales */ }
 }
 
@@ -345,7 +357,27 @@ async function cambiarEstado(estado) {
 }
 
 function avanzar() {
-  if (siguienteEstado.value) cambiarEstado(siguienteEstado.value)
+  if (!siguienteEstado.value) return
+  if (siguienteEstado.value === 'EN_RUTA' && !detalle.value.repartidor_id
+    && !confirm('Este reparto no tiene repartidor: nadie lo va a ver en su Hoja de Ruta. ¿Sacarlo igual?')) return
+  cambiarEstado(siguienteEstado.value)
+}
+
+async function asignarRepartidor(select) {
+  asignando.value = true
+  try {
+    const resp = await api.put(`/api/repartos/${detalle.value.id}/repartidor`, {
+      repartidor_id: select.value ? Number(select.value) : null,
+    })
+    detalle.value = _obj(resp)
+    toast.success('Repartidor actualizado')
+    await cargarRepartos()
+  } catch (e) {
+    select.value = detalle.value.repartidor_id ?? ''
+    toast.error(e?.data?.detail || 'No se pudo asignar el repartidor')
+  } finally {
+    asignando.value = false
+  }
 }
 
 onMounted(async () => {

@@ -145,16 +145,33 @@ class TestAgrupacionPorSesiones:
 
 
 class TestSesionesSinCierre:
-    def test_una_apertura_posterior_marca_sin_cierre(self, db):
-        # La caja de ayer se olvidó de cerrar (el auto-cierre está desactivado,
-        # como en el server): hoy se puede abrir de nuevo, pero la sesión vieja
-        # no queda "Abierta", quedó sin cierre registrado.
+    def test_abrir_hoy_cierra_sola_la_caja_olvidada_de_ayer(self, db):
+        # Aunque el auto-cierre esté desactivado, abrir una jornada nueva cierra
+        # la anterior y la deja marcada como automática para conciliarla.
         config_service.set_config(db, "caja_cierre_automatico", "false")
         ap1 = _abrir(db, 10000.0)
         _vender(db, 5000.0)
         ap1.created_at = datetime.now(UTC) - timedelta(days=1)
         db.commit()
         ap2 = _abrir(db, 15000.0)
+
+        sesiones = _sesiones(db)
+
+        s1 = _por_apertura(sesiones, ap1.id)
+        assert s1["estado"] == "cerrada"
+        assert s1["fue_automatico"] is True
+        assert s1["total_ingresos"] == 5000.0
+        assert _por_apertura(sesiones, ap2.id)["estado"] == "abierta"
+
+    def test_dos_aperturas_seguidas_en_datos_viejos_marcan_sin_cierre(self, db):
+        # Datos previos al cierre forzado: dos aperturas sin cierre en medio.
+        ap1 = _abrir(db, 10000.0)
+        ap2 = MovimientoCaja(
+            tipo="apertura", monto=15000.0, descripcion="Apertura",
+            usuario_id=_uid(db), sucursal_id=1,
+        )
+        db.add(ap2)
+        db.commit()
 
         sesiones = _sesiones(db)
 

@@ -4,6 +4,8 @@
 - Descuenta stock vía `venta_service.confirmar_venta` (FEFO por lote).
 - Cobra en la caja de reparto, no en la caja central.
 - Entrega parcial deja el pedido en REPROGRAMADO sin duplicar venta.
+- REPROGRAMADO y RECHAZADO no entregan nada: ni venta, ni stock, ni cobro.
+- Lo entregado y no cobrado (contra entrega) queda como deuda del cliente.
 """
 
 import base64
@@ -15,6 +17,7 @@ from typing import List, Optional
 
 from sqlalchemy.orm import Session
 
+from app.models.cliente import Cliente
 from app.models.devolucion import Devolucion
 from app.models.pedido import Pedido
 from app.models.producto import Producto
@@ -31,6 +34,9 @@ logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 ESTADOS_ENTREGA = ("ENTREGADO", "PARCIAL", "RECHAZADO", "REPROGRAMADO")
+# Diferencia de redondeo que no se considera deuda ni cobro de más.
+TOLERANCIA = 0.02
+
 DESTINO_POR_MOTIVO = {
     "vencido": "MERMA",
     "roto": "MERMA",
@@ -68,7 +74,7 @@ def _restante(item) -> float:
 
 def _normalizar_entregas(items: List, items_entregados, estado: str) -> dict:
     pedidas = {item.id: _restante(item) for item in items}
-    if estado == "RECHAZADO":
+    if estado in ("RECHAZADO", "REPROGRAMADO"):
         return {item_id: 0.0 for item_id in pedidas}
 
     if items_entregados is None:
@@ -93,6 +99,60 @@ def _normalizar_entregas(items: List, items_entregados, estado: str) -> dict:
     return entregas
 
 
+def descuentos_unitarios(pedido: Pedido) -> dict:
+    """Descuento por cada unidad pedida de cada ítem.
+
+    Suma el descuento propio del ítem (promos) y la parte que le toca del
+    descuento general del pedido (descuento por bulto de Autoventa).
+    """
+    brutos = {
+        i.id: float(i.cantidad or 0) * float(i.precio_unitario or 0) for i in pedido.items
+    }
+    bruto_total = sum(brutos.values())
+    en_items = sum(float(i.descuento or 0) for i in pedido.items)
+    general = max(0.0, float(pedido.descuento or 0) - en_items)
+    salida = {}
+    for item in pedido.items:
+        cantidad = float(item.cantidad or 0)
+        parte = general * brutos[item.id] / bruto_total if bruto_total > 0 else 0.0
+        salida[item.id] = (float(item.descuento or 0) + parte) / cantidad if cantidad > 0 else 0.0
+    return salida
+
+
+def _importes(pedido: Pedido, entregas: dict) -> tuple:
+    """(descuento, total) de lo que se entrega ahora."""
+    unitarios = descuentos_unitarios(pedido)
+    bruto = sum(
+        entregas.get(i.id, 0) * float(i.precio_unitario or 0) for i in pedido.items
+    )
+    descuento = round(sum(entregas.get(i.id, 0) * unitarios[i.id] for i in pedido.items), 2)
+    descuento = min(descuento, round(bruto, 2))
+    return descuento, round(bruto - descuento, 2)
+
+
+def _resolver_cobros(pedido: Pedido, cobros, total: float) -> List[tuple]:
+    """Cobros válidos como [(medio, monto)].
+
+    `None` significa "no informado": se asume que pagó todo en efectivo, salvo
+    que el pedido ya estuviera pagado. Una lista vacía significa que no pagó.
+    """
+    if pedido.condicion_pago == "CUENTA_CORRIENTE" or total <= 0:
+        return []
+    if cobros is None:
+        return [] if pedido.condicion_pago == "ANTICIPADO" else [("efectivo", total)]
+    validos = []
+    for cobro in cobros:
+        monto = round(float(cobro.get("monto") or 0), 2)
+        if monto > 0:
+            validos.append(((cobro.get("medio_pago") or "efectivo").lower(), monto))
+    cobrado = round(sum(monto for _, monto in validos), 2)
+    if cobrado > total + TOLERANCIA:
+        raise ValueError(
+            f"Lo cobrado (${cobrado:,.2f}) supera el total de lo entregado (${total:,.2f})"
+        )
+    return validos
+
+
 def _advertencias_precio(db: Session, pedido: Pedido, entregas: dict) -> List[str]:
     warnings = []
     for item in pedido.items:
@@ -113,7 +173,7 @@ def _advertencias_precio(db: Session, pedido: Pedido, entregas: dict) -> List[st
     return warnings
 
 
-def _crear_venta(db: Session, pedido: Pedido, entregas: dict, usuario_id: int):
+def _crear_venta(db: Session, pedido: Pedido, entregas: dict, usuario_id: int, medio: str, descuento: float):
     hay_algo = any(cantidad > 0 for cantidad in entregas.values())
     if not hay_algo:
         return None
@@ -135,9 +195,8 @@ def _crear_venta(db: Session, pedido: Pedido, entregas: dict, usuario_id: int):
             unidad_pedido=item.unidad_pedido,
         )
 
-    medio = "cta_corriente" if pedido.condicion_pago == "CUENTA_CORRIENTE" else "efectivo"
     venta = venta_service.confirmar_venta(
-        db, venta, medio_pago=medio, usuario_id=usuario_id,
+        db, venta, medio_pago=medio, usuario_id=usuario_id, descuento=descuento,
         verificar_caja=False, registrar_caja=False, emitir_afip=False,
         verificar_credito=False,
     )
@@ -176,17 +235,34 @@ def entregar(
 
     items = list(pedido.items)
     entregas = _normalizar_entregas(items, items_entregados, estado)
-    if estado in ("PARCIAL", "REPROGRAMADO") and not any(c > 0 for c in entregas.values()):
+    if estado == "PARCIAL" and not any(c > 0 for c in entregas.values()):
         raise ValueError("Una entrega parcial tiene que tener al menos un ítem entregado")
 
+    descuento, total = _importes(pedido, entregas)
+    cobros_validos = _resolver_cobros(pedido, cobros, total)
+    cobrado = round(sum(monto for _, monto in cobros_validos), 2)
+    # Se llevó la mercadería y no pagó todo: la diferencia es deuda. Se registra
+    # como venta en cuenta corriente con un pago a cuenta por lo cobrado.
+    deuda = 0.0
+    if pedido.condicion_pago not in ("CUENTA_CORRIENTE", "ANTICIPADO"):
+        deuda = round(total - cobrado, 2)
+        if deuda <= TOLERANCIA:
+            deuda = 0.0
+    a_cuenta = pedido.condicion_pago == "CUENTA_CORRIENTE" or deuda > 0
+
     warnings = _advertencias_precio(db, pedido, entregas)
+    if deuda > 0:
+        warnings.append(f"Quedaron ${deuda:,.2f} como deuda en la cuenta corriente del cliente.")
 
     for item in items:
         item.cantidad_entregada = round(
             float(item.cantidad_entregada or 0) + entregas.get(item.id, 0), 3
         )
 
-    venta = _crear_venta(db, pedido, entregas, usuario_id or reparto.repartidor_id or pedido.preventista_id)
+    venta = _crear_venta(
+        db, pedido, entregas, usuario_id or reparto.repartidor_id or pedido.preventista_id,
+        medio="cta_corriente" if a_cuenta else "efectivo", descuento=descuento,
+    )
 
     reparto_pedido.estado_entrega = estado
     reparto_pedido.firma_path = firma_path
@@ -198,19 +274,17 @@ def entregar(
         reparto_pedido.cobrado = 0.0
         reparto_pedido.medio_cobro = "CUENTA_CORRIENTE"
     elif venta is not None:
-        lista_cobros = cobros or [{"medio_pago": "efectivo", "monto": venta.total}]
-        total_cobrado = 0.0
-        medios = set()
-        for cobro in lista_cobros:
-            medio = (cobro.get("medio_pago") or "efectivo").lower()
-            monto = round(float(cobro.get("monto") or 0), 2)
-            if monto <= 0:
-                continue
+        if deuda > 0 and cobrado > 0:
+            cliente = db.query(Cliente).filter(Cliente.id == pedido.cliente_id).first()
+            if cliente is not None:
+                cliente.saldo_cta_corriente = round(
+                    float(cliente.saldo_cta_corriente or 0) - cobrado, 2
+                )
+        for medio, monto in cobros_validos:
             caja_reparto_service.registrar_cobro(db, reparto, medio, monto)
-            total_cobrado += monto
-            medios.add(medio)
-        reparto_pedido.cobrado = round(total_cobrado, 2)
-        reparto_pedido.medio_cobro = next(iter(medios)) if len(medios) == 1 else ("MIXTO" if medios else None)
+        medios = {medio for medio, _ in cobros_validos}
+        reparto_pedido.cobrado = cobrado
+        reparto_pedido.medio_cobro = next(iter(medios)) if len(medios) == 1 else ("MIXTO" if medios else ("CUENTA_CORRIENTE" if deuda > 0 else None))
 
     if venta is not None:
         pedido.venta_id = venta.id

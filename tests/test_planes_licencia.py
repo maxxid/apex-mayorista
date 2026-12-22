@@ -17,7 +17,7 @@ from app.database import Base as _Base
 from app.models.licencia import Licencia
 from app.models.usuario import Usuario
 from app.services import config_service, licencia_service, planes_service
-from app.services.ia import registro as ia_registro
+from app.services.ia import limites as ia_limites, registro as ia_registro
 
 
 @pytest.fixture
@@ -259,7 +259,7 @@ class TestEstadoEndpoint:
 
     def test_incluye_uso_y_limite(self, db):
         _licencia(db, plan="pro", limite_ia_mes=250)
-        config_service.set_config(db, "ia_uso_2026_10", '{"llamadas": 3, "tokens_in": 9, "tokens_out": 4}')
+        config_service.set_config(db, ia_limites.clave_mes(), '{"llamadas": 3, "tokens_in": 9, "tokens_out": 4}')
         datos = self._datos(db)
         assert datos["ia_uso"] == {"llamadas": 3, "limite": 250}
 

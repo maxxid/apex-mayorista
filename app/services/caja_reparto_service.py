@@ -95,7 +95,13 @@ def listar_abiertas(db: Session, sucursal_id: int = 1) -> list:
 def cerrar(db: Session, reparto: Reparto, usuario_id: int) -> dict:
     """Rinde la caja de reparto contra la caja de la sucursal."""
     if reparto.estado != "EN_RUTA":
-        raise ValueError("Solo se puede cerrar la caja de un reparto EN_RUTA")
+        # Repartos cerrados sin rendir (versiones anteriores lo permitían): se
+        # dejan rendir, porque si no trababan el cierre de la caja central.
+        pendiente = db.query(CajaReparto).filter(
+            CajaReparto.reparto_id == reparto.id, CajaReparto.estado == "ABIERTA"
+        ).first()
+        if reparto.estado != "CERRADO" or pendiente is None:
+            raise ValueError("Solo se puede cerrar la caja de un reparto EN_RUTA")
 
     pendientes = [
         rp for rp in reparto.pedidos

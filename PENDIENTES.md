@@ -111,6 +111,16 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Reparto: reprogramar, cobro en la puerta, cierre y repartidor — 22/12/2026
+
+- **Reprogramar** registraba la venta completa, descontaba stock y sumaba el cobro. Ahora no entrega nada (el servidor ignora cantidades y cobros), y el pedido queda para otro reparto.
+- **Cobro:** sin cobro informado se asumía pago total en efectivo. Ahora lo que no se paga en contra entrega queda como deuda (venta en cuenta corriente con pago a cuenta), los anticipados no se cobran de nuevo y no se acepta cobrar de más.
+- **Descuentos:** la venta de una entrega ignoraba las promociones y el descuento por bulto del pedido. Se prorratean en `entrega_service.descuentos_unitarios()`; la pantalla usa `precio_neto`.
+- **Cierre:** un reparto con la caja abierta solo se cierra al rendir. Los que quedaron cerrados sin rendir se pueden rendir igual.
+- **Repartidor:** el encargado lo elige al armar y lo puede cambiar antes de salir (`GET /api/repartos/repartidores`, `PUT /api/repartos/{id}/repartidor`).
+- **Pendiente de decidir:** los reprogramados reaparecen en Repartos solo el día de visita del cliente.
+- **Tests:** `tests/test_reparto_cobros_y_cierre.py`.
+
 ### Reportes: bultos, trimestre anterior y datos de ejemplo — 22/12/2026
 
 - **Bultos:** `semanal`, `mensual`, `trimestral`, `resumen`, `por-categoria`, `stock-por-velocidad` y el top de Telegram contaban un bulto como una unidad: rankings mal ordenados y costo subestimado. La pantalla Reportes mostraba mal las unidades; la ganancia mal calculada viajaba en la API pero no se muestra ahí.

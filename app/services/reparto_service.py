@@ -11,6 +11,7 @@ from typing import Dict, List, Optional
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
+from app.models.caja_reparto import CajaReparto
 from app.models.cliente import Cliente
 from app.models.pedido import Pedido
 from app.models.reparto import Reparto, RepartoPedido
@@ -85,6 +86,38 @@ def crear(
         sucursal_id=sucursal_id,
     )
     db.add(reparto)
+    db.commit()
+    db.refresh(reparto)
+    return reparto
+
+
+def repartidores_activos(db: Session) -> List[Usuario]:
+    return (
+        db.query(Usuario)
+        .filter(Usuario.rol == "repartidor", Usuario.activo == True)
+        .order_by(Usuario.nombre)
+        .all()
+    )
+
+
+def asignar_repartidor(db: Session, reparto: Reparto, repartidor_id: Optional[int]) -> Reparto:
+    """Cambia quién lleva el reparto. En la calle solo se puede completar si faltaba."""
+    if reparto.estado == "CERRADO":
+        raise ValueError("El reparto ya está cerrado")
+    if reparto.estado == "EN_RUTA" and reparto.repartidor_id and reparto.repartidor_id != repartidor_id:
+        raise ValueError("El reparto ya salió con otro repartidor")
+    if repartidor_id is not None:
+        existe = (
+            db.query(Usuario.id)
+            .filter(Usuario.id == repartidor_id, Usuario.rol == "repartidor", Usuario.activo == True)
+            .first()
+        )
+        if not existe:
+            raise ValueError("El repartidor elegido no existe o está inactivo")
+    reparto.repartidor_id = repartidor_id
+    caja = db.query(CajaReparto).filter(CajaReparto.reparto_id == reparto.id).first()
+    if caja is not None:
+        caja.repartidor_id = repartidor_id
     db.commit()
     db.refresh(reparto)
     return reparto
@@ -222,6 +255,13 @@ def cambiar_estado(db: Session, reparto: Reparto, nuevo: str) -> Reparto:
         if pendientes:
             raise ValueError(
                 "No se puede cerrar el reparto: hay paradas sin estado de entrega final"
+            )
+        # Cerrar sin rendir dejaría la plata del repartidor fuera de la caja.
+        caja = db.query(CajaReparto).filter(CajaReparto.reparto_id == reparto.id).first()
+        if caja is not None and caja.estado == "ABIERTA":
+            raise ValueError(
+                "El reparto se cierra al rendir su caja: hacelo desde Arqueos y Caja, "
+                "en 'Cajas en la calle'."
             )
 
     reparto.estado = nuevo

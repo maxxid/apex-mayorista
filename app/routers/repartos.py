@@ -15,7 +15,7 @@ from app.models.reparto import Reparto, RepartoPedido
 from app.models.usuario import Usuario
 from app.models.zona import Zona
 from app.schemas.common import RespuestaData, RespuestaLista
-from app.services import consolidado_service, reparto_service
+from app.services import consolidado_service, entrega_service, reparto_service
 
 router = APIRouter(prefix="/api/repartos", tags=["Repartos"])
 
@@ -39,6 +39,7 @@ def _fecha(valor: Optional[str]) -> datetime:
 
 def _rp_to_dict(rp: RepartoPedido) -> dict:
     pedido = rp.pedido
+    descuentos = entrega_service.descuentos_unitarios(pedido) if pedido else {}
     cliente = pedido.cliente if pedido else None
     return {
         "reparto_pedido_id": rp.id,
@@ -66,6 +67,8 @@ def _rp_to_dict(rp: RepartoPedido) -> dict:
             "cantidad": i.cantidad,
             "cantidad_entregada": i.cantidad_entregada or 0,
             "precio_unitario": i.precio_unitario,
+            # Lo que se cobra por unidad, con promos y descuentos aplicados.
+            "precio_neto": round(float(i.precio_unitario or 0) - descuentos.get(i.id, 0), 6),
             "es_bonificacion": bool(i.es_bonificacion),
         } for i in (pedido.items if pedido else [])],
     }
@@ -108,6 +111,10 @@ class ReordenarRequest(BaseModel):
     orden: Dict[int, int]
 
 
+class RepartidorRequest(BaseModel):
+    repartidor_id: Optional[int] = None
+
+
 class EstadoRequest(BaseModel):
     estado: str
 
@@ -136,6 +143,16 @@ def pendientes(
         "estado": p.estado,
     } for p in pedidos]
     return RespuestaLista(data=data, total=len(data), message=f"{len(data)} pedido(s) pendientes")
+
+
+@router.get("/repartidores", response_model=RespuestaLista)
+def repartidores(
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_GESTION)),
+):
+    """Repartidores activos para asignar (solo id y nombre: /api/usuarios es de admin)."""
+    data = [{"id": u.id, "nombre": u.nombre} for u in reparto_service.repartidores_activos(db)]
+    return RespuestaLista(data=data, total=len(data), message=f"{len(data)} repartidor(es)")
 
 
 @router.post("", response_model=RespuestaData)
@@ -251,6 +268,23 @@ def quitar_pedido(
         data=_reparto_to_dict(reparto),
         message="Pedido quitado" if quitado else "El pedido no estaba en el reparto",
     )
+
+
+@router.put("/{reparto_id}/repartidor", response_model=RespuestaData)
+def asignar_repartidor(
+    reparto_id: int,
+    data: RepartidorRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_GESTION)),
+):
+    reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
+    if not reparto:
+        raise HTTPException(status_code=404, detail="Reparto no encontrado")
+    try:
+        reparto = reparto_service.asignar_repartidor(db, reparto, data.repartidor_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return RespuestaData(data=_reparto_to_dict(reparto), message="Repartidor actualizado")
 
 
 @router.put("/{reparto_id}/orden", response_model=RespuestaData)

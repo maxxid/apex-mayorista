@@ -80,7 +80,8 @@ def entregar(
         venta, warnings = entrega_service.entregar(
             db, rp, data.estado_entrega,
             items_entregados=[i.model_dump() for i in data.items_entregados] if data.items_entregados else None,
-            cobros=[c.model_dump() for c in data.cobros] if data.cobros else None,
+            # Sin cobros informados = no pagó. Nunca se asume un cobro.
+            cobros=[c.model_dump() for c in data.cobros or []],
             devoluciones=[d.model_dump() for d in data.devoluciones] if data.devoluciones else None,
             firma_path=firma_path,
             foto_path=foto_path,
