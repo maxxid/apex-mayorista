@@ -1,6 +1,6 @@
 <script setup>
 import { ref, reactive, computed, watch, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toasts'
 import { useProductosStore } from '@/stores/productos'
@@ -16,9 +16,11 @@ import BaseBadge from '@/components/ui/BaseBadge.vue'
 import BaseToggle from '@/components/ui/BaseToggle.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import BaseTable from '@/components/ui/BaseTable.vue'
+import BaseCombobox from '@/components/ui/BaseCombobox.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import ProductoProveedoresManager from '@/components/products/ProductoProveedoresManager.vue'
 import ProductoLotesManager from '@/components/products/ProductoLotesManager.vue'
+import ProductosEdicionRapida from '@/components/products/ProductosEdicionRapida.vue'
 
 const auth = useAuthStore()
 const toast = useToastStore()
@@ -69,6 +71,7 @@ const searchInput = ref('')
 const searchQuery = ref('')
 const filterCategory = ref(null)
 const filterProveedor = ref(null)
+const filterMarca = ref(null)
 const filterStockBajo = ref(false)
 const filterPrecioDefasado = ref(false)
 const syncing = ref(false)
@@ -152,6 +155,7 @@ const activeFilterCount = computed(() => {
   let n = 0
   if (filterCategory.value) n++
   if (filterProveedor.value) n++
+  if (filterMarca.value) n++
   if (filterStockBajo.value) n++
   if (filterPrecioDefasado.value) n++
   if (filterEnOferta.value) n++
@@ -168,6 +172,7 @@ const hasSearch = computed(() => searchQuery.value.trim().length > 0)
 function clearAllFilters() {
   filterCategory.value = null
   filterProveedor.value = null
+  filterMarca.value = null
   filterStockBajo.value = false
   filterPrecioDefasado.value = false
   filterEnOferta.value = false
@@ -482,6 +487,66 @@ const normalizeStr = v => {
   return s === 'null' || s === 'undefined' ? '' : s.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 }
 
+// Marcas del catálogo con cuántos productos tiene cada una. Se agrupan sin
+// mirar mayúsculas ni tildes: "Lays" y "lays" son la misma.
+const SIN_MARCA = '__sin_marca__'
+const claveMarca = p => normalizeStr(p?.marca).trim() || SIN_MARCA
+const marcasOpciones = computed(() => {
+  const grupos = new Map()
+  for (const p of products.value) {
+    if (!p) continue
+    const value = claveMarca(p)
+    const g = grupos.get(value) || { value, label: value === SIN_MARCA ? 'Sin marca' : String(p.marca).trim(), detalle: 0 }
+    g.detalle++
+    grupos.set(value, g)
+  }
+  return [...grupos.values()].sort((a, b) =>
+    (a.value === SIN_MARCA) - (b.value === SIN_MARCA) || a.label.localeCompare(b.label, 'es'))
+})
+const marcasNombres = computed(() => marcasOpciones.value.filter(m => m.value !== SIN_MARCA).map(m => m.label))
+
+// --- Edición rápida: la grilla entera editable ---
+const edicionRapida = ref(false)
+const edicionRef = ref(null)
+const avisoPendientes = ref(false)
+let responderAviso = null
+
+function aplicarGuardados(filas) {
+  for (const fila of filas) productosStore.updateProductoLocal(fila)
+}
+
+// Pregunta qué hacer si quedó algo sin guardar. Devuelve true si se puede salir.
+function puedeSalirDeEdicion() {
+  if (!edicionRapida.value || !edicionRef.value?.pendientes.length) return Promise.resolve(true)
+  responderAviso?.(false)
+  avisoPendientes.value = true
+  return new Promise(resolve => { responderAviso = resolve })
+}
+
+async function cerrarAviso(accion) {
+  let salir = accion === 'descartar'
+  if (accion === 'descartar') edicionRef.value?.descartar()
+  if (accion === 'guardar') salir = await edicionRef.value.guardar()
+  avisoPendientes.value = false
+  responderAviso?.(salir)
+  responderAviso = null
+}
+
+async function salirDeEdicion() {
+  if (await puedeSalirDeEdicion()) edicionRapida.value = false
+}
+
+async function alternarBorrados() {
+  if (!(await puedeSalirDeEdicion())) return
+  edicionRapida.value = false
+  mostrarBorrados.value = !mostrarBorrados.value
+}
+
+onBeforeRouteLeave(async () => {
+  if (!(await puedeSalirDeEdicion())) return false
+  edicionRapida.value = false
+})
+
 const filteredProducts = computed(() => {
   try {
     let list = Array.isArray(products.value) ? products.value : []
@@ -499,6 +564,9 @@ const filteredProducts = computed(() => {
     if (filterProveedor.value) {
       const provId = Number(filterProveedor.value)
       list = list.filter(p => p && Array.isArray(p.proveedor_ids) && p.proveedor_ids.some(id => Number(id) === provId))
+    }
+    if (filterMarca.value) {
+      list = list.filter(p => p && claveMarca(p) === filterMarca.value)
     }
     if (filterStockBajo.value) {
       list = list.filter(p => esStockBajo(p))
@@ -1241,6 +1309,17 @@ function formatFecha(fechaStr) {
           <i :class="syncing ? 'fa-solid fa-circle-notch fa-spin' : 'fa-solid fa-arrows-rotate'"></i>
           {{ syncing ? 'Sincronizando...' : 'Sincronizar' }}
         </BaseButton>
+        <span v-if="auth.isEncargado && !mostrarBorrados" class="hidden sm:block">
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            :disabled="loading"
+            :aria-pressed="edicionRapida"
+            @click="edicionRapida ? salirDeEdicion() : (edicionRapida = true)"
+          >
+            <i class="fa-solid fa-table-cells"></i> {{ edicionRapida ? 'Terminar edición' : 'Edición rápida' }}
+          </BaseButton>
+        </span>
         <BaseButton variant="primary" size="sm" @click="openCreateModal(searchQuery || null)">
           <i class="fa-solid fa-plus"></i> Nuevo Producto
         </BaseButton>
@@ -1281,6 +1360,13 @@ function formatFecha(fechaStr) {
         :options="[{ value: null, label: 'Todas las categorías' }, ...categories.map(c => ({ value: c.id, label: c.nombre }))]"
         option-value="value"
         option-label="label"
+        class="sm:w-56"
+      />
+      <BaseCombobox
+        v-model="filterMarca"
+        :options="marcasOpciones"
+        placeholder="Todas las marcas"
+        aria-label="Filtrar por marca"
         class="sm:w-56"
       />
       <BaseSelect
@@ -1422,7 +1508,7 @@ function formatFecha(fechaStr) {
           ? 'bg-rose-600 text-white border-rose-600 shadow-sm shadow-rose-500/20'
           : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'"
         title="Muestra los productos que borraste: no aparecen en el POS ni en ninguna lista. Sirve para recuperarlos o para ver cuál retenía un código de barras"
-        @click="mostrarBorrados = !mostrarBorrados"
+        @click="alternarBorrados"
       >
         <i class="fa-solid fa-trash"></i> Borrados
         <span
@@ -1447,7 +1533,34 @@ function formatFecha(fechaStr) {
     </div>
 
     <!-- Products table -->
+    <ProductosEdicionRapida
+      v-if="edicionRapida"
+      ref="edicionRef"
+      :filas="filteredProducts"
+      :productos="products"
+      :categorias="categories"
+      :marcas="marcasNombres"
+      @guardado="aplicarGuardados"
+      @salir="salirDeEdicion"
+    />
+    <BaseModal
+      :model-value="avisoPendientes"
+      title="Hay cambios sin guardar"
+      @update:model-value="cerrarAviso('seguir')"
+    >
+      <p class="text-sm text-slate-600 dark:text-slate-300">
+        Cambiaste {{ edicionRef?.pendientes.length || 0 }} producto{{ edicionRef?.pendientes.length === 1 ? '' : 's' }} y todavía no se guardó.
+      </p>
+      <template #footer>
+        <div class="flex flex-wrap justify-end gap-2">
+          <BaseButton variant="ghost" size="sm" @click="cerrarAviso('seguir')">Seguir editando</BaseButton>
+          <BaseButton variant="secondary" size="sm" @click="cerrarAviso('descartar')">Descartar cambios</BaseButton>
+          <BaseButton variant="primary" size="sm" :loading="edicionRef?.guardando" @click="cerrarAviso('guardar')">Guardar y salir</BaseButton>
+        </div>
+      </template>
+    </BaseModal>
     <BaseTable
+      v-if="!edicionRapida"
       dense
       :columns="tableColumns"
       :rows="tableRows"

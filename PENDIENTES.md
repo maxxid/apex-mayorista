@@ -111,6 +111,13 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Productos: edición rápida y filtro por marca — 24/12/2026
+
+- **Edición rápida:** botón en Productos (admin/encargado, no en celular) que vuelve editable la grilla: nombre, código, marca, costo, precio unitario y de bulto, unidades por bulto, stock y categoría. Tab avanza, Enter baja, Esc deshace, Ctrl+S guarda. Nada se guarda hasta confirmar.
+- **Guardado:** `POST /api/productos/edicion-rapida` recibe solo lo cambiado; una fila con error no frena las demás. El stock genera movimiento y no se pisa si cambió mientras se editaba.
+- **Marca:** filtro con buscador (`BaseCombobox.vue`), con cantidad por marca y "Sin marca".
+- **Tests:** `tests/test_edicion_rapida.py`.
+
 ### Reparto: reprogramar, cobro en la puerta, cierre y repartidor — 22/12/2026
 
 - **Reprogramar** registraba la venta completa, descontaba stock y sumaba el cobro. Ahora no entrega nada (el servidor ignora cantidades y cobros), y el pedido queda para otro reparto.

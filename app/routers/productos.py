@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from app.database import get_db
 from app.schemas.producto import (
     ProductoCreate, ProductoUpdate, ProductoOut,
-    ProductoLookupRequest, ProductoLookupResponse,
+    ProductoLookupRequest, ProductoLookupResponse, EdicionRapidaRequest,
 )
 from app.schemas.producto_proveedor import (
     ProductoProveedorAsignar, ProductoProveedorUpdate,
@@ -24,6 +24,7 @@ from app.services import producto_imagen_service
 from app.services import precio_service
 from app.services import lookup_service as lk
 from app.services import stock_service
+from app.services import edicion_rapida_service
 from app.services import catalogo_service
 from app.services import auditoria_service
 from app.services import analisis_precios_service
@@ -755,6 +756,61 @@ def crear_desde_pos(
         forzar_fuente_manual=True,
     )
     return RespuestaData(data=producto, message="Producto creado")
+
+
+@router.post("/edicion-rapida", response_model=RespuestaData)
+def edicion_rapida(
+    data: EdicionRapidaRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role("admin", "encargado")),
+):
+    """Guarda varias filas de la grilla de una vez.
+
+    Cada fila se guarda por separado: si una falla (código repetido, stock que
+    cambió), las demás quedan guardadas y esa vuelve con su motivo.
+    """
+    usuario_id = user.id
+    guardados, errores = [], []
+    for fila in data.filas:
+        campos = fila.model_dump(exclude_unset=True)
+        producto_id = campos.pop("id")
+        stock_nuevo = campos.pop("stock_nuevo", None)
+        stock_visto = campos.pop("stock_visto", None)
+        tocados = list(campos) + (["stock_actual"] if stock_nuevo is not None else [])
+        producto = producto_service.obtener_producto(db, producto_id)
+        if not producto or producto.activo is False:
+            errores.append({"id": producto_id, "detalle": "El producto ya no existe"})
+            continue
+        try:
+            producto = edicion_rapida_service.guardar_fila(
+                db, producto, campos, usuario_id, stock_nuevo, stock_visto,
+            )
+        except edicion_rapida_service.StockCambio as e:
+            db.rollback()
+            errores.append({"id": producto_id, "detalle": str(e), "stock_actual": e.stock_actual})
+            continue
+        except ValueError as e:
+            db.rollback()
+            errores.append({"id": producto_id, "detalle": str(e)})
+            continue
+        except IntegrityError as e:
+            detalle = _integridad_a_409(db, e, campos.get("codigo_barras")).detail
+            errores.append({"id": producto_id, "detalle": detalle})
+            continue
+        auditoria_service.registrar(
+            db, usuario_id, "producto_actualizado", None, None,
+            {"producto_id": producto.id, "nombre": producto.nombre,
+             "campos_actualizados": tocados, "origen": "edicion_rapida"},
+        )
+        precio_service.adjuntar_precios_default(db, [producto])
+        # `proveedor_ids` no se calcula acá: no se manda para no vaciarlo en pantalla.
+        guardados.append(
+            ProductoOut.model_validate(producto).model_dump(mode="json", exclude={"proveedor_ids"})
+        )
+    return RespuestaData(
+        data={"guardados": guardados, "errores": errores},
+        message=f"{len(guardados)} producto(s) guardado(s)",
+    )
 
 
 @router.put("/{producto_id}", response_model=RespuestaData[ProductoOut])

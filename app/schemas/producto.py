@@ -78,6 +78,26 @@ class ProductoUpdate(BaseModel):
     precio_bulto: Optional[float] = None
 
 
+class EdicionRapidaFila(BaseModel):
+    """Una fila de la edición rápida: solo viajan los campos que cambiaron."""
+    id: int
+    nombre: Optional[str] = Field(None, min_length=1, max_length=200)
+    codigo_barras: Optional[str] = Field(None, max_length=50)
+    marca: Optional[str] = None
+    precio_costo: Optional[float] = Field(None, ge=0)
+    precio_unidad: Optional[float] = Field(None, ge=0)
+    precio_bulto: Optional[float] = Field(None, ge=0)
+    unidades_por_bulto: Optional[int] = Field(None, ge=1)
+    categoria_id: Optional[int] = None
+    stock_nuevo: Optional[float] = Field(None, ge=0)
+    # Stock que la persona tenía en pantalla: si ya no es ese, no se pisa.
+    stock_visto: Optional[float] = None
+
+
+class EdicionRapidaRequest(BaseModel):
+    filas: List[EdicionRapidaFila] = Field(..., min_length=1, max_length=200)
+
+
 class ProductoOut(ProductoBase):
     """Schema de respuesta con todos los campos."""
     id: int
