@@ -93,12 +93,26 @@
 
         <!-- Paradas -->
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-          <div class="px-3 py-2 border-b border-slate-100 dark:border-slate-800 text-sm font-bold text-slate-800 dark:text-slate-100">Paradas</div>
+          <div class="px-3 py-2 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2">
+            <div class="min-w-0 flex-1">
+              <p class="text-sm font-bold text-slate-800 dark:text-slate-100">Paradas</p>
+              <p v-if="textoRecorrido" class="text-[11px] text-slate-500 dark:text-slate-400">{{ textoRecorrido }}</p>
+            </div>
+            <button
+              v-if="puedeOrdenar"
+              type="button"
+              class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 disabled:opacity-50"
+              :disabled="ordenando"
+              @click="ordenarRecorrido"
+            ><i class="fa-solid fa-route mr-1"></i> Ordenar recorrido</button>
+          </div>
           <div class="divide-y divide-slate-100 dark:divide-slate-800">
             <div v-for="(p, idx) in detalle.pedidos" :key="p.pedido_id" class="px-3 py-2 flex items-center gap-2">
               <span class="w-6 h-6 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-bold flex items-center justify-center text-slate-600 dark:text-slate-300">{{ idx + 1 }}</span>
               <div class="min-w-0 flex-1">
                 <p class="text-sm font-medium text-slate-800 dark:text-slate-100 truncate">{{ p.cliente_nombre }}</p>
+                <p v-if="p.origen_recorrido === 'UBICADO'" class="text-[11px] font-medium text-brand-600 dark:text-brand-300">Nuevo en el recorrido: ubicado por cercanía</p>
+                <p v-else-if="p.origen_recorrido === 'SIN_DATO'" class="text-[11px] font-medium text-amber-600 dark:text-amber-400">Nuevo y sin ubicación: acomodalo a mano</p>
                 <p class="text-[11px] text-slate-400 truncate">{{ p.numero }} · {{ p.direccion || 'Sin dirección' }}</p>
               </div>
               <span class="text-xs font-mono-data font-bold text-slate-700 dark:text-slate-200">{{ fc(p.total) }}</span>
@@ -212,6 +226,7 @@ const agrupamiento = ref('producto')
 const warnings = ref([])
 const armando = ref(false)
 const asignando = ref(false)
+const ordenando = ref(false)
 
 const SIGUIENTE = { PLANIFICADO: 'EN_PREPARACION', EN_PREPARACION: 'CARGADO', CARGADO: 'EN_RUTA' }
 const siguienteEstado = computed(() => detalle.value ? SIGUIENTE[detalle.value.estado] : null)
@@ -341,6 +356,29 @@ async function mover(idx, delta) {
     detalle.value = _obj(resp)
   } catch (e) {
     toast.error(e?.message || 'No se pudo reordenar')
+  }
+}
+
+const puedeOrdenar = computed(() =>
+  detalle.value?.recorridos_aprendidos > 0
+  && detalle.value.pedidos.length > 1
+  && !['EN_RUTA', 'CERRADO'].includes(detalle.value.estado))
+const textoRecorrido = computed(() => {
+  const n = detalle.value?.recorridos_aprendidos
+  if (n == null || !detalle.value.pedidos.length) return ''
+  if (!n) return 'Primera vez en esta zona: se aprende del orden en que entregue el repartidor.'
+  return `Recorrido aprendido ${n === 1 ? 'del último reparto' : `de los últimos ${n} repartos`} de la zona.`
+})
+
+async function ordenarRecorrido() {
+  ordenando.value = true
+  try {
+    detalle.value = _obj(await api.post(`/api/repartos/${detalle.value.id}/ordenar-recorrido`, {}))
+    toast.success('Paradas ordenadas según el recorrido de la zona')
+  } catch (e) {
+    toast.error(e?.message || 'No se pudo ordenar el recorrido')
+  } finally {
+    ordenando.value = false
   }
 }
 

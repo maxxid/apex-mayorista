@@ -269,6 +269,7 @@ def entregar(
     reparto_pedido.foto_path = foto_path
     reparto_pedido.lat_entrega = lat
     reparto_pedido.lng_entrega = lng
+    reparto_pedido.entregado_en = datetime.now(timezone.utc)
 
     if pedido.condicion_pago == "CUENTA_CORRIENTE":
         reparto_pedido.cobrado = 0.0

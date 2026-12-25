@@ -17,6 +17,7 @@ from app.models.pedido import Pedido
 from app.models.reparto import Reparto, RepartoPedido
 from app.models.usuario import Usuario
 from app.models.zona import Zona
+from app.services import recorrido_service
 
 ESTADOS = ("PLANIFICADO", "EN_PREPARACION", "CARGADO", "EN_RUTA", "CERRADO")
 ESTADOS_ACTIVOS = ("PLANIFICADO", "EN_PREPARACION", "CARGADO", "EN_RUTA")
@@ -155,6 +156,19 @@ def agregar_pedido(
     return rp
 
 
+def agregar_pedidos(db: Session, reparto: Reparto, pedidos: List[Pedido]) -> None:
+    """Agrega paradas y las ubica en el recorrido, salvo que alguien lo haya
+    acomodado a mano: en ese caso van al final y no se mueve nada."""
+    acomodar = recorrido_service.sigue_lo_sugerido(db, reparto)
+    try:
+        for pedido in pedidos:
+            agregar_pedido(db, reparto, pedido)
+    finally:
+        db.refresh(reparto)
+        if acomodar:
+            recorrido_service.ordenar(db, reparto)
+
+
 def quitar_pedido(db: Session, reparto: Reparto, pedido_id: int) -> bool:
     if reparto.estado not in ("PLANIFICADO", "EN_PREPARACION"):
         raise ValueError("Solo se pueden quitar pedidos en PLANIFICADO o EN_PREPARACION")
@@ -236,6 +250,7 @@ def armar_por_zona_y_dia(
     for pedido in pedidos_pendientes_para_zona(db, fecha, zona.id):
         agregar_pedido(db, reparto, pedido)
     db.refresh(reparto)
+    recorrido_service.ordenar(db, reparto)
     return reparto
 
 

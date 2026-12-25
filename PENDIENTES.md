@@ -111,6 +111,14 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Repartos: recorrido aprendido por zona — 24/12/2026
+
+- **Aprende solo:** cada entrega guarda la hora (`reparto_pedidos.entregado_en`). `recorrido_service.py` calcula el orden habitual con los últimos 6 repartos de la zona, por mayoría; no hay tabla del recorrido.
+- **Qué no cuenta:** reprogramados, Autoventa y los días en que se cargó todo junto (mediana menor a 60 s entre paradas).
+- **Clientes nuevos:** van donde menos desvían (línea recta), con la ubicación de la ficha, de una entrega anterior o del pedido tomado en el local. Sin ubicación quedan al final, marcados.
+- **Pantallas:** *Armar automático* ya sale ordenado y *Ordenar recorrido* lo reaplica (`POST /api/repartos/{id}/ordenar-recorrido`, antes de salir). Si se acomodó a mano, agregar pedidos no lo cambia. Hoja de Ruta muestra el número de visita real.
+- **Tests:** `tests/test_recorrido_aprendido.py`.
+
 ### Productos: edición rápida y filtro por marca — 24/12/2026
 
 - **Edición rápida:** botón en Productos (admin/encargado, no en celular) que vuelve editable la grilla: nombre, código, marca, costo, precio unitario y de bulto, unidades por bulto, stock y categoría. Tab avanza, Enter baja, Esc deshace, Ctrl+S guarda. Nada se guarda hasta confirmar.

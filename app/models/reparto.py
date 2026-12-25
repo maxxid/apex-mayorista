@@ -58,6 +58,8 @@ class RepartoPedido(Base):
     foto_path = Column(String(500), nullable=True)
     lat_entrega = Column(Float, nullable=True)
     lng_entrega = Column(Float, nullable=True)
+    # Hora de la visita: con esto se aprende el recorrido de la zona.
+    entregado_en = Column(DateTime, nullable=True)
 
     cobrado = Column(Float, nullable=False, default=0.0)
     medio_cobro = Column(String(30), nullable=True)

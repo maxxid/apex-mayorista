@@ -568,6 +568,10 @@ def _migrate_new_columns():
         if "origen" not in existentes_rep:
             conn.execute(sa.text("ALTER TABLE repartos ADD COLUMN origen VARCHAR(20) NOT NULL DEFAULT 'REPARTO'"))
             conn.commit()
+        existentes_rp = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(reparto_pedidos)"))]
+        if existentes_rp and "entregado_en" not in existentes_rp:
+            conn.execute(sa.text("ALTER TABLE reparto_pedidos ADD COLUMN entregado_en DATETIME"))
+            conn.commit()
         existentes_cr = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(cajas_reparto)"))]
         if "monto_inicial" not in existentes_cr:
             conn.execute(sa.text("ALTER TABLE cajas_reparto ADD COLUMN monto_inicial FLOAT NOT NULL DEFAULT 0.0"))

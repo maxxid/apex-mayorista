@@ -87,7 +87,7 @@ Los pedidos que entran después del corte van al reparto siguiente.
 **Pantalla:** Repartos. **Horario sugerido:** armar a las 18 h, cargar a las 7 h.
 
 1. Elegir la **fecha en que sale** el reparto, la zona y el repartidor.
-2. Tocar *Armar automático* y ordenar las paradas con las flechas.
+2. Tocar *Armar automático*. Las paradas salen en el orden que el repartidor hizo en los repartos anteriores de la zona. Revisar los clientes marcados como nuevos y acomodarlos con las flechas si hace falta. La primera vez en una zona todavía no hay recorrido aprendido: se ordena a mano.
 3. Revisar *Pedidos pendientes* por si falta alguno.
 4. Pasar a **EN_PREPARACION**. Avisa si falta stock.
 5. Juntar la mercadería con el *Consolidado de carga*. La columna *Falta* tiene que quedar en cero, o hay que quitar o ajustar pedidos.
@@ -107,6 +107,8 @@ En cada parada:
 3. Si falta algo, bajar la cantidad de ese producto. El monto a cobrar se recalcula solo, con las promociones incluidas.
 4. Elegir el medio: efectivo, transferencia o cheque.
 5. Pedir la firma, sacar foto si hace falta y confirmar **en el momento**, no al final del día.
+
+El sistema aprende el recorrido de la zona del orden en que se confirman las entregas. Si se cargan todas juntas al volver, ese día no enseña nada.
 
 | Qué pasó | Qué hacer |
 |---|---|

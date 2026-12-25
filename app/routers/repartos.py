@@ -6,7 +6,7 @@ from typing import Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.auth.dependencies import require_role
 from app.database import get_db
@@ -15,7 +15,7 @@ from app.models.reparto import Reparto, RepartoPedido
 from app.models.usuario import Usuario
 from app.models.zona import Zona
 from app.schemas.common import RespuestaData, RespuestaLista
-from app.services import consolidado_service, entrega_service, reparto_service
+from app.services import consolidado_service, entrega_service, recorrido_service, reparto_service
 
 router = APIRouter(prefix="/api/repartos", tags=["Repartos"])
 
@@ -37,7 +37,7 @@ def _fecha(valor: Optional[str]) -> datetime:
         raise HTTPException(status_code=400, detail=f"Fecha inválida: '{valor}'. Usar YYYY-MM-DD")
 
 
-def _rp_to_dict(rp: RepartoPedido) -> dict:
+def _rp_to_dict(rp: RepartoPedido, origen_recorrido: Optional[str] = None) -> dict:
     pedido = rp.pedido
     descuentos = entrega_service.descuentos_unitarios(pedido) if pedido else {}
     cliente = pedido.cliente if pedido else None
@@ -47,6 +47,9 @@ def _rp_to_dict(rp: RepartoPedido) -> dict:
         "numero": pedido.numero if pedido else None,
         "orden": rp.orden,
         "estado_entrega": rp.estado_entrega,
+        "entregado_en": rp.entregado_en.isoformat() if rp.entregado_en else None,
+        # APRENDIDO | UBICADO | SIN_DATO (ver recorrido_service)
+        "origen_recorrido": origen_recorrido,
         "estado_pedido": pedido.estado if pedido else None,
         "cliente_id": cliente.id if cliente else None,
         "cliente_nombre": cliente.nombre if cliente else None,
@@ -75,6 +78,8 @@ def _rp_to_dict(rp: RepartoPedido) -> dict:
 
 
 def _reparto_to_dict(r: Reparto, incluir_pedidos: bool = True) -> dict:
+    sugerido = recorrido_service.sugerir(object_session(r), r) if incluir_pedidos else None
+    origen = sugerido["origen"] if sugerido else {}
     return {
         "id": r.id,
         "fecha": r.fecha.isoformat() if r.fecha else None,
@@ -87,8 +92,10 @@ def _reparto_to_dict(r: Reparto, incluir_pedidos: bool = True) -> dict:
         "vehiculo": r.vehiculo,
         "notas": r.notas,
         "paradas": len(r.pedidos),
+        # De cuántos repartos se aprendió el recorrido (None: el reparto no tiene zona).
+        "recorridos_aprendidos": sugerido["recorridos"] if sugerido else None,
         "pedidos": [
-            _rp_to_dict(rp) for rp in sorted(r.pedidos, key=lambda x: (x.orden or 0, x.id))
+            _rp_to_dict(rp, origen.get(rp.pedido.cliente_id) if rp.pedido else None) for rp in sorted(r.pedidos, key=lambda x: (x.orden or 0, x.id))
         ] if incluir_pedidos else [],
     }
 
@@ -174,13 +181,12 @@ def crear(
             db, _fecha(data.fecha), zona=zona, repartidor=repartidor,
             vehiculo=data.vehiculo, notas=data.notas,
         )
-    for pedido_id in data.pedido_ids:
-        pedido = db.query(Pedido).filter(Pedido.id == pedido_id).first()
-        if pedido:
-            try:
-                reparto_service.agregar_pedido(db, reparto, pedido)
-            except ValueError as e:
-                raise HTTPException(status_code=400, detail=str(e))
+    if data.pedido_ids:
+        pedidos = [db.query(Pedido).filter(Pedido.id == pid).first() for pid in data.pedido_ids]
+        try:
+            reparto_service.agregar_pedidos(db, reparto, [p for p in pedidos if p])
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
     db.refresh(reparto)
     return RespuestaData(data=_reparto_to_dict(reparto), message="Reparto creado")
 
@@ -237,14 +243,16 @@ def agregar_pedidos(
     reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
     if not reparto:
         raise HTTPException(status_code=404, detail="Reparto no encontrado")
+    pedidos = []
     for pedido_id in data.pedido_ids:
         pedido = db.query(Pedido).filter(Pedido.id == pedido_id).first()
         if not pedido:
             raise HTTPException(status_code=404, detail=f"Pedido {pedido_id} no encontrado")
-        try:
-            reparto_service.agregar_pedido(db, reparto, pedido)
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
+        pedidos.append(pedido)
+    try:
+        reparto_service.agregar_pedidos(db, reparto, pedidos)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     db.refresh(reparto)
     return RespuestaData(data=_reparto_to_dict(reparto), message="Pedidos agregados")
 
@@ -305,6 +313,29 @@ def reordenar(
     return RespuestaData(data=_reparto_to_dict(reparto), message="Orden actualizado")
 
 
+@router.post("/{reparto_id}/ordenar-recorrido", response_model=RespuestaData)
+def ordenar_recorrido(
+    reparto_id: int,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_GESTION)),
+):
+    """Acomoda las paradas según el recorrido aprendido de la zona."""
+    reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
+    if not reparto:
+        raise HTTPException(status_code=404, detail="Reparto no encontrado")
+    if reparto.estado in ("EN_RUTA", "CERRADO"):
+        raise HTTPException(status_code=400, detail="El reparto ya salió: no se cambia el orden")
+    sugerido = recorrido_service.ordenar(db, reparto)
+    if not sugerido:
+        raise HTTPException(status_code=400, detail="El reparto no tiene zona")
+    if not sugerido["recorridos"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Todavía no hay un recorrido aprendido en esta zona. Se aprende con el primer reparto.",
+        )
+    return RespuestaData(data=_reparto_to_dict(reparto), message="Recorrido ordenado")
+
+
 @router.post("/{reparto_id}/armar-por-zona", response_model=RespuestaData)
 def armar_por_zona(
     reparto_id: int,
@@ -323,6 +354,7 @@ def armar_por_zona(
         raise HTTPException(status_code=404, detail="Zona no encontrada")
     fecha = _fecha(data.fecha) if data.fecha else reparto.fecha
     agregados = 0
+    acomodar = recorrido_service.sigue_lo_sugerido(db, reparto)
     for pedido in reparto_service.pedidos_pendientes_para_zona(db, fecha, zona.id):
         try:
             reparto_service.agregar_pedido(db, reparto, pedido)
@@ -330,6 +362,8 @@ def armar_por_zona(
         except ValueError:
             continue
     db.refresh(reparto)
+    if acomodar:
+        recorrido_service.ordenar(db, reparto)
     return RespuestaData(
         data=_reparto_to_dict(reparto),
         message=f"{agregados} pedido(s) agregados a la hoja de ruta",

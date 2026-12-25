@@ -42,6 +42,13 @@
         </button>
       </div>
 
+      <p
+        v-if="detalle.recorridos_aprendidos === 0 && detalle.estado === 'EN_RUTA' && detalle.pedidos.length > 1"
+        class="rounded-2xl p-3 text-xs text-brand-800 dark:text-brand-200 bg-brand-50 dark:bg-brand-900/20"
+      >
+        <strong>Primera vez en esta zona.</strong> Entregá en el orden que te convenga y marcá cada entrega en el momento: la próxima vez la hoja sale ordenada así.
+      </p>
+
       <div
         v-for="(p, idx) in detalle.pedidos"
         :key="p.pedido_id"
@@ -61,6 +68,7 @@
               :class="p.estado_entrega === 'PENDIENTE' ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'">
               {{ p.estado_entrega }}
             </span>
+            <span v-if="ordenVisita[p.pedido_id]" class="block mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">Visita {{ ordenVisita[p.pedido_id] }}</span>
           </div>
         </div>
         <div class="flex items-center gap-2">
@@ -220,6 +228,14 @@ const cobraEnPuerta = computed(() => !['CUENTA_CORRIENTE', 'ANTICIPADO'].include
 const entregaDiferencia = computed(() => cobraEnPuerta.value ? entregaTotal.value - Number(entregaMonto.value || 0) : 0)
 const entregaDeuda = computed(() => entregaDiferencia.value > 0.02 ? entregaDiferencia.value : 0)
 const cobroDeMas = computed(() => entregaDiferencia.value < -0.02)
+
+// En qué orden se fue visitando: es lo que aprende el recorrido de la zona.
+const ordenVisita = computed(() => Object.fromEntries(
+  (detalle.value?.pedidos || [])
+    .filter(p => p.entregado_en && p.estado_entrega !== 'REPROGRAMADO')
+    .sort((a, b) => a.entregado_en.localeCompare(b.entregado_en))
+    .map((p, i) => [p.pedido_id, i + 1])
+))
 
 function recalcularMonto() { entregaMonto.value = entregaTotal.value }
 
