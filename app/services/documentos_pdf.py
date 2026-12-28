@@ -4,6 +4,7 @@ reportlab es opcional: la app arranca sin él y el PDF falla con un mensaje clar
 solo cuando se pide (mismo criterio que `analisis_precios_pdf`).
 """
 
+import textwrap
 from io import BytesIO
 from datetime import datetime
 
@@ -222,6 +223,8 @@ def _story_pedido_entrega(pedido):
         ["Condición de pago", _pago_label(getattr(pedido, "condicion_pago", None))],
         ["Entrega", fecha_entrega],
     ]
+    if (getattr(pedido, "observaciones", None) or "").strip():
+        extra.append(["Observaciones", textwrap.fill(pedido.observaciones.strip(), 85)])
     linea = (
         f"Pedido {pedido.numero or '—'} · "
         f"{datetime.now().strftime('%d/%m/%Y %H:%M')}"

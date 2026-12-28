@@ -363,6 +363,8 @@ def crear(
     cliente = _cliente_o_404(db, data.cliente_id)
     preventista_id = user.id if _es_preventista(user) else (data.preventista_id or user.id)
     preventista = db.query(Usuario).filter(Usuario.id == preventista_id).first()
+    productos = [_producto_o_404(db, item.producto_id) for item in data.items]
+    pedido = None
     try:
         pedido = pedido_service.crear_borrador(
             db, cliente, preventista,
@@ -373,13 +375,17 @@ def crear(
             pedido.lat_captura = data.lat
         if data.lng is not None:
             pedido.lng_captura = data.lng
-        for item in data.items:
-            producto = _producto_o_404(db, item.producto_id)
+        for producto, item in zip(productos, data.items):
             pedido_service.agregar_item(
-                db, pedido, producto, item.cantidad, item.unidad_pedido
+                db, pedido, producto, item.cantidad, item.unidad_pedido, commit=False
             )
+        db.commit()
         db.refresh(pedido)
     except ValueError as e:
+        db.rollback()
+        if pedido is not None:  # que no quede un pedido vacío
+            db.delete(pedido)
+            db.commit()
         raise HTTPException(status_code=400, detail=str(e))
     auditoria_service.registrar(db, user.id, "pedido_creado", None, pedido.numero, {
         "pedido_id": pedido.id, "cliente_id": cliente.id, "estado": pedido.estado,
@@ -821,28 +827,54 @@ def actualizar(
                 raise ValueError("Condición de pago inválida")
             pedido.condicion_pago = data.condicion_pago
         if data.observaciones is not None:
-            pedido.observaciones = data.observaciones
-        if data.fecha_entrega is not None:
+            pedido.observaciones = data.observaciones.strip() or None
+        if "fecha_entrega" in data.model_fields_set:  # null la borra
             pedido.fecha_entrega = data.fecha_entrega
         if data.lat_captura is not None:
             pedido.lat_captura = data.lat_captura
         if data.lng_captura is not None:
             pedido.lng_captura = data.lng_captura
         if data.items is not None:
+            productos = [_producto_o_404(db, item.producto_id) for item in data.items]
             for item in list(pedido.items):
                 db.delete(item)
             db.flush()
-            for item in data.items:
-                producto = _producto_o_404(db, item.producto_id)
+            db.expire(pedido, ["items"])
+            for producto, item in zip(productos, data.items):
                 pedido_service.agregar_item(
-                    db, pedido, producto, item.cantidad, item.unidad_pedido
+                    db, pedido, producto, item.cantidad, item.unidad_pedido, commit=False
                 )
         pedido_service.recalcular_totales(db, pedido)
         db.commit()
         db.refresh(pedido)
     except ValueError as e:
+        db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
     return RespuestaData(data=_pedido_to_dict(pedido), message="Pedido actualizado")
+
+
+@router.post("/{pedido_id}/reabrir", response_model=RespuestaData)
+def reabrir(
+    pedido_id: int,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    """Vuelve a Nuevos un pedido confirmado, para modificarlo."""
+    pedido = db.query(Pedido).filter(Pedido.id == pedido_id).first()
+    if not pedido:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
+    _autorizar_pedido(user, pedido)
+    estaba_confirmado = pedido.estado == "CONFIRMADO"
+    try:
+        pedido = pedido_service.reabrir(db, pedido)
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+    if estaba_confirmado:
+        auditoria_service.registrar(db, user.id, "pedido_reabierto", None, pedido.numero, {
+            "pedido_id": pedido.id,
+        })
+    return RespuestaData(data=_pedido_to_dict(pedido), message=f"Pedido {pedido.numero} abierto para modificar")
 
 
 @router.post("/{pedido_id}/confirmar", response_model=RespuestaData)

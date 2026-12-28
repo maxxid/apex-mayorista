@@ -13,9 +13,17 @@
       <input
         v-model="busquedaCliente"
         type="text"
-        placeholder="Buscar por código, nombre o documento"
+        placeholder="Buscar por código, nombre, dirección, zona o documento"
         class="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none focus:border-brand-500"
       />
+      <button
+        v-if="visitaHoy"
+        type="button"
+        class="px-3 py-1.5 rounded-full text-xs font-bold border transition"
+        :class="soloHoy ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'"
+        :aria-pressed="soloHoy"
+        @click="soloHoy = !soloHoy"
+      >Visita de hoy ({{ visitaHoy }})</button>
       <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 max-h-[75vh] overflow-y-auto">
         <button
           v-for="c in clientesFiltrados"
@@ -27,11 +35,12 @@
           <span class="font-mono-data font-bold text-sm text-brand-600 dark:text-brand-400 w-14 shrink-0">{{ c.codigo_cliente }}</span>
           <span class="min-w-0 flex-1">
             <span class="block text-sm font-medium text-slate-800 dark:text-slate-100 truncate">{{ c.nombre }}</span>
-            <span class="block text-[11px] text-slate-400 truncate">{{ c.zona_nombre || 'Sin zona' }} · {{ c.numero_documento || 'S/D' }}</span>
+            <span class="block text-[11px] text-slate-400 truncate">{{ c.zona_nombre || 'Sin zona' }}<template v-if="c.direccion"> · {{ c.direccion }}</template></span>
+            <span v-if="sinTerminar[c.id]" class="block text-[11px] font-semibold text-amber-700 dark:text-amber-300">Pedido sin confirmar · {{ fc(sinTerminar[c.id].total) }}</span>
           </span>
           <i class="fa-solid fa-chevron-right text-slate-300 text-xs"></i>
         </button>
-        <p v-if="!clientesFiltrados.length" class="px-3 py-8 text-center text-xs text-slate-400">Sin resultados.</p>
+        <p v-if="!clientesFiltrados.length" class="px-3 py-8 text-center text-xs text-slate-400">{{ cargandoClientes ? 'Cargando clientes…' : 'Sin resultados.' }}</p>
       </div>
     </div>
 
@@ -66,6 +75,12 @@
           </div>
         </div>
 
+        <p v-if="avisoRetomado" class="mt-1.5 rounded-xl bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">{{ avisoRetomado }}</p>
+        <div v-if="pendienteEntrega" class="mt-1.5 rounded-xl bg-sky-50 dark:bg-sky-900/20 px-3 py-2 text-xs text-sky-800 dark:text-sky-200 flex items-center gap-2">
+          <span class="flex-1">Ya tiene el pedido {{ pendienteEntrega.numero }} sin entregar, por {{ fc(pendienteEntrega.total) }}.</span>
+          <button v-if="pendienteEntrega.estado === 'CONFIRMADO' && !itemsCarrito.length" type="button" class="font-bold underline shrink-0" :disabled="guardando" @click="modificarPendiente">Modificarlo</button>
+        </div>
+
         <!-- Chips + buscador -->
         <div class="flex gap-1.5 overflow-x-auto py-2">
           <button
@@ -83,7 +98,6 @@
           type="text"
           placeholder="Buscar producto, marca o código"
           class="w-full mb-1 px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none focus:border-brand-500"
-          @keyup.enter="cargarCatalogo"
         />
       </div>
 
@@ -152,7 +166,7 @@
             <button v-if="vendeBultoProducto(p)" type="button" class="flex-1 py-1.5 rounded-lg bg-brand-600 text-white text-[11px] font-bold" @click="agregar(p.id, 'bulto')">+1b</button>
           </div>
         </div>
-        <p v-if="!productosGrid.length" class="col-span-2 sm:col-span-3 lg:col-span-4 text-center text-xs text-slate-400 py-10">Sin productos.</p>
+        <p v-if="!productosGrid.length" class="col-span-2 sm:col-span-3 lg:col-span-4 text-center text-xs text-slate-400 py-10">{{ cargandoCatalogo ? 'Cargando productos…' : 'Sin productos.' }}</p>
       </div>
 
       <!-- No compró -->
@@ -164,13 +178,13 @@
       <div class="fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-slate-900/95 border-t border-slate-200 dark:border-slate-800 px-3 py-2">
         <div class="max-w-3xl mx-auto flex items-center gap-2">
           <button type="button" class="min-w-0 flex-1 text-left" @click="showCarrito = true">
-            <span class="block text-[10px] text-slate-400 uppercase">🛒 {{ itemsCarrito.length }} ítems</span>
+            <span class="block text-[10px] text-slate-400 uppercase">🛒 {{ itemsCarrito.length }} ítems<template v-if="guardando"> · guardando…</template></span>
             <span class="block text-lg font-mono-data font-bold text-slate-900 dark:text-white">{{ fc(pedido?.total) }}</span>
           </button>
           <button
             type="button"
             class="px-4 py-3 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-50"
-            :disabled="!itemsCarrito.length || confirmando"
+            :disabled="!itemsCarrito.length || confirmando || guardando"
             @click="confirmarFlow"
           >
             <i :class="confirmando ? 'fa-solid fa-circle-notch animate-spin' : 'fa-solid fa-arrow-right'"></i>
@@ -197,10 +211,22 @@
             <p v-if="item.oferta_info" class="text-[10px] font-semibold text-amber-700 dark:text-amber-300">🏷 {{ item.oferta_info.split(' · oferta #')[0] }}</p>
           </div>
           <template v-if="!item.es_bonificacion">
-            <button type="button" class="w-6 h-6 rounded bg-slate-100 dark:bg-slate-800 text-xs" @click="cambiarCantidad(item, item.cantidad - 1)">&minus;</button>
-            <button type="button" class="w-6 h-6 rounded bg-slate-100 dark:bg-slate-800 text-xs" @click="cambiarCantidad(item, item.cantidad + 1)">+</button>
+            <button type="button" class="w-8 h-8 rounded bg-slate-100 dark:bg-slate-800 text-sm" :aria-label="`Quitar uno de ${item.producto_nombre}`" @click="sumar(item, -1)">&minus;</button>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              inputmode="decimal"
+              :value="item.cantidad"
+              :aria-label="`Cantidad de ${item.producto_nombre}`"
+              class="w-14 h-8 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-center text-xs font-mono-data font-bold text-slate-800 dark:text-slate-100"
+              @focus="$event.target.select()"
+              @keyup.enter="$event.target.blur()"
+              @change="escribirCantidad(item, $event)"
+            />
+            <button type="button" class="w-8 h-8 rounded bg-slate-100 dark:bg-slate-800 text-sm" :aria-label="`Agregar uno de ${item.producto_nombre}`" @click="sumar(item, 1)">+</button>
           </template>
-          <span class="w-16 text-right text-xs font-mono-data font-bold">{{ fc(item.subtotal) }}</span>
+          <span class="min-w-16 whitespace-nowrap text-right text-xs font-mono-data font-bold">{{ fc(item.subtotal) }}</span>
           <button v-if="!item.es_bonificacion" type="button" class="w-6 h-6 text-rose-400" @click="quitar(item)"><i class="fa-solid fa-xmark text-xs"></i></button>
         </div>
         <p v-if="!itemsCarrito.length" class="text-center text-xs text-slate-400 py-6">Carrito vacío.</p>
@@ -209,6 +235,14 @@
           <template v-if="g.monto > 0"> · <span class="font-bold text-emerald-600 dark:text-emerald-400">−{{ fc(g.monto) }}</span></template>
           <template v-if="g.faltan"> · faltan {{ g.faltan }} u. para el próximo precio de bulto</template>
         </p>
+        <div v-if="pedido" class="grid gap-2 pt-1 sm:grid-cols-2">
+          <label class="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">Entregar el (opcional)
+            <input v-model="fechaEntrega" type="date" :min="hoyLocal()" class="mt-1 w-full px-2 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100" @change="guardarDatos({ fecha_entrega: fechaEntrega || null })" />
+          </label>
+          <label class="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">Nota para depósito y reparto
+            <textarea v-model="nota" rows="1" maxlength="300" placeholder="Ej.: entregar después de las 17" class="mt-1 w-full px-2 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100" @change="guardarDatos({ observaciones: nota })"></textarea>
+          </label>
+        </div>
         <div class="text-sm space-y-1 pt-1">
           <div class="flex justify-between text-slate-500"><span>Subtotal</span><span class="font-mono-data">{{ fc(pedido?.subtotal) }}</span></div>
           <div class="flex justify-between text-rose-500"><span>Descuento</span><span class="font-mono-data">−{{ fc(pedido?.descuento) }}</span></div>
@@ -242,8 +276,8 @@
             <button v-if="vendeBultoProducto(detalleProducto)" type="button" class="px-2.5 py-1.5 text-xs font-bold" :class="detalleUnidad === 'bulto' ? 'bg-brand-600 text-white' : 'text-slate-500'" @click="detalleUnidad = 'bulto'">B</button>
           </div>
           <button type="button" class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800" @click="detalleCantidad = Math.max(1, detalleCantidad - 1)">−</button>
-          <span class="w-8 text-center font-mono-data font-bold text-sm">{{ detalleCantidad }}</span>
-          <button type="button" class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800" @click="detalleCantidad++">+</button>
+          <input v-model.number="detalleCantidad" type="number" min="1" step="any" inputmode="decimal" aria-label="Cantidad" class="w-16 h-8 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-center font-mono-data font-bold text-sm text-slate-800 dark:text-slate-100" @focus="$event.target.select()" @keyup.enter="agregarDesdeDetalle" />
+          <button type="button" class="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800" @click="detalleCantidad = (Number(detalleCantidad) || 0) + 1">+</button>
           <button type="button" class="ml-auto px-3 py-2 rounded-lg bg-brand-600 text-white text-xs font-bold" @click="agregarDesdeDetalle">Agregar</button>
         </div>
       </div>
@@ -277,6 +311,7 @@
     <div v-if="showNoCompro" class="fixed inset-0 z-40 bg-black/50 flex items-end sm:items-center justify-center p-2">
       <div class="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl p-4 space-y-3">
         <h2 class="font-bold text-sm text-slate-800 dark:text-slate-100">¿Por qué no compró?</h2>
+        <p v-if="itemsCarrito.length" class="text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-900/20 rounded-lg p-2">El carrito tiene {{ fc(pedido?.total) }}. Al registrar se descarta.</p>
         <select v-model="motivoNoCompra" class="w-full px-2 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100">
           <option value="sin_plata">Sin plata</option>
           <option value="sin_espacio">Sin espacio</option>
@@ -288,7 +323,7 @@
         <textarea v-model="motivoTexto" rows="2" placeholder="Detalle (opcional)" class="w-full px-2 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"></textarea>
         <div class="flex gap-2">
           <button type="button" class="flex-1 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-600 dark:text-slate-300" @click="showNoCompro = false">Cancelar</button>
-          <button type="button" class="flex-1 py-2 rounded-lg bg-amber-600 text-white text-sm font-bold" @click="registrarNoCompro">Registrar</button>
+          <button type="button" class="flex-1 py-2 rounded-lg bg-amber-600 text-white text-sm font-bold disabled:opacity-50" :disabled="confirmando" @click="registrarNoCompro">Registrar</button>
         </div>
       </div>
     </div>
@@ -311,7 +346,8 @@
     <div v-if="pedidoConfirmado" class="fixed inset-0 z-40 bg-black/50 flex items-center justify-center p-4">
       <div class="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl p-6 text-center space-y-3">
         <i class="fa-solid fa-circle-check text-4xl text-emerald-500"></i>
-        <p class="font-bold text-slate-800 dark:text-slate-100">Pedido confirmado</p>
+        <p class="font-bold text-slate-800 dark:text-slate-100">Pedido {{ pedido?.numero }} confirmado</p>
+        <p class="text-sm text-slate-500 dark:text-slate-400">{{ cliente?.nombre }} · {{ fc(pedido?.total) }}</p>
         <button type="button" class="px-4 py-2 rounded-lg bg-brand-600 text-white text-sm font-semibold" @click="nuevoPedido">Tomar otro pedido</button>
       </div>
     </div>
@@ -319,7 +355,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '@/services/api'
 import { useToastStore } from '@/stores/toasts'
@@ -365,6 +401,16 @@ const promoSeleccionada = ref('')
 const waMensajeError = ref('')
 const motivoNoCompra = ref('sin_plata')
 const motivoTexto = ref('')
+const soloHoy = ref(false)
+const cargandoClientes = ref(false)
+const cargandoCatalogo = ref(false)
+const sinTerminar = ref({})
+const pendienteEntrega = ref(null)
+const avisoRetomado = ref('')
+const fechaEntrega = ref('')
+const nota = ref('')
+const pendientes = ref(0)
+const guardando = computed(() => pendientes.value > 0)
 
 const itemsCarrito = computed(() => pedido.value?.items || [])
 const diaVisita = computed(() => cliente.value?.dia_visita != null ? DIAS[cliente.value.dia_visita] : '')
@@ -378,12 +424,18 @@ const semaforo = computed(() => {
   return 'bg-emerald-500'
 })
 
+// 0 = lunes, igual que en la ficha del cliente.
+const HOY = (new Date().getDay() + 6) % 7
+const visitaHoy = computed(() => clientes.value.filter(c => c.dia_visita === HOY).length)
 const clientesFiltrados = computed(() => {
   const q = busquedaCliente.value.trim().toLowerCase()
-  if (!q) return clientes.value
-  return clientes.value.filter(c =>
+  const base = soloHoy.value ? clientes.value.filter(c => c.dia_visita === HOY) : clientes.value
+  if (!q) return base
+  return base.filter(c =>
     String(c.codigo_cliente || '').toLowerCase().includes(q) ||
     (c.nombre || '').toLowerCase().includes(q) ||
+    (c.direccion || '').toLowerCase().includes(q) ||
+    (c.zona_nombre || '').toLowerCase().includes(q) ||
     String(c.numero_documento || '').toLowerCase().includes(q)
   )
 })
@@ -433,38 +485,123 @@ function vendeBultoProducto(p) {
 function _lista(resp) { return Array.isArray(resp) ? resp : (resp?.data || []) }
 function _obj(resp) { return resp?.data && !Array.isArray(resp.data) ? resp.data : resp }
 
-async function cargarClientes() {
-  try {
-    const resp = await api.get('/api/clientes', { order_by: 'codigo', page_size: 200 })
-    clientes.value = _lista(resp)
-  } catch (e) {
-    toast.error(e?.message || 'No se pudieron cargar los clientes')
-  }
+function hoyLocal() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-async function elegirCliente(c) {
+// Los cambios se mandan de a uno y en orden: con toques rápidos, dos pedidos al
+// servidor a la vez se pisaban la cantidad.
+let cola = Promise.resolve()
+function enFila(tarea, mensajeError) {
+  pendientes.value++
+  const turno = cola.then(tarea).then(() => true, (e) => {
+    toast.error(e?.message || mensajeError)
+    return false
+  })
+  cola = turno.finally(() => { pendientes.value-- })
+  return turno
+}
+
+async function cargarClientes() {
+  cargandoClientes.value = true
+  try {
+    const params = { order_by: 'codigo', page_size: 1000 }
+    let lista = []
+    for (let page = 1; page <= 20; page++) {
+      const resp = await api.getFull('/api/clientes', { ...params, page })
+      lista = lista.concat(resp?.data || [])
+      if (!resp?.data?.length || lista.length >= (resp?.total || 0)) break
+    }
+    clientes.value = lista
+  } catch (e) {
+    toast.error(e?.message || 'No se pudieron cargar los clientes')
+  } finally { cargandoClientes.value = false }
+  await cargarSinTerminar()
+}
+
+function esMio(p) { return p.preventista_id === auth.currentUser?.id }
+
+async function cargarSinTerminar() {
+  try {
+    const mapa = {}
+    for (const p of _lista(await api.get('/api/pedidos', { estado: 'BORRADOR', page_size: 200 }))) {
+      if (esMio(p) && p.total > 0 && !mapa[p.cliente_id]) mapa[p.cliente_id] = p
+    }
+    sinTerminar.value = mapa
+  } catch { sinTerminar.value = {} }
+}
+
+function tomarPedido(p) {
+  pedido.value = p
+  if (p?.condicion_pago) condicionPago.value = p.condicion_pago
+  fechaEntrega.value = (p?.fecha_entrega || '').slice(0, 10)
+  nota.value = p?.observaciones || ''
+}
+
+function limpiarPedido() {
+  pedido.value = null
+  pendienteEntrega.value = null
+  avisoRetomado.value = ''
+  fechaEntrega.value = ''
+  nota.value = ''
+  habitual.value = []
+  catalogo.value = []
+  searchProducto.value = ''
+}
+
+// El pedido no se crea al elegir el cliente sino con el primer producto: así
+// mirar la ficha no deja pedidos vacíos en Nuevos.
+async function elegirCliente(c, abierto = null) {
+  await cola
+  limpiarPedido()
   cliente.value = c
   condicionPago.value = c.condicion_pago || 'CONTRA_ENTREGA'
   chip.value = 'habitual'
-  habitual.value = []
-  catalogo.value = []
-  try {
-    pedido.value = _obj(await api.post('/api/pedidos', {
-      cliente_id: c.id,
-      condicion_pago: condicionPago.value,
-    }))
-  } catch (e) {
-    toast.error(e?.message || 'No se pudo crear el pedido')
-  }
-  await Promise.all([cargarHabitual(), cargarCatalogo(), cargarOfertas()])
+  await Promise.all([retomarPedido(c, abierto), cargarHabitual(), cargarCatalogo(), cargarOfertas()])
 }
 
-function cambiarCliente() {
+async function retomarPedido(c, abierto) {
+  try {
+    const previos = _lista(await api.get('/api/pedidos', { cliente_id: c.id, page_size: 50 }))
+    if (cliente.value?.id !== c.id) return
+    const elegido = abierto || previos.find(p => p.estado === 'BORRADOR' && esMio(p))
+    pendienteEntrega.value = previos.find(p =>
+      ['CONFIRMADO', 'PREPARADO', 'EN_RUTA', 'REPROGRAMADO'].includes(p.estado) && p.id !== elegido?.id) || null
+    if (!elegido) return
+    const completo = abierto || _obj(await api.get(`/api/pedidos/${elegido.id}`))
+    if (cliente.value?.id !== c.id || pedido.value) return
+    tomarPedido(completo)
+    if (completo.items?.length) {
+      const dia = new Date(`${completo.fecha_pedido}`.replace(/(Z|[+-]\d\d:\d\d)?$/, m => m || 'Z'))
+      const deHoy = dia.toDateString() === new Date().toDateString()
+      avisoRetomado.value = `Seguís el pedido ${completo.numero}, que todavía no está confirmado.`
+        + (deHoy ? '' : ` Es del ${dia.toLocaleDateString('es-AR')}: mantiene los precios de ese día.`)
+    }
+  } catch (e) {
+    toast.error(e?.message || 'No se pudieron revisar los pedidos de este cliente')
+  }
+}
+
+async function modificarPendiente() {
+  const p = pendienteEntrega.value
+  if (!p) return
+  await enFila(async () => {
+    const abierto = _obj(await api.post(`/api/pedidos/${p.id}/reabrir`))
+    tomarPedido(abierto)
+    pendienteEntrega.value = null
+    avisoRetomado.value = `Estás modificando el pedido ${abierto.numero}. Confirmalo de nuevo al terminar.`
+  }, 'No se pudo abrir el pedido')
+}
+
+async function cambiarCliente() {
+  await cola
+  if (itemsCarrito.value.length) toast.info(`El pedido ${pedido.value.numero} quedó guardado sin confirmar`)
   cliente.value = null
-  pedido.value = null
-  habitual.value = []
-  catalogo.value = []
+  limpiarPedido()
   busquedaCliente.value = ''
+  if (clientes.value.length) cargarSinTerminar()
+  else cargarClientes()
 }
 
 async function cargarHabitual() {
@@ -477,14 +614,22 @@ async function cargarHabitual() {
 }
 
 async function cargarCatalogo() {
-  if (!cliente.value) return
+  const c = cliente.value
+  if (!c) return
+  cargandoCatalogo.value = true
   try {
-    const params = { cliente_id: cliente.value.id }
-    if (searchProducto.value.trim()) params.search = searchProducto.value.trim()
-    catalogo.value = _lista(await api.get('/api/pedidos/catalogo', params))
+    // El servidor entrega hasta 200 por vez; se busca sobre el catálogo entero.
+    let lista = []
+    for (let page = 1; page <= 50; page++) {
+      const resp = await api.getFull('/api/pedidos/catalogo', { cliente_id: c.id, page, page_size: 200 })
+      lista = lista.concat(resp?.data || [])
+      if (cliente.value?.id !== c.id) return
+      if (!resp?.data?.length || lista.length >= (resp?.total || 0)) break
+    }
+    catalogo.value = lista
   } catch (e) {
     toast.error(e?.message || 'No se pudo cargar el catálogo')
-  }
+  } finally { cargandoCatalogo.value = false }
 }
 
 async function cargarOfertas() {
@@ -498,31 +643,47 @@ function cambiarChip(key) {
   if (key !== 'habitual' && !catalogo.value.length) cargarCatalogo()
 }
 
-async function agregar(productoId, unidad = 'unidad', cantidad = 1) {
-  if (!pedido.value) return
-  try {
+function agregar(productoId, unidad = 'unidad', cantidad = 1) {
+  const c = cliente.value
+  return enFila(async () => {
+    if (!pedido.value) {
+      tomarPedido(_obj(await api.post('/api/pedidos', { cliente_id: c.id, condicion_pago: condicionPago.value })))
+    }
     pedido.value = _obj(await api.post(`/api/pedidos/${pedido.value.id}/items`, {
       producto_id: productoId,
       cantidad,
       unidad_pedido: unidad,
     }))
-  } catch (e) {
-    toast.error(e?.message || 'No se pudo agregar')
-  }
+  }, 'No se pudo agregar')
 }
 
-async function cambiarCantidad(item, cantidad) {
-  if (cantidad <= 0) { await quitar(item); return }
-  try {
-    pedido.value = _obj(await api.put(`/api/pedidos/items/${item.id}`, { cantidad }))
-  } catch (e) {
-    toast.error(e?.message || 'No se pudo actualizar')
-  }
+function _fijarCantidad(itemId, calcular) {
+  return enFila(async () => {
+    // Se calcula al llegar el turno, sobre la última cantidad guardada.
+    const actual = itemsCarrito.value.find(i => i.id === itemId)
+    if (!actual) return
+    const cantidad = calcular(Number(actual.cantidad))
+    pedido.value = _obj(cantidad > 0
+      ? await api.put(`/api/pedidos/items/${itemId}`, { cantidad })
+      : await api.delete(`/api/pedidos/items/${itemId}`))
+  }, 'No se pudo actualizar')
 }
 
-async function quitar(item) {
-  try { pedido.value = _obj(await api.delete(`/api/pedidos/items/${item.id}`)) }
-  catch (e) { toast.error(e?.message || 'No se pudo quitar') }
+function sumar(item, delta) { return _fijarCantidad(item.id, (n) => n + delta) }
+function quitar(item) { return _fijarCantidad(item.id, () => 0) }
+
+async function escribirCantidad(item, evento) {
+  const campo = evento.target
+  const cantidad = Number(String(campo.value).replace(',', '.'))
+  const ok = campo.value !== '' && Number.isFinite(cantidad) && cantidad >= 0
+    && await _fijarCantidad(item.id, () => cantidad)
+  if (!ok) campo.value = item.cantidad
+}
+
+function guardarDatos(datos) {
+  return enFila(async () => {
+    if (pedido.value) pedido.value = _obj(await api.put(`/api/pedidos/${pedido.value.id}`, datos))
+  }, 'No se pudo guardar')
 }
 
 function abrirDetalle(p) {
@@ -535,16 +696,12 @@ function abrirDetalle(p) {
 function agregarDesdeDetalle() {
   const id = detalleProducto.value?.id || detalleProducto.value?.producto_id
   if (!id) return
-  agregar(id, detalleUnidad.value, detalleCantidad.value)
+  if (!(Number(detalleCantidad.value) > 0)) { toast.error('Ingresá una cantidad mayor a 0'); return }
+  agregar(id, detalleUnidad.value, Number(detalleCantidad.value))
   showDetalle.value = false
 }
 
-async function cambiarCondicion() {
-  if (!pedido.value) return
-  try {
-    pedido.value = _obj(await api.put(`/api/pedidos/${pedido.value.id}`, { condicion_pago: condicionPago.value }))
-  } catch (e) { toast.error(e?.message || 'No se pudo cambiar la condición') }
-}
+function cambiarCondicion() { return guardarDatos({ condicion_pago: condicionPago.value }) }
 
 function abrirWa() {
   waMensajeError.value = ''
@@ -589,7 +746,8 @@ function _ubicacion() {
 }
 
 async function confirmarFlow() {
-  if (!pedido.value) return
+  await cola
+  if (!pedido.value || confirmando.value) return
   confirmando.value = true
   try {
     const resp = await api.get(`/api/pedidos/${pedido.value.id}/previsualizar`)
@@ -612,49 +770,54 @@ async function doConfirmar() {
     pedidoConfirmado.value = true
     toast.success(`Pedido ${pedido.value.numero} confirmado`)
   } catch (e) {
-    toast.error(e?.data?.detail || 'No se pudo confirmar el pedido')
+    toast.error(e?.message || 'No se pudo confirmar el pedido')
   } finally { confirmando.value = false }
 }
 
 async function registrarNoCompro() {
+  await cola
+  if (confirmando.value) return
+  confirmando.value = true
   try {
     const coords = await _ubicacion()
     await api.post('/api/pedidos/visitas', {
       cliente_id: cliente.value.id,
-      resultado: 'NO_COMPRO',
+      resultado: { cerrado: 'CERRADO', ausente: 'AUSENTE' }[motivoNoCompra.value] || 'NO_COMPRO',
       motivo_no_compra: [motivoNoCompra.value, motivoTexto.value].filter(Boolean).join(': '),
       ...coords,
     })
     if (pedido.value) { try { await api.post(`/api/pedidos/${pedido.value.id}/anular`, { motivo: 'no compró' }) } catch { /* noop */ } }
     toast.success('Visita registrada')
     showNoCompro.value = false
-    router.push('/clientes')
+    motivoNoCompra.value = 'sin_plata'
+    motivoTexto.value = ''
+    nuevoPedido()
   } catch (e) {
     toast.error(e?.message || 'No se pudo registrar la visita')
-  }
+  } finally { confirmando.value = false }
 }
 
 function nuevoPedido() {
   pedidoConfirmado.value = false
   cliente.value = null
-  pedido.value = null
-  habitual.value = []
-  catalogo.value = []
+  limpiarPedido()
+  busquedaCliente.value = ''
   cargarClientes()
 }
 
 function volver() { router.back() }
 
 onMounted(async () => {
-  const clienteId = route.query.cliente_id
-  if (clienteId) {
+  const { cliente_id: clienteId, pedido_id: pedidoId } = route.query
+  if (clienteId || pedidoId) {
     try {
-      const c = _obj(await api.get(`/api/clientes/${clienteId}`))
-      await cargarOfertas()
-      await elegirCliente(c)
+      const abierto = pedidoId ? _obj(await api.get(`/api/pedidos/${pedidoId}`)) : null
+      if (abierto && abierto.estado !== 'BORRADOR') throw new Error(`El pedido ${abierto.numero} ya no se puede modificar`)
+      const c = _obj(await api.get(`/api/clientes/${abierto?.cliente_id || clienteId}`))
+      await elegirCliente(c, abierto)
       return
-    } catch { toast.warning('No se pudo cargar el cliente indicado') }
+    } catch (e) { toast.warning(e?.message || 'No se pudo cargar el cliente indicado') }
   }
-  await Promise.all([cargarClientes(), cargarOfertas()])
+  await cargarClientes()
 })
 </script>

@@ -202,6 +202,7 @@ def _habitual_data(db: Session, cliente: Cliente, dias: int = 90) -> list:
             Pedido.cliente_id == cliente.id,
             Pedido.venta_id.isnot(None),
             Pedido.fecha_pedido >= cutoff,
+            PedidoItem.es_bonificacion == False,
         )
         .order_by(Pedido.fecha_pedido.desc(), PedidoItem.id.desc())
         .all()
@@ -230,7 +231,7 @@ def _habitual_data(db: Session, cliente: Cliente, dias: int = 90) -> list:
     filas_salida = []
     for producto_id, dato in agrupado.items():
         producto = productos.get(producto_id)
-        if not producto:
+        if not producto or producto.activo is False:
             continue
         precio_unidad, precio_bulto = precios.get(producto_id, (None, None))
         factor = float(producto.unidades_por_bulto or 1) or 1.0

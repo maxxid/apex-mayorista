@@ -788,6 +788,24 @@ function abrirNuevoPedido(clienteId = null) {
   router.push({ path: '/pedidos/nuevo', query })
 }
 
+// Un pedido confirmado vuelve a Nuevos mientras se corrige; se confirma de nuevo
+// desde la pantalla de carga.
+async function modificarPedido(pedido) {
+  ejecutando.value = true
+  try {
+    if (pedido.estado === 'CONFIRMADO') await api.post(`/api/pedidos/${pedido.id}/reabrir`)
+    const conEntradaOverlay = pilaOverlays.length > 0
+    cerrarOverlaysParaNavegar()
+    const destino = { path: '/pedidos/nuevo', query: { pedido_id: pedido.id } }
+    if (conEntradaOverlay) router.replace(destino)
+    else router.push(destino)
+  } catch (e) {
+    toast.error(e?.message || 'No se pudo abrir el pedido')
+  } finally {
+    ejecutando.value = false
+  }
+}
+
 function irAHojaRuta() {
   // El detalle dejó una entrada propia en el historial (misma URL). Al
   // navegar se reemplaza esa entrada para que "atrás" desde Hoja de Ruta
@@ -1389,6 +1407,15 @@ onUnmounted(() => {
                   <i class="fa-solid" :class="m.icon"></i>{{ m.label }}
                 </button>
               </div>
+              <button
+                v-if="detalle.estado === 'BORRADOR' || detalle.estado === 'CONFIRMADO'"
+                type="button"
+                class="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-brand-300 dark:border-brand-700 text-brand-700 dark:text-brand-300 text-xs font-bold hover:bg-brand-50 dark:hover:bg-brand-900/20 transition-colors disabled:opacity-50"
+                :disabled="ejecutando"
+                @click="modificarPedido(detalle)"
+              >
+                <i class="fa-solid fa-pen"></i>{{ detalle.estado === 'BORRADOR' ? 'Seguir cargando' : 'Modificar pedido' }}
+              </button>
               <button
                 v-if="mostrarLinkHojaRuta"
                 type="button"

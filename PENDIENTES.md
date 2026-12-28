@@ -111,6 +111,16 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Flujo 4 — tomar pedidos (28/12/2026)
+
+- **Toques rápidos en "+1" perdían unidades** (los pedidos simultáneos se pisaban). Ahora el servidor toma el pedido antes de modificarlo (`pedido_service._tomar_pedido`) y la pantalla manda los cambios de a uno, en orden.
+- Elegir un cliente ya no crea un pedido vacío: se crea con el primer producto. Si quedó uno sin confirmar, se retoma.
+- **Modificar un pedido confirmado:** `POST /api/pedidos/{id}/reabrir` (vuelve a Nuevos, libera stock, desmarca el remito). No se puede si está preparado o en un reparto.
+- Fecha de entrega y nota por pedido; la nota sale en el remito y en Hoja de Ruta. Al entregar, `fecha_entrega` pasa a ser la real.
+- Se ven todos los clientes y productos (antes, los primeros 200). Filtro "Visita de hoy".
+- Pruebas: `tests/test_flujo_pedidos.py`
+- **Falta:** Nuevo Pedido necesita señal (el modo sin conexión es la fase M6).
+
 ### Flujo 3 — precios y promociones (28/12/2026)
 
 - **Una sola regla de promociones** (`promo_service.py`, espejo en `frontend/src/utils/promos.js` para Autoventa sin señal). Si se cambia una, cambiar la otra: `tests/test_flujo_precios.py` compara las dos.

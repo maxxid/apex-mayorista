@@ -60,6 +60,7 @@ def _rp_to_dict(rp: RepartoPedido, origen_recorrido: Optional[str] = None) -> di
         "total": pedido.total if pedido else 0,
         "condicion_pago": pedido.condicion_pago if pedido else None,
         "observaciones": rp.observaciones,
+        "nota_pedido": pedido.observaciones if pedido else None,
         "cobrado": rp.cobrado or 0,
         "medio_cobro": rp.medio_cobro,
         "items": [{

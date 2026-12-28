@@ -99,6 +99,8 @@ def crear_borrador(
     """Crea un pedido vacío en BORRADOR, con numeración propia (P-...)."""
     if origen not in ORIGENES:
         raise ValueError(f"Origen inválido: {origen}")
+    if cliente is not None and cliente.activo is False:
+        raise ValueError(f"{cliente.nombre} está dado de baja")
     if condicion_pago is not None and condicion_pago not in CONDICIONES_PAGO:
         raise ValueError(f"Condición de pago inválida: {condicion_pago}")
 
@@ -154,9 +156,12 @@ def agregar_item(
     unidad_pedido: str = "unidad",
     es_bonificacion: bool = False,
     oferta_info: Optional[str] = None,
+    commit: bool = True,
 ) -> PedidoItem:
     """Agrega un ítem al borrador, congela el precio y recalcula promos."""
-    _exigir_borrador(pedido)
+    _tomar_borrador(db, pedido)
+    if producto.activo is False:
+        raise ValueError(f"{producto.nombre} está dado de baja")
     cantidad = float(cantidad)
     if cantidad <= 0:
         raise ValueError("La cantidad debe ser mayor a 0")
@@ -181,7 +186,8 @@ def agregar_item(
             PedidoItem.precio_unitario == precio,
         ).first()
         if repetido is not None:
-            return editar_item(db, pedido, repetido, cantidad=float(repetido.cantidad) + cantidad)
+            return editar_item(db, pedido, repetido, cantidad=float(repetido.cantidad) + cantidad,
+                               commit=commit)
 
     item = PedidoItem(
         pedido_id=pedido.id,
@@ -201,9 +207,29 @@ def agregar_item(
     if not es_bonificacion:
         aplicar_promos(db, pedido)
     recalcular_totales(db, pedido)
-    db.commit()
-    db.refresh(item)
+    if commit:
+        db.commit()
+        db.refresh(item)
     return item
+
+
+def _tomar_pedido(db: Session, pedido: Pedido) -> None:
+    """Toma el pedido para modificarlo y lo relee.
+
+    La escritura inicial hace esperar a otro cambio simultáneo: sin esto, dos
+    toques seguidos en "+1" leían la misma cantidad y se perdía uno.
+    """
+    db.flush()
+    db.query(Pedido).filter(Pedido.id == pedido.id).update(
+        {"updated_at": datetime.now(timezone.utc)}, synchronize_session=False
+    )
+    db.refresh(pedido)
+    db.expire(pedido, ["items"])
+
+
+def _tomar_borrador(db: Session, pedido: Pedido) -> None:
+    _tomar_pedido(db, pedido)
+    _exigir_borrador(pedido)
 
 
 def _exigir_borrador(pedido: Pedido) -> None:
@@ -327,8 +353,9 @@ def editar_item(
     item: PedidoItem,
     cantidad: Optional[float] = None,
     unidad_pedido: Optional[str] = None,
+    commit: bool = True,
 ) -> PedidoItem:
-    _exigir_borrador(pedido)
+    _tomar_borrador(db, pedido)
     if item.es_bonificacion:
         raise ValueError("No se puede editar un ítem bonificado")
     if cantidad is not None:
@@ -348,13 +375,14 @@ def editar_item(
             item.precio_unitario = _precio_item(db, pedido, producto, nueva_unidad)
     aplicar_promos(db, pedido)
     recalcular_totales(db, pedido)
-    db.commit()
-    db.refresh(item)
+    if commit:
+        db.commit()
+        db.refresh(item)
     return item
 
 
 def eliminar_item(db: Session, pedido: Pedido, item: PedidoItem) -> None:
-    _exigir_borrador(pedido)
+    _tomar_borrador(db, pedido)
     era_regular = not item.es_bonificacion
     db.delete(item)
     db.flush()
@@ -387,10 +415,12 @@ def warnings_stock(db: Session, pedido: Pedido) -> List[str]:
         restante = disponible - cantidad
         if restante < -1e-6:
             producto = db.query(Producto).filter(Producto.id == producto_id).first()
+            if producto is not None and producto.controla_stock is False:
+                continue
             nombre = producto.nombre if producto else f"producto {producto_id}"
             warnings.append(
-                f"Stock insuficiente de {nombre}: disponible {disponible:.2f}, "
-                f"el pedido lleva {cantidad:.2f}. Se puede confirmar igual."
+                f"Stock insuficiente de {nombre}: disponible {disponible:g}, "
+                f"el pedido lleva {cantidad:g}. Se puede confirmar igual."
             )
     return warnings
 
@@ -402,11 +432,18 @@ def previsualizar_confirmacion(db: Session, pedido: Pedido) -> List[str]:
 
     cliente = db.query(Cliente).filter(Cliente.id == pedido.cliente_id).first() if pedido.cliente_id else None
     if cliente and (cliente.limite_credito or 0) > 0:
-        nuevo_saldo = float(cliente.saldo_cta_corriente or 0) + float(pedido.total or 0)
-        if nuevo_saldo > float(cliente.limite_credito):
-            prefijo = "Cuenta corriente: " if pedido.condicion_pago == "CUENTA_CORRIENTE" else ""
+        saldo = float(cliente.saldo_cta_corriente or 0)
+        nuevo_saldo = saldo + float(pedido.total or 0)
+        if pedido.condicion_pago != "CUENTA_CORRIENTE":
+            # Este pedido se paga: solo importa si ya venía pasado del límite.
+            if saldo > float(cliente.limite_credito):
+                warnings.append(
+                    f"El cliente ya debe {saldo:.2f}, más que su límite de crédito "
+                    f"({float(cliente.limite_credito):.2f}). Se puede confirmar igual."
+                )
+        elif nuevo_saldo > float(cliente.limite_credito):
             warnings.append(
-                f"{prefijo}el cliente supera el límite de crédito "
+                f"Cuenta corriente: el cliente supera el límite de crédito "
                 f"(saldo + pedido = {nuevo_saldo:.2f} > {float(cliente.limite_credito):.2f}). "
                 "Se puede confirmar igual."
             )
@@ -419,7 +456,9 @@ def confirmar(db: Session, pedido: Pedido, lat=None, lng=None) -> Tuple[Pedido, 
     Idempotente: si ya está CONFIRMADO devuelve el pedido sin volver a transicionar.
     Nunca toca stock ni caja.
     """
+    _tomar_pedido(db, pedido)
     if pedido.estado == "CONFIRMADO":
+        db.commit()
         return pedido, []
     if pedido.estado != "BORRADOR":
         raise ValueError(f"No se puede confirmar un pedido en estado {pedido.estado}")
@@ -440,7 +479,9 @@ def confirmar(db: Session, pedido: Pedido, lat=None, lng=None) -> Tuple[Pedido, 
     db.flush()
 
     cliente = db.query(Cliente).filter(Cliente.id == pedido.cliente_id).first() if pedido.cliente_id else None
-    if pedido.preventista_id and cliente:
+    # Un pedido reabierto y vuelto a confirmar es la misma visita.
+    ya_visitado = db.query(VisitaCliente.id).filter(VisitaCliente.pedido_id == pedido.id).first()
+    if pedido.preventista_id and cliente and ya_visitado is None:
         db.add(VisitaCliente(
             cliente_id=cliente.id,
             usuario_id=pedido.preventista_id,
@@ -454,6 +495,29 @@ def confirmar(db: Session, pedido: Pedido, lat=None, lng=None) -> Tuple[Pedido, 
     db.commit()
     db.refresh(pedido)
     return pedido, warnings
+
+
+def reabrir(db: Session, pedido: Pedido) -> Pedido:
+    """Vuelve un pedido confirmado a Nuevos para corregirlo.
+
+    Mientras está abierto no reserva stock; al confirmarlo se reserva de nuevo.
+    """
+    _tomar_pedido(db, pedido)
+    if pedido.estado == "BORRADOR":
+        db.commit()
+        return pedido
+    if pedido.estado != "CONFIRMADO":
+        raise ValueError(
+            "El pedido ya se preparó: volvelo a Confirmado antes de modificarlo"
+            if pedido.estado == "PREPARADO"
+            else f"No se puede modificar un pedido en estado {pedido.estado}"
+        )
+    _validar_sin_reparto_activo(db, pedido, "modificarlo")
+    pedido.estado = "BORRADOR"
+    pedido.remito_impreso = False  # el que se imprimió ya no va a coincidir
+    db.commit()
+    db.refresh(pedido)
+    return pedido
 
 
 def _validar_sin_reparto_activo(db: Session, pedido: Pedido, accion: str) -> None:

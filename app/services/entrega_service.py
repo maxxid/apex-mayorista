@@ -303,6 +303,8 @@ def entregar(
         pedido.estado = "RECHAZADO"
     elif estado == "ENTREGADO" and todas_entregadas:
         pedido.estado = "ENTREGADO"
+        # Hasta acá era la fecha prometida; la cuenta del cliente usa la real.
+        pedido.fecha_entrega = datetime.now(timezone.utc)
     else:
         pedido.estado = "REPROGRAMADO"
 

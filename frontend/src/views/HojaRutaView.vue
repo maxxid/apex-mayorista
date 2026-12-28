@@ -61,6 +61,7 @@
             <p class="text-sm font-bold text-slate-800 dark:text-slate-100 truncate">{{ p.cliente_nombre }}</p>
             <p class="text-[11px] text-slate-500 dark:text-slate-400">{{ p.direccion || 'Sin dirección' }}</p>
             <a v-if="p.telefono" :href="`tel:${p.telefono}`" class="text-[11px] text-brand-600 font-semibold">{{ p.telefono }}</a>
+            <p v-if="p.nota_pedido" class="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300 whitespace-pre-line"><i class="fa-regular fa-note-sticky mr-1"></i>{{ p.nota_pedido }}</p>
           </div>
           <div class="text-right shrink-0">
             <span class="block text-sm font-mono-data font-bold text-slate-700 dark:text-slate-200">{{ fc(p.total) }}</span>
