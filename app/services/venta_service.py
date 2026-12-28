@@ -170,7 +170,7 @@ def agregar_item(
             precio_unitario = producto.precio_por_kilo
         else:
             precio_unitario = (
-                precio_service.resolver_precio(db, producto, unidad)
+                precio_service.resolver_precio(db, producto, unidad, cliente=venta.cliente)
                 or producto.precio_venta
                 or producto.precio_referencia
                 or 0
@@ -329,7 +329,7 @@ def confirmar_venta(
 
     # Actualizar contadores de ofertas vendidas
     for item in venta.items:
-        oferta_service.incrementar_vendidas(db, item.producto_id, item.cantidad)
+        oferta_service.incrementar_vendidas(db, item)
 
     # Aplicar descuento y actualizar total
     venta.descuento = descuento

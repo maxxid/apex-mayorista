@@ -18,6 +18,7 @@ from app.models.grupo_bulto import GrupoBulto
 from app.models.producto import Producto
 from app.models.usuario import Usuario
 from app.schemas.common import RespuestaData, RespuestaLista
+from app.services import precio_service
 
 router = APIRouter(prefix="/api/grupos-bulto", tags=["Grupos de Bulto"])
 
@@ -191,8 +192,20 @@ def asignar_productos(
     for producto in productos:
         producto.grupo_bulto_id = grupo.id
     db.commit()
+    # Sin precio de bulto menor al de unidad, completar el grupo no descuenta.
+    precios = precio_service.precios_de_lista(db, ids)
+    sin_descuento = []
+    for producto in productos:
+        unidad, bulto = precios.get(producto.id, (producto.precio_venta, None))
+        factor = float(producto.unidades_por_bulto or 1) or 1.0
+        if bulto is None or bulto / factor >= float(unidad or 0) - 0.005:
+            sin_descuento.append(producto.nombre)
     return RespuestaData(
-        data={"asignados": len(productos), "grupo_id": grupo.id},
+        data={
+            "asignados": len(productos),
+            "grupo_id": grupo.id,
+            "sin_descuento": sorted(sin_descuento),
+        },
         message=f"{len(productos)} producto(s) asignados a {grupo.nombre}",
     )
 

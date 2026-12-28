@@ -193,7 +193,8 @@ export function buildEscPos(ticket, { ancho: cols = 32, acentos: conAcentos = tr
 
   line()
   for (const it of ticket.items || []) {
-    for (const l of _wrap(it.nombre, cols, 2)) text(`${l}\n`)
+    const nombreItem = it.bonificacion ? `${it.nombre} (sin cargo)` : it.nombre
+    for (const l of _wrap(nombreItem, cols, 2)) text(`${l}\n`)
     const unidad = it.unidad === 'bulto'
       ? (Number(it.unidades_por_bulto) > 1 ? `b x${_cantidad(it.unidades_por_bulto)}` : 'b')
       : 'u'
@@ -207,7 +208,7 @@ export function buildEscPos(ticket, { ancho: cols = 32, acentos: conAcentos = tr
   for (const d of ticket.descuento_detalle || []) {
     const monto = Number(d.monto) || 0
     if (monto <= 0) continue
-    const nombre = d.grupo_nombre || d.grupo || 'Bulto'
+    const nombre = d.tipo === 'oferta' ? `${d.nombre} ${d.texto}` : (d.grupo_nombre || d.grupo || 'Bulto')
     const bultos = d.bultos ? ` (${d.bultos} compl.)` : ''
     text(_padLine(`  ${nombre}${bultos}`, `-${money(monto)}`, cols) + '\n')
   }

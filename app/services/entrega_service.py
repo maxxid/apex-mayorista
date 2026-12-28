@@ -193,6 +193,11 @@ def _crear_venta(db: Session, pedido: Pedido, entregas: dict, usuario_id: int, m
             db, venta, item.producto_id, cantidad,
             precio_unitario=float(item.precio_unitario or 0),
             unidad_pedido=item.unidad_pedido,
+            oferta_tipo=(
+                "bonificacion" if item.es_bonificacion
+                else "oferta" if item.oferta_info else None
+            ),
+            oferta_info=item.oferta_info,
         )
 
     venta = venta_service.confirmar_venta(

@@ -177,12 +177,12 @@ class TestConsolidadoSagrado:
                 cantidad = item.cantidad * (factor if item.unidad_pedido == "bulto" else 1)
                 esperado[item.producto_id] += cantidad
 
-        assert esperado[a.id] == 25  # 2u + 12u (bulto) + 10u + 1u bonificada
+        assert esperado[a.id] == 26  # 2u + 12u (bulto) + 1u gratis + 10u + 1u gratis
         assert esperado[b.id] == 12  # 6u (bulto) + 4u + 2u
         assert filas[a.id]["cantidad_unidades"] == esperado[a.id]
         assert filas[b.id]["cantidad_unidades"] == esperado[b.id]
         assert filas[a.id]["cantidad_bultos"] == 2
-        assert filas[a.id]["unidades_sueltas"] == 1
+        assert filas[a.id]["unidades_sueltas"] == 2
         assert filas[b.id]["cantidad_bultos"] == 2
         assert filas[b.id]["unidades_sueltas"] == 0
         assert filas[a.id]["pedidos_count"] == 3

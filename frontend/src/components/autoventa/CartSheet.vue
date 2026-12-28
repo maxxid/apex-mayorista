@@ -568,13 +568,25 @@ function confirmar() {
                   Descuento aplicado: -{{ fc(g.monto) }}
                 </p>
               </div>
+              <div
+                v-for="o in store.detalleOfertas"
+                :key="`oferta:${o.producto_id}`"
+                class="rounded-xl bg-amber-50 dark:bg-amber-900/20 px-2.5 py-2"
+              >
+                <p class="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                  <i class="fa-solid fa-tag text-amber-500 mr-1"></i>{{ o.nombre }}: {{ o.texto }}
+                </p>
+                <p class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                  {{ o.gratis ? `Lleva ${o.gratis} sin cargo` : `Descuento aplicado: -${fc(o.monto)}` }}
+                </p>
+              </div>
               <template v-if="esSoloPedido">
                 <div class="flex justify-between text-xs text-slate-500 dark:text-slate-400">
                   <span>Subtotal pedido</span>
                   <span class="font-mono-data">{{ fc(store.subtotal) }}</span>
                 </div>
                 <div v-if="store.descuentoBulto > 0" class="flex justify-between text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                  <span>Descuento bulto</span>
+                  <span>Descuentos</span>
                   <span class="font-mono-data">-{{ fc(store.descuentoBulto) }}</span>
                 </div>
                 <div class="flex justify-between text-sm font-bold text-slate-900 dark:text-white border-t border-slate-200 dark:border-slate-700 pt-1.5">
@@ -592,7 +604,7 @@ function confirmar() {
                   <span class="font-mono-data">{{ fc(store.subtotal) }}</span>
                 </div>
                 <div v-if="store.descuentoBulto > 0" class="flex justify-between text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                  <span>Descuento bulto pedido</span>
+                  <span>Descuentos del pedido</span>
                   <span class="font-mono-data">-{{ fc(store.descuentoBulto) }}</span>
                 </div>
                 <div class="flex justify-between text-xs text-slate-600 dark:text-slate-300">
@@ -608,7 +620,7 @@ function confirmar() {
                     <span class="font-mono-data">{{ fc(store.subtotalEntrega) }}</span>
                   </div>
                   <div v-if="store.descuentoBultoEntrega > 0" class="flex justify-between text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                    <span>Descuento bulto entregado</span>
+                    <span>Descuentos de lo entregado</span>
                     <span class="font-mono-data">-{{ fc(store.descuentoBultoEntrega) }}</span>
                   </div>
                   <div class="flex justify-between text-sm font-bold text-slate-900 dark:text-white">
@@ -617,7 +629,7 @@ function confirmar() {
                   </div>
                 </div>
                 <p class="text-[9px] text-slate-400 text-right leading-snug">
-                  El descuento por bulto se recalcula sobre lo que se entrega ahora.
+                  Los descuentos se recalculan sobre lo que se entrega ahora.
                 </p>
               </template>
               <template v-else>
@@ -626,7 +638,7 @@ function confirmar() {
                   <span class="font-mono-data">{{ fc(store.subtotal) }}</span>
                 </div>
                 <div v-if="store.descuentoBulto > 0" class="flex justify-between text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                  <span>Descuento bulto</span>
+                  <span>Descuentos</span>
                   <span class="font-mono-data">-{{ fc(store.descuentoBulto) }}</span>
                 </div>
                 <div class="flex justify-between text-sm font-bold text-slate-900 dark:text-white border-t border-slate-200 dark:border-slate-700 pt-1.5">

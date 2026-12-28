@@ -17,7 +17,7 @@ from app.models.zona import Zona
 from app.schemas.common import RespuestaData, RespuestaLista
 from app.auth.dependencies import get_current_user, require_role
 from app.models.usuario import Usuario
-from app.services import auditoria_service, caja_service, cliente_historial_service, cuenta_corriente_service, precio_service, stock_service, telefono_service, wa_service
+from app.services import auditoria_service, caja_service, cliente_historial_service, cuenta_corriente_service, precio_service, promo_service, stock_service, telefono_service, wa_service
 
 router = APIRouter(prefix="/api/clientes", tags=["Clientes"])
 
@@ -225,6 +225,7 @@ def _habitual_data(db: Session, cliente: Cliente, dias: int = 90) -> list:
     }
     precios = precio_service.precios_de_lista(db, ids, cliente.lista_precio_id)
     disponible = stock_service.disponible_bulk(db, ids)
+    ofertas = promo_service.ofertas_por_producto(db, ids)
 
     filas_salida = []
     for producto_id, dato in agrupado.items():
@@ -254,7 +255,8 @@ def _habitual_data(db: Session, cliente: Cliente, dias: int = 90) -> list:
             "unidades_por_bulto": factor,
             "precio_unidad": round(float(precio_unidad), 2),
             "precio_bulto": round(float(precio_bulto), 2),
-            "precio_bulto_unidad": round(float(precio_bulto or 0) / factor, 2),
+            "precio_bulto_unidad": round(float(precio_bulto or 0) / factor, 6),
+            "ofertas": ofertas.get(producto_id, []),
             "grupo_bulto_id": grupo.id if grupo else None,
             "grupo_bulto_nombre": grupo.nombre if grupo else None,
             "grupo_bulto_unidades": (

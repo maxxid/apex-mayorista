@@ -9,11 +9,16 @@ cantidad de cada una; así el descuento no depende del orden en que se agregaron
 los productos.
 """
 
+import math
 from typing import Dict, List, Optional
 
 
-def _round2(valor: float) -> float:
-    return round(float(valor or 0), 2)
+def redondear(valor) -> float:
+    """Igual que Math.round del navegador, para que los dos totales coincidan."""
+    return math.floor(float(valor or 0) * 100 + 0.5 + 1e-7) / 100
+
+
+_round2 = redondear
 
 
 def calcular(items: List[dict]) -> dict:

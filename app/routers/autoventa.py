@@ -47,6 +47,8 @@ class AutoventaRequest(BaseModel):
     descuento_detalle: Optional[List[dict]] = None
     descuento_pedido: Optional[float] = None
     descuento_pedido_detalle: Optional[List[dict]] = None
+    # Unidades sin cargo que ya entregó el teléfono sin señal (solo offline).
+    bonificaciones: Optional[List[dict]] = None
     # Hora real de la visita capturada en el teléfono (ventas/pedidos offline).
     fecha_visita: Optional[datetime] = None
 
@@ -181,6 +183,7 @@ def crear(
             descuento_detalle=body.descuento_detalle,
             descuento_pedido=body.descuento_pedido,
             descuento_pedido_detalle=body.descuento_pedido_detalle,
+            bonificaciones=body.bonificaciones,
             fecha_visita=body.fecha_visita,
         )
     except autoventa_service.RequiereConfirmacionStock as e:

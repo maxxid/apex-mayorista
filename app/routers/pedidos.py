@@ -77,6 +77,7 @@ def _pedido_to_dict(p: Pedido, incluir_items: bool = True) -> dict:
         "fecha_entrega": p.fecha_entrega.isoformat() if p.fecha_entrega else None,
         "subtotal": p.subtotal,
         "descuento": p.descuento,
+        "descuento_detalle": p.descuento_detalle or [],
         "total": p.total,
         "observaciones": p.observaciones,
         "venta_id": p.venta_id,

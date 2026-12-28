@@ -111,6 +111,17 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Flujo 3 — precios y promociones (28/12/2026)
+
+- **Una sola regla de promociones** (`promo_service.py`, espejo en `frontend/src/utils/promos.js` para Autoventa sin señal). Si se cambia una, cambiar la otra: `tests/test_flujo_precios.py` compara las dos.
+- Autoventa ahora aplica ofertas y bonificaciones; Nuevo Pedido ahora aplica los grupos de bulto.
+- Las ofertas miden en unidades sueltas (un bulto de 12 cuenta 12) y se calculan sobre el precio ya con descuento de bulto. Con varias ofertas vigentes gana la que más conviene al cliente.
+- Una oferta con fecha de fin hacía fallar la venta y la entrega. Corregido. Las fechas del formulario ahora se guardan en UTC.
+- El cupo (`max_unidades`) se respeta y cuenta lo vendido con la oferta más lo prometido en pedidos.
+- Un producto que falta en la lista del cliente usa el precio de la lista general; lista desactivada = general; el aumento de la general mueve también el Precio Venta.
+- No se puede vender un producto sin precio cargado (salvo lo ya vendido sin señal).
+- **Falta:** pantalla para poner el precio de un producto puntual en una lista que no sea la general; al anular una venta no se devuelve el cupo de la oferta.
+
 ### Compras, stock y proveedores — 28/12/2026
 - **Stock duplicado al recibir:** el lote ya recalcula `stock_actual` y además se sumaba aparte. Ahora sale solo de los lotes (`compra_service._ingresar_mercaderia`). También faltaba `flush` al bajar stock (`SessionLocal` usa `autoflush=False`: las pruebas nuevas usan lo mismo)
 - **Recepción parcial** se puede completar; **anular** según estado: pedido, faltante o compra recibida (solo con lotes intactos y sin pagos)

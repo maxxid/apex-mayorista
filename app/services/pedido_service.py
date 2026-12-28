@@ -23,7 +23,7 @@ from app.models.pedido import Pedido, PedidoItem
 from app.models.producto import Producto
 from app.models.usuario import Usuario
 from app.models.visita_cliente import VisitaCliente
-from app.services import numero_service, oferta_service, precio_service, stock_service
+from app.services import bulto_service, numero_service, precio_service, promo_service, stock_service
 
 
 TRANSICIONES = {
@@ -133,9 +133,17 @@ def crear_borrador(
 
 
 def _precio_item(db: Session, pedido: Pedido, producto: Producto, unidad_pedido: str) -> float:
-    return precio_service.resolver_precio(
+    return precio_service.precio_para_vender(
         db, producto, unidad_pedido, lista_precio_id=pedido.lista_precio_id
     )
+
+
+def _grupo_de_bulto(producto: Optional[Producto]):
+    """Grupo de bulto combinable vigente del producto, si tiene."""
+    if producto is None or not precio_service.venta_bulto_habilitada(producto):
+        return None
+    grupo = producto.grupo_bulto
+    return grupo if (grupo is not None and grupo.activo) else None
 
 
 def agregar_item(
@@ -155,10 +163,25 @@ def agregar_item(
     unidad = _unidad(unidad_pedido)
     if not es_bonificacion:
         precio_service.validar_tipo_venta(producto, unidad)
+        if unidad == "bulto" and _grupo_de_bulto(producto):
+            # Igual que Autoventa: lo que se combina va en unidades sueltas y el
+            # precio de bulto entra como descuento al completar el grupo.
+            cantidad *= float(producto.unidades_por_bulto or 1) or 1.0
+            unidad = "unidad"
     if es_bonificacion:
         precio = 0.0
     else:
         precio = _precio_item(db, pedido, producto, unidad)
+        # Tocar "+1" varias veces suma en el mismo renglón.
+        repetido = db.query(PedidoItem).filter(
+            PedidoItem.pedido_id == pedido.id,
+            PedidoItem.producto_id == producto.id,
+            PedidoItem.unidad_pedido == unidad,
+            PedidoItem.es_bonificacion == False,
+            PedidoItem.precio_unitario == precio,
+        ).first()
+        if repetido is not None:
+            return editar_item(db, pedido, repetido, cantidad=float(repetido.cantidad) + cantidad)
 
     item = PedidoItem(
         pedido_id=pedido.id,
@@ -188,84 +211,98 @@ def _exigir_borrador(pedido: Pedido) -> None:
         raise ValueError("Solo se puede modificar un pedido en estado Nuevo")
 
 
-def _distribuir_descuento(items: List[PedidoItem], monto: float) -> None:
-    restante = _redondear(monto)
+def _descuentos_de_bulto(db: Session, pedido: Pedido, items, productos) -> dict:
+    """Descuento por bulto combinado de cada ítem y su detalle."""
+    lineas = []
     for item in items:
-        if restante <= 0:
-            break
-        bruto = _redondear((item.cantidad or 0) * (item.precio_unitario or 0))
-        aplicable = min(bruto, restante)
-        if aplicable <= 0:
+        producto = productos.get(item.producto_id)
+        grupo = _grupo_de_bulto(producto)
+        if grupo is None or (item.unidad_pedido or "unidad") != "unidad":
             continue
-        item.descuento = _redondear((item.descuento or 0) + aplicable)
-        restante = _redondear(restante - aplicable)
+        factor = float(producto.unidades_por_bulto or 1) or 1.0
+        bulto = precio_service.resolver_precio(
+            db, producto, "bulto", lista_precio_id=pedido.lista_precio_id
+        )
+        lineas.append({
+            "linea_id": item.id,
+            "producto_id": item.producto_id,
+            "grupo_bulto_id": grupo.id,
+            "grupo_bulto_nombre": grupo.nombre,
+            "grupo_unidades": grupo.unidades_por_bulto,
+            "cantidad_base": item.cantidad,
+            "precio_unidad": item.precio_unitario,
+            "precio_bulto_unidad": round(bulto / factor, 6),
+        })
+    calculo = bulto_service.calcular(lineas)
+    partes = {lid: linea["descuento"] for lid, linea in calculo["lineas"].items()}
+    # Los centavos del redondeo por renglón van al último, para que la suma dé
+    # exactamente el descuento del grupo.
+    if partes:
+        ultimo = list(partes)[-1]
+        partes[ultimo] = _redondear(partes[ultimo] + calculo["descuento"] - sum(partes.values()))
+    return {"partes": partes, "detalle": calculo["detalle"]}
 
 
 def aplicar_promos(db: Session, pedido: Pedido) -> None:
-    """Recalcula descuentos y bonificaciones del borrador desde las Ofertas.
+    """Recalcula descuentos y bonificaciones del borrador.
 
+    Primero el bulto combinado (grupos) y sobre ese importe las ofertas, con
+    las mismas reglas que Autoventa (`bulto_service` y `promo_service`).
     Idempotente: borra las bonificaciones automáticas y las vuelve a generar.
-    - `2x1 | porcentaje | monto_fijo`: descuento sobre el ítem.
-    - `bonificacion`: crea un `PedidoItem` extra con precio 0 por cada N comprados
-      (`requiere_cantidad`=N, cantidad a bonificar=`valor`=M).
     """
     if pedido.estado != "BORRADOR":
         return
 
+    # La lista puede venir cargada de antes, sin el renglón recién agregado.
+    db.flush()
+    db.expire(pedido, ["items"])
     regulares = [i for i in pedido.items if not i.es_bonificacion]
     for item in list(pedido.items):
         if item.es_bonificacion:
             db.delete(item)
-    for item in regulares:
-        item.descuento = 0.0
     db.flush()
 
-    grupos: Dict[Tuple[int, str], List[PedidoItem]] = {}
+    ids = {i.producto_id for i in regulares}
+    productos = {p.id: p for p in db.query(Producto).filter(Producto.id.in_(ids)).all()} if ids else {}
+    bulto = _descuentos_de_bulto(db, pedido, regulares, productos)
+
+    lineas = []
     for item in regulares:
-        grupos.setdefault((item.producto_id, item.unidad_pedido or "unidad"), []).append(item)
-
-    for (producto_id, unidad), items in grupos.items():
-        oferta = oferta_service.obtener_oferta_activa_para_producto(db, producto_id)
-        if oferta is None:
-            continue
-        cantidad = sum(float(i.cantidad or 0) for i in items)
-        if cantidad < float(oferta.requiere_cantidad or 1):
-            continue
-        bruto = sum(_redondear((i.cantidad or 0) * (i.precio_unitario or 0)) for i in items)
-
-        if oferta.tipo == "2x1":
-            gratis = int(cantidad // oferta.requiere_cantidad)
-            precio_rep = float(items[0].precio_unitario or 0)
-            _distribuir_descuento(items, min(bruto, gratis * precio_rep))
-        elif oferta.tipo == "porcentaje":
-            _distribuir_descuento(items, bruto * float(oferta.valor or 0) / 100.0)
-        elif oferta.tipo == "monto_fijo":
-            _distribuir_descuento(items, min(bruto, float(oferta.valor or 0)))
-        elif oferta.tipo == "bonificacion":
-            bonificadas = int(float(oferta.valor or 0))
-            veces = int(cantidad // oferta.requiere_cantidad)
-            free_qty = bonificadas * veces
-            if free_qty > 0:
-                db.add(PedidoItem(
-                    pedido_id=pedido.id,
-                    producto_id=producto_id,
-                    unidad_pedido=unidad,
-                    cantidad=free_qty,
-                    precio_unitario=0.0,
-                    descuento=0.0,
-                    subtotal=0.0,
-                    es_bonificacion=True,
-                    oferta_info=(
-                        f"Bonificación {oferta.requiere_cantidad}+{bonificadas} "
-                        f"oferta #{oferta.id}"
-                    ),
-                    cantidad_entregada=0.0,
-                    created_at=datetime.now(timezone.utc),
-                ))
-
-    for item in regulares:
+        producto = productos.get(item.producto_id)
         bruto = _redondear((item.cantidad or 0) * (item.precio_unitario or 0))
-        item.subtotal = _redondear(bruto - (item.descuento or 0))
+        lineas.append({
+            "linea_id": item.id,
+            "producto_id": item.producto_id,
+            "nombre": producto.nombre if producto else None,
+            "unidad": item.unidad_pedido or "unidad",
+            "cantidad": item.cantidad,
+            "factor": producto.unidades_por_bulto if producto else 1,
+            "solo_bulto": bool(producto) and not precio_service.venta_unidad_habilitada(producto),
+            "neto": bruto - bulto["partes"].get(item.id, 0.0),
+        })
+    promos = promo_service.calcular(lineas, promo_service.ofertas_por_producto(db, ids))
+
+    for item in regulares:
+        promo = promos["lineas"].get(item.id) or {}
+        bruto = _redondear((item.cantidad or 0) * (item.precio_unitario or 0))
+        item.descuento = _redondear(bulto["partes"].get(item.id, 0.0) + promo.get("descuento", 0.0))
+        item.oferta_info = promo.get("info")
+        item.subtotal = _redondear(bruto - item.descuento)
+    for bonif in promos["bonificaciones"]:
+        db.add(PedidoItem(
+            pedido_id=pedido.id,
+            producto_id=bonif["producto_id"],
+            unidad_pedido=bonif["unidad"],
+            cantidad=bonif["cantidad"],
+            precio_unitario=0.0,
+            descuento=0.0,
+            subtotal=0.0,
+            es_bonificacion=True,
+            oferta_info=bonif["info"],
+            cantidad_entregada=0.0,
+            created_at=datetime.now(timezone.utc),
+        ))
+    pedido.descuento_detalle = (bulto["detalle"] + promos["detalle"]) or None
     db.flush()
 
 
@@ -304,6 +341,9 @@ def editar_item(
         if nueva_unidad != item.unidad_pedido:
             producto = db.query(Producto).filter(Producto.id == item.producto_id).first()
             precio_service.validar_tipo_venta(producto, nueva_unidad)
+            if nueva_unidad == "bulto" and _grupo_de_bulto(producto):
+                item.cantidad = float(item.cantidad) * (float(producto.unidades_por_bulto or 1) or 1.0)
+                nueva_unidad = "unidad"
             item.unidad_pedido = nueva_unidad
             item.precio_unitario = _precio_item(db, pedido, producto, nueva_unidad)
     aplicar_promos(db, pedido)
@@ -318,6 +358,7 @@ def eliminar_item(db: Session, pedido: Pedido, item: PedidoItem) -> None:
     era_regular = not item.es_bonificacion
     db.delete(item)
     db.flush()
+    db.expire(pedido, ["items"])
     if era_regular:
         aplicar_promos(db, pedido)
     recalcular_totales(db, pedido)
@@ -711,6 +752,7 @@ def _catalogo_filas(db: Session, cliente: Optional[Cliente], productos) -> list:
     lista_id = cliente.lista_precio_id if cliente is not None else None
     precios = precio_service.precios_de_lista(db, ids, lista_id)
     disp = stock_service.disponible_bulk(db, ids)
+    ofertas = promo_service.ofertas_por_producto(db, ids)
 
     filas = []
     for p in productos:
@@ -743,10 +785,11 @@ def _catalogo_filas(db: Session, cliente: Optional[Cliente], productos) -> list:
             "unidades_por_bulto": factor,
             "precio_unidad": _redondear(precio_unidad),
             "precio_bulto": _redondear(precio_bulto),
-            "precio_bulto_unidad": _redondear(float(precio_bulto or 0) / factor),
+            "precio_bulto_unidad": round(float(precio_bulto or 0) / factor, 6),
             "disponible": None if p.controla_stock is False else _redondear(disponible),
             "proyectado": None if p.controla_stock is False else _redondear(proyectado),
             "controla_stock": p.controla_stock is not False,
+            "ofertas": ofertas.get(p.id, []),
         })
     return filas
 
@@ -793,18 +836,25 @@ def catalogo_para_cliente(
         lista_id = precio_service._resolver_lista_id(
             db, cliente, getattr(cliente, "lista_precio_id", None)
         )
-        precio_subq = (
-            db.query(PrecioProducto.precio_unidad)
-            .filter(
-                PrecioProducto.producto_id == Producto.id,
-                PrecioProducto.lista_precio_id == lista_id,
-                PrecioProducto.activo == True,
+        general = precio_service.obtener_lista_default(db)
+
+        def precio_en(id_lista):
+            return (
+                db.query(PrecioProducto.precio_unidad)
+                .filter(
+                    PrecioProducto.producto_id == Producto.id,
+                    PrecioProducto.lista_precio_id == id_lista,
+                    PrecioProducto.activo == True,
+                )
+                .limit(1)
+                .correlate(Producto)
+                .scalar_subquery()
             )
-            .limit(1)
-            .correlate(Producto)
-            .scalar_subquery()
+
+        precio_expr = func.coalesce(
+            precio_en(lista_id), precio_en(general.id if general else None),
+            Producto.precio_venta,
         )
-        precio_expr = func.coalesce(precio_subq, Producto.precio_venta)
         query = query.order_by(
             precio_expr.asc() if orden == "precio_asc" else precio_expr.desc(),
             Producto.nombre.asc(),

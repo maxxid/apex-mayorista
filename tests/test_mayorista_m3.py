@@ -98,8 +98,9 @@ class TestPedidoBasico:
             (a, 2, "unidad"), (a, 1, "bulto"), (b, 3, "unidad"),
         ])
         assert pedido.subtotal == 1450
-        assert pedido.descuento == 20
-        assert pedido.total == 1430
+        # El bulto cuenta por sus 12 unidades: 10% sobre los 1300 del producto.
+        assert pedido.descuento == 130
+        assert pedido.total == 1320
         assert len(pedido.items) == 3
 
     def test_numeracion_distinta(self, db):

@@ -34,8 +34,9 @@ class ListaPrecioUpdate(BaseModel):
 
 
 class AumentoRequest(BaseModel):
-    porcentaje: float
-    redondeo: int = Field(2, ge=0, le=4)
+    porcentaje: float = Field(..., gt=-100, le=1000)
+    # Decimales: 2 = centavos, 0 = pesos, -1 = de a $10, -2 = de a $100.
+    redondeo: int = Field(2, ge=-2, le=4)
 
 
 def _serializar(lista: ListaPrecio) -> dict:
@@ -97,6 +98,8 @@ def actualizar(
 
     if data.nombre is not None:
         lista.nombre = data.nombre.strip()
+    if data.activo is False and lista.es_default:
+        raise HTTPException(status_code=400, detail="La lista general no se puede desactivar")
     if data.activo is not None:
         lista.activo = data.activo
     if data.es_default is True:

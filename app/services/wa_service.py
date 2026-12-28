@@ -49,10 +49,12 @@ def armar_mensaje_promo(cliente, oferta, producto, preventista_nombre) -> str:
     nombre_producto = getattr(producto, "nombre", "Producto")
     descripcion = getattr(oferta, "descripcion", None)
     if not descripcion:
+        from app.services.promo_service import texto
+
         if oferta.tipo == "2x1":
-            descripcion = f"2x1 en {nombre_producto}"
+            descripcion = f"{texto(oferta.tipo, oferta.valor, oferta.requiere_cantidad)} en {nombre_producto}"
         elif oferta.tipo == "porcentaje":
-            descripcion = f"{int(oferta.valor)}% off en {nombre_producto}"
+            descripcion = f"{texto(oferta.tipo, oferta.valor, oferta.requiere_cantidad)} en {nombre_producto}"
         elif oferta.tipo == "monto_fijo":
             descripcion = f"{_money(oferta.valor)} off en {nombre_producto}"
         elif oferta.tipo == "bonificacion":

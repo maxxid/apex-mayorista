@@ -860,7 +860,7 @@ useOverlayHistory(() => [
             <p class="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
               {{ store.itemsCount }} ítem(s)
               <span v-if="store.descuentoBulto > 0" class="text-emerald-600 dark:text-emerald-400 font-semibold">
-                · dto. bulto -{{ fc(store.descuentoBulto) }}
+                · descuentos -{{ fc(store.descuentoBulto) }}
               </span>
             </p>
             <p v-if="store.hayPendiente && store.hayEntregaAhora" class="mt-0.5 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
@@ -1014,7 +1014,7 @@ useOverlayHistory(() => [
         >
           <span class="block text-[10px] font-bold uppercase tracking-wide text-slate-400">
             <i class="fa-solid fa-cart-shopping mr-1"></i>{{ store.itemsCount }} ítem(s)
-            <span v-if="store.descuentoBulto > 0" class="text-emerald-600 dark:text-emerald-400 normal-case">· dto. bulto -{{ fc(store.descuentoBulto) }}</span>
+            <span v-if="store.descuentoBulto > 0" class="text-emerald-600 dark:text-emerald-400 normal-case">· descuentos -{{ fc(store.descuentoBulto) }}</span>
           </span>
           <span class="block text-lg font-mono-data font-bold text-slate-900 dark:text-white leading-tight">{{ fc(store.total) }}</span>
           <span v-if="store.hayPendiente && store.hayEntregaAhora" class="block text-[10px] font-bold text-emerald-600 dark:text-emerald-400 leading-tight">

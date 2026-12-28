@@ -9,7 +9,7 @@ from app.schemas.common import RespuestaData, RespuestaLista
 from app.auth.dependencies import get_current_user, require_role
 from app.models.usuario import Usuario
 from app.models.oferta import Oferta
-from app.services import oferta_service
+from app.services import oferta_service, promo_service
 
 router = APIRouter(prefix="/api/ofertas", tags=["Ofertas"])
 
@@ -24,6 +24,7 @@ def _oferta_to_dict(o: Oferta) -> dict:
         "tipo": o.tipo,
         "valor": o.valor,
         "requiere_cantidad": o.requiere_cantidad,
+        "texto": promo_service.texto(o.tipo, o.valor, o.requiere_cantidad),
         "fecha_inicio": o.fecha_inicio.isoformat() if o.fecha_inicio else None,
         "fecha_fin": o.fecha_fin.isoformat() if o.fecha_fin else None,
         "max_unidades": o.max_unidades,
@@ -94,7 +95,10 @@ def crear(
     if not producto:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
 
-    oferta = oferta_service.crear_oferta(db, data.model_dump())
+    try:
+        oferta = oferta_service.crear_oferta(db, data.model_dump())
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return RespuestaData(data=_oferta_to_dict(oferta), message="Oferta creada")
 
 
@@ -109,7 +113,10 @@ def actualizar(
     oferta = oferta_service.obtener_oferta(db, oferta_id)
     if not oferta:
         raise HTTPException(status_code=404, detail="Oferta no encontrada")
-    oferta = oferta_service.actualizar_oferta(db, oferta, data.model_dump(exclude_unset=True))
+    try:
+        oferta = oferta_service.actualizar_oferta(db, oferta, data.model_dump(exclude_unset=True))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return RespuestaData(data=_oferta_to_dict(oferta), message="Oferta actualizada")
 
 

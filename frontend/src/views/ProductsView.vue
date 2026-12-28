@@ -4,7 +4,7 @@ import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toasts'
 import { useProductosStore } from '@/stores/productos'
-import { formatCurrency as fc, formatDateShort } from '@/composables/useUtils'
+import { formatCurrency as fc, formatDateShort, parseFechaUTC } from '@/composables/useUtils'
 import { colorDeCategoria } from '@/services/categorias'
 import { esStockBajo, esAgotado } from '@/services/stock'
 import api from '@/services/api'
@@ -44,7 +44,7 @@ const ofertasConEstado = computed(() => {
     const prod = products.value.find(p => p.id === o.producto_id)
     let estado = 'activa'
     if (!o.activo) estado = 'desactivada'
-    else if (o.fecha_fin && new Date(o.fecha_fin) < now) estado = 'vencida'
+    else if (o.fecha_fin && parseFechaUTC(o.fecha_fin) < now) estado = 'vencida'
     return { ...o, estado, producto_nombre: prod ? prod.nombre : `Producto #${o.producto_id}` }
   })
 })
@@ -57,7 +57,7 @@ const ofertasFiltradasGestion = computed(() => {
 
 const ofertasDelProducto = computed(() => {
   if (!ofertasProductoTarget.value) return []
-  return (ofertas.value || []).filter(o => o.producto_id === ofertasProductoTarget.value.id)
+  return ofertasConEstado.value.filter(o => o.producto_id === ofertasProductoTarget.value.id)
 })
 
 // Color del puntito de la columna Categoría: el que está guardado en la base,
@@ -198,8 +198,7 @@ const countPrecioDefasado = computed(() => {
 
 const countEnOferta = computed(() => {
   try {
-    const ofertasActivas = Array.isArray(ofertas.value) ? ofertas.value.filter(o => o && o.activo) : []
-    const pids = new Set(ofertasActivas.map(o => o.producto_id))
+    const pids = new Set(ofertasConEstado.value.filter(o => o.estado === 'activa').map(o => o.producto_id))
     return products.value.filter(p => p && pids.has(p.id)).length
   } catch { return 0 }
 })
@@ -575,8 +574,7 @@ const filteredProducts = computed(() => {
       list = list.filter(p => p && Number(p.precio_venta) > 0 && Number(p.precio_costo) > 0 && Number(p.precio_venta) <= Number(p.precio_costo))
     }
     if (filterEnOferta.value) {
-      const ofertasActivas = Array.isArray(ofertas.value) ? ofertas.value.filter(o => o && o.activo) : []
-      const pids = new Set(ofertasActivas.map(o => o.producto_id))
+      const pids = new Set(ofertasConEstado.value.filter(o => o.estado === 'activa').map(o => o.producto_id))
       list = list.filter(p => p && pids.has(p.id))
     }
     if (filterSinStock.value) {
@@ -1095,8 +1093,8 @@ function openEditOfertaModal(oferta) {
     tipo: oferta.tipo,
     valor: oferta.valor,
     requiere_cantidad: oferta.requiere_cantidad,
-    fecha_inicio: oferta.fecha_inicio ? oferta.fecha_inicio.slice(0, 16) : null,
-    fecha_fin: oferta.fecha_fin ? oferta.fecha_fin.slice(0, 16) : null,
+    fecha_inicio: aFechaLocal(oferta.fecha_inicio),
+    fecha_fin: aFechaLocal(oferta.fecha_fin),
     max_unidades: oferta.max_unidades,
     descripcion: oferta.descripcion || ''
   })
@@ -1133,10 +1131,11 @@ async function duplicarOferta(oferta) {
       fecha_inicio: null,
       fecha_fin: null,
       max_unidades: oferta.max_unidades,
-      descripcion: oferta.descripcion || ''
+      descripcion: oferta.descripcion || '',
+      activo: false
     }
     const resp = await api.post('/api/ofertas', payload)
-    toast.success('Oferta duplicada (borrador)')
+    toast.success('Oferta duplicada, queda desactivada hasta que la actives')
     await productosStore.refreshOfertas()
     const nueva = (productosStore.ofertas || []).find(o => o.id === resp.id)
     if (nueva) openEditOfertaModal(nueva)
@@ -1154,8 +1153,8 @@ async function saveOferta() {
   try {
     const payload = {
       ...ofertaForm,
-      fecha_inicio: ofertaForm.fecha_inicio || null,
-      fecha_fin: ofertaForm.fecha_fin || null,
+      fecha_inicio: aFechaUTC(ofertaForm.fecha_inicio),
+      fecha_fin: aFechaUTC(ofertaForm.fecha_fin),
       max_unidades: ofertaForm.max_unidades || null
     }
     if (editingOferta.value) {
@@ -1191,24 +1190,55 @@ async function executeDeleteOferta() {
   deletingOferta.value = false
 }
 
-function ofertaTipoLabel(tipo) {
-  return { '2x1': '2x1', porcentaje: '%', monto_fijo: '$' }[tipo] || tipo
+// El servidor guarda las fechas en UTC y el campo del formulario trabaja en la
+// hora del dispositivo.
+function aFechaLocal(iso) {
+  if (!iso) return null
+  const d = parseFechaUTC(iso)
+  if (isNaN(d)) return null
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }
 
-function ofertaTipoColor(tipo) {
-  return { '2x1': 'warning', porcentaje: 'success', monto_fijo: 'info' }[tipo] || 'default'
+function aFechaUTC(local) {
+  if (!local) return null
+  const d = new Date(local)
+  return isNaN(d) ? null : d.toISOString()
 }
+
+function usoOferta(o) {
+  return o.max_unidades ? `${o.unidades_vendidas} de ${o.max_unidades} u.` : `${o.unidades_vendidas} u.`
+}
+
+const OFERTA_AYUDA = {
+  porcentaje: { valor: 'Porcentaje (%)', cantidad: 'Desde cuántas unidades' },
+  monto_fijo: { valor: 'Descuento ($)', cantidad: 'Por cada cuántas unidades' },
+  '2x1': { cantidad: 'Cada cuántas, una gratis' },
+  bonificacion: { valor: 'Unidades sin cargo', cantidad: 'Por cada cuántas compradas' },
+}
+
+// La oferta explicada con palabras, para no equivocarse al cargarla.
+const ofertaEnPalabras = computed(() => {
+  const n = Math.max(1, Number(ofertaForm.requiere_cantidad) || 1)
+  const v = Number(ofertaForm.valor) || 0
+  if (ofertaForm.tipo === 'porcentaje') return `Llevando ${n} o más unidades, ${v}% menos en todas.`
+  if (ofertaForm.tipo === 'monto_fijo') return n === 1 ? `${fc(v)} menos en cada unidad.` : `${fc(v)} menos por cada ${n} unidades que lleve.`
+  if (ofertaForm.tipo === '2x1') return n < 2 ? 'La cantidad tiene que ser 2 o más.' : `Lleva ${n}, paga ${n - 1}.`
+  return `Por cada ${n} que compra, lleva ${Math.trunc(v)} sin cargo.`
+})
 
 const ofertaMargen = computed(() => {
   const p = products.value.find(x => x.id === ofertaForm.producto_id)
   if (!p) return null
   const precioVenta = Number(p.precio_venta) || 0
   const costo = Number(p.precio_costo) || 0
+  const req = Math.max(1, Number(ofertaForm.requiere_cantidad) || 1)
   let precioOferta = precioVenta
   if (ofertaForm.tipo === 'porcentaje') precioOferta = precioVenta * (1 - (Number(ofertaForm.valor) || 0) / 100)
-  else if (ofertaForm.tipo === 'monto_fijo') precioOferta = precioVenta - (Number(ofertaForm.valor) || 0)
-  else if (ofertaForm.tipo === '2x1') precioOferta = precioVenta / 2
-  const margen = precioOferta - costo
+  else if (ofertaForm.tipo === 'monto_fijo') precioOferta = precioVenta - (Number(ofertaForm.valor) || 0) / req
+  else if (ofertaForm.tipo === '2x1') precioOferta = precioVenta * (1 - 1 / req)
+  else if (ofertaForm.tipo === 'bonificacion') precioOferta = precioVenta * req / (req + Math.trunc(Number(ofertaForm.valor) || 0))
+  precioOferta = Math.round(precioOferta * 100) / 100
+  const margen = Math.round((precioOferta - costo) * 100) / 100
   const margenPct = precioOferta > 0 ? Math.round((margen / precioOferta) * 100) : 0
   return { precioOferta, costo, margen, margenPct, ok: margen >= 0 }
 })
@@ -2381,8 +2411,8 @@ function formatFecha(fechaStr) {
             <thead class="bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 uppercase text-[10px]">
               <tr>
                 <th class="px-3 py-2 text-left">Producto</th>
-                <th class="px-3 py-2 text-left">Tipo</th>
-                <th class="px-3 py-2 text-right">Valor</th>
+                <th class="px-3 py-2 text-left">Oferta</th>
+                <th class="px-3 py-2 text-right">Vendidas</th>
                 <th class="px-3 py-2 text-left">Vigencia</th>
                 <th class="px-3 py-2 text-right">Acciones</th>
               </tr>
@@ -2390,8 +2420,8 @@ function formatFecha(fechaStr) {
             <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
               <tr v-for="o in ofertasFiltradasGestion" :key="o.id" class="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                 <td class="px-3 py-2 font-medium text-slate-900 dark:text-white">{{ o.producto_nombre }}</td>
-                <td class="px-3 py-2 text-slate-600 dark:text-slate-300">{{ o.tipo }}</td>
-                <td class="px-3 py-2 text-right font-mono-data">{{ o.tipo === '2x1' ? '2x1' : o.tipo === 'porcentaje' ? o.valor + '%' : '$' + o.valor }}</td>
+                <td class="px-3 py-2 font-semibold text-slate-700 dark:text-slate-200">{{ o.texto }}</td>
+                <td class="px-3 py-2 text-right font-mono-data">{{ usoOferta(o) }}</td>
                 <td class="px-3 py-2 text-slate-500 dark:text-slate-400">
                   {{ o.fecha_inicio ? formatDateShort(o.fecha_inicio) : '—' }} → {{ o.fecha_fin ? formatDateShort(o.fecha_fin) : '∞' }}
                 </td>
@@ -2428,8 +2458,8 @@ function formatFecha(fechaStr) {
             <thead class="bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 uppercase text-[10px]">
               <tr>
                 <th class="px-3 py-2 text-left">#</th>
-                <th class="px-3 py-2 text-left">Tipo</th>
-                <th class="px-3 py-2 text-right">Valor</th>
+                <th class="px-3 py-2 text-left">Oferta</th>
+                <th class="px-3 py-2 text-right">Vendidas</th>
                 <th class="px-3 py-2 text-left">Vigencia</th>
                 <th class="px-3 py-2 text-center">Estado</th>
                 <th class="px-3 py-2 text-right">Acciones</th>
@@ -2438,13 +2468,13 @@ function formatFecha(fechaStr) {
             <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
               <tr v-for="o in ofertasDelProducto" :key="o.id" class="hover:bg-slate-50 dark:hover:bg-slate-800/60">
                 <td class="px-3 py-2 font-mono-data text-slate-500 dark:text-slate-400">{{ o.id }}</td>
-                <td class="px-3 py-2 text-slate-600 dark:text-slate-300">{{ o.tipo }}</td>
-                <td class="px-3 py-2 text-right font-mono-data whitespace-nowrap">{{ o.tipo === '2x1' ? '2x1' : o.tipo === 'porcentaje' ? o.valor + '%' : '$' + o.valor }}</td>
+                <td class="px-3 py-2 font-semibold text-slate-700 dark:text-slate-200">{{ o.texto }}</td>
+                <td class="px-3 py-2 text-right font-mono-data whitespace-nowrap">{{ usoOferta(o) }}</td>
                 <td class="px-3 py-2 text-slate-500 dark:text-slate-400 whitespace-nowrap">
                   {{ o.fecha_inicio ? formatDateShort(o.fecha_inicio) : '—' }} → {{ o.fecha_fin ? formatDateShort(o.fecha_fin) : '∞' }}
                 </td>
                 <td class="px-3 py-2 text-center">
-                  <BaseBadge :variant="o.activo ? 'success' : 'default'" size="xs">{{ o.activo ? 'Activa' : 'Inactiva' }}</BaseBadge>
+                  <BaseBadge :variant="o.estado === 'activa' ? 'success' : 'default'" size="xs">{{ { activa: 'Activa', vencida: 'Vencida', desactivada: 'Inactiva' }[o.estado] }}</BaseBadge>
                 </td>
                 <td class="px-3 py-2 text-right whitespace-nowrap">
                   <button type="button" class="text-slate-400 hover:text-emerald-600 mr-2" :title="o.activo ? 'Desactivar' : 'Activar'" @click="toggleOfertaActiva(o)">
@@ -2542,7 +2572,8 @@ function formatFecha(fechaStr) {
           :options="[
             { value: 'porcentaje', label: 'Porcentaje (%)' },
             { value: 'monto_fijo', label: 'Monto Fijo ($)' },
-            { value: '2x1', label: '2x1 (Llevá 2, Pagá 1)' }
+            { value: '2x1', label: '2x1, 3x2… (una gratis)' },
+            { value: 'bonificacion', label: 'Bonificación (10 + 1 sin cargo)' }
           ]"
           option-value="value"
           option-label="label"
@@ -2552,16 +2583,16 @@ function formatFecha(fechaStr) {
         <div v-if="ofertaForm.tipo !== '2x1'" class="grid grid-cols-2 gap-4">
           <BaseInput
             v-model.number="ofertaForm.valor"
-            :label="ofertaForm.tipo === 'porcentaje' ? 'Porcentaje (%)' : 'Monto ($)'"
+            :label="OFERTA_AYUDA[ofertaForm.tipo].valor"
             type="number"
-            step="0.01"
+            :step="ofertaForm.tipo === 'bonificacion' ? 1 : 0.01"
             min="0"
             required
             input-class="font-mono-data text-right"
           />
           <BaseInput
             v-model.number="ofertaForm.requiere_cantidad"
-            label="Cantidad Mínima"
+            :label="OFERTA_AYUDA[ofertaForm.tipo].cantidad"
             type="number"
             min="1"
             required
@@ -2572,17 +2603,18 @@ function formatFecha(fechaStr) {
         <div v-else class="grid grid-cols-2 gap-4">
           <BaseInput
             v-model.number="ofertaForm.requiere_cantidad"
-            label="Cantidad Mínima"
+            :label="OFERTA_AYUDA['2x1'].cantidad"
             type="number"
             min="2"
             required
             input-class="font-mono-data text-right"
             placeholder="2"
           />
-          <div class="flex items-end">
-            <p class="text-xs text-slate-500 dark:text-slate-400">2x1: 50% de descuento automático al llevar 2+ unidades</p>
-          </div>
         </div>
+        <p class="text-xs text-slate-600 dark:text-slate-300">
+          <strong>{{ ofertaEnPalabras }}</strong>
+          Un bulto cuenta por las unidades que trae. Vale en Nuevo Pedido y en Autoventa, y se suma al precio de bulto.
+        </p>
 
         <div class="grid grid-cols-2 gap-4">
           <BaseInput
@@ -2615,7 +2647,7 @@ function formatFecha(fechaStr) {
         <div v-if="ofertaMargen" class="p-3 rounded-xl border text-xs space-y-1"
              :class="ofertaMargen.ok ? 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800/40' : 'bg-rose-50 dark:bg-rose-900/20 border-rose-200 dark:border-rose-800/40'">
           <div class="flex justify-between">
-            <span class="text-slate-500 dark:text-slate-400">Precio oferta</span>
+            <span class="text-slate-500 dark:text-slate-400">Precio por unidad con la oferta</span>
             <span class="font-mono-data font-bold" :class="ofertaMargen.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'">{{ fc(ofertaMargen.precioOferta) }}</span>
           </div>
           <div class="flex justify-between">

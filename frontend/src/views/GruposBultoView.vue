@@ -94,10 +94,13 @@ async function asignar() {
   if (!grupoSel.value || !seleccionados.value.length) return
   asignando.value = true
   try {
-    await api.post(`/api/grupos-bulto/${grupoSel.value.id}/productos`, {
+    const resp = await api.post(`/api/grupos-bulto/${grupoSel.value.id}/productos`, {
       producto_ids: seleccionados.value,
     })
     toast.success(`${seleccionados.value.length} producto(s) asignados`)
+    if (resp?.sin_descuento?.length) {
+      toast.warning(`Sin precio de bulto más barato que la unidad, no van a descontar: ${resp.sin_descuento.join(', ')}`)
+    }
     seleccionados.value = []
     await Promise.all([cargarProductos(), cargarGrupos()])
     await buscar()

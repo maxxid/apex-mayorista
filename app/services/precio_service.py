@@ -2,8 +2,8 @@
 
 Todo el sistema (POS, pedidos, etiquetas) usa `resolver_precio` para saber
 cuánto sale un producto, en unidades o en bultos, según la lista de precios del
-cliente. Si la lista no tiene el precio cargado, cae al `precio_venta` del
-producto: la operación nunca se bloquea por falta de precio.
+cliente. Si esa lista no tiene el producto, vale el precio de la lista general
+y, si tampoco está ahí, el `precio_venta` del producto.
 """
 
 from typing import Optional
@@ -29,10 +29,12 @@ def obtener_lista_default(db: Session) -> Optional[ListaPrecio]:
 def _resolver_lista_id(
     db: Session, cliente=None, lista_precio_id: Optional[int] = None
 ) -> Optional[int]:
-    if lista_precio_id:
-        return lista_precio_id
-    if cliente is not None and getattr(cliente, "lista_precio_id", None):
-        return cliente.lista_precio_id
+    pedida = lista_precio_id or getattr(cliente, "lista_precio_id", None)
+    if pedida:
+        # Una lista desactivada no se usa: el cliente vuelve a la general.
+        lista = db.query(ListaPrecio).filter(ListaPrecio.id == pedida).first()
+        if lista is not None and lista.activo:
+            return lista.id
     lista = obtener_lista_default(db)
     return lista.id if lista else None
 
@@ -74,37 +76,51 @@ def resolver_precio(
     factor = _unidades_por_bulto(producto)
     lista_id = _resolver_lista_id(db, cliente, lista_precio_id)
 
-    precio_lista = None
-    if lista_id is not None:
-        precio_lista = (
-            db.query(PrecioProducto)
-            .filter(
-                PrecioProducto.producto_id == producto.id,
-                PrecioProducto.lista_precio_id == lista_id,
-                PrecioProducto.activo == True,
-            )
-            .first()
-        )
-
-    if precio_lista is not None:
+    fila = precios_de_lista(db, [producto.id], lista_id).get(producto.id)
+    if fila is not None:
+        precio_unidad, precio_bulto = fila
         if unidad == "bulto":
-            if precio_lista.precio_bulto is not None:
-                return float(precio_lista.precio_bulto)
-            return float(precio_lista.precio_unidad or 0) * factor
-        return float(precio_lista.precio_unidad or 0)
+            if precio_bulto is not None:
+                return float(precio_bulto)
+            return float(precio_unidad or 0) * factor
+        return float(precio_unidad or 0)
 
     base = float(producto.precio_venta or 0)
     return base * factor if unidad == "bulto" else base
 
 
+def precio_para_vender(
+    db: Session,
+    producto: Producto,
+    unidad_pedido: str = "unidad",
+    cliente=None,
+    lista_precio_id: Optional[int] = None,
+) -> float:
+    """Como `resolver_precio`, pero no deja vender algo sin precio cargado."""
+    precio = resolver_precio(db, producto, unidad_pedido, cliente, lista_precio_id)
+    if precio <= 0:
+        raise ValueError(f"{producto.nombre} no tiene precio cargado")
+    return precio
+
+
 def precios_de_lista(db: Session, producto_ids, lista_precio_id: Optional[int] = None) -> dict:
-    """Mapa producto_id -> (precio_unidad, precio_bulto) para una lista concreta."""
+    """Mapa producto_id -> (precio_unidad, precio_bulto) para una lista.
+
+    Los productos que esa lista no tiene salen con el precio de la general.
+    """
     ids = [pid for pid in (producto_ids or []) if pid is not None]
     if not ids:
         return {}
-    if lista_precio_id is None:
-        lista = obtener_lista_default(db)
-        lista_precio_id = lista.id if lista else None
+    general = obtener_lista_default(db)
+    general_id = general.id if general else None
+    lista_id = _resolver_lista_id(db, lista_precio_id=lista_precio_id)
+    precios = _filas_de_lista(db, ids, general_id)
+    if lista_id != general_id:
+        precios.update(_filas_de_lista(db, ids, lista_id))
+    return precios
+
+
+def _filas_de_lista(db: Session, ids, lista_precio_id: Optional[int]) -> dict:
     if lista_precio_id is None:
         return {}
     filas = (
@@ -194,7 +210,9 @@ def guardar_precio(
 def _nuevo_valor(valor, porcentaje: float, decimales: int):
     if valor is None:
         return None
-    return round(float(valor) * (1 + float(porcentaje) / 100.0), decimales)
+    nuevo = float(valor) * (1 + float(porcentaje) / 100.0)
+    # Redondear a $10 o $100 no puede dejar en cero un producto barato.
+    return round(nuevo, decimales) or round(nuevo, 2)
 
 
 def previsualizar_aumento(
@@ -203,7 +221,7 @@ def previsualizar_aumento(
     """Filas viejo -> nuevo para aplicar un aumento porcentual a una lista.
 
     Incluye los productos activos que todavía no tienen fila en la lista: para
-    ellos rige el ``precio_venta`` del producto. Antes solo se veían los que ya
+    ellos rige el precio de la lista general. Antes solo se veían los que ya
     tenían fila, así que los productos recién cargados quedaban fuera del
     aumento masivo.
     """
@@ -219,15 +237,16 @@ def previsualizar_aumento(
         .filter(PrecioProducto.lista_precio_id == lista_precio_id)
         .all()
     }
+    generales = precios_default_por_producto(db, [p.id for p in productos])
     filas = []
     for producto in productos:
         precio = precios.get(producto.id)
-        unidad_viejo = (
-            precio.precio_unidad
-            if precio is not None and precio.precio_unidad is not None
-            else producto.precio_venta
-        )
-        bulto_viejo = precio.precio_bulto if precio is not None else None
+        if precio is not None and precio.precio_unidad is not None:
+            unidad_viejo, bulto_viejo = precio.precio_unidad, precio.precio_bulto
+        else:
+            unidad_viejo, bulto_viejo = generales.get(
+                producto.id, (producto.precio_venta, None)
+            )
         # Productos sin precio cargado (todo 0/NULL) no tienen nada que aumentar.
         if not unidad_viejo and not bulto_viejo:
             continue
@@ -247,7 +266,18 @@ def aplicar_aumento(
 ) -> int:
     """Aplica el aumento a todos los precios de la lista. Devuelve las filas tocadas."""
     filas = previsualizar_aumento(db, lista_precio_id, porcentaje, decimales)
+    general = obtener_lista_default(db)
+    productos = {}
+    if general is not None and general.id == lista_precio_id:
+        productos = {p.id: p for p in db.query(Producto).filter(Producto.activo == True)}
     for fila in filas:
+        # El Precio Venta acompaña a la lista general cuando eran iguales: de
+        # ahí salen las etiquetas y el aviso de "precio cambiado".
+        producto = productos.get(fila["producto_id"])
+        if producto is not None and fila["precio_unidad_nuevo"] is not None:
+            viejo = float(fila["precio_unidad_viejo"] or 0)
+            if abs(viejo - float(producto.precio_venta or 0)) < 0.005:
+                producto.precio_venta = fila["precio_unidad_nuevo"]
         precio = (
             db.query(PrecioProducto)
             .filter(

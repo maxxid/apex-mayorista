@@ -3,7 +3,7 @@
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div>
         <h1 class="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">Listas de precios</h1>
-        <p class="text-xs text-slate-500 dark:text-slate-400">El piloto usa una sola lista. Acá se administran para otros clientes.</p>
+        <p class="text-xs text-slate-500 dark:text-slate-400">Los clientes sin lista propia usan la general. Si una lista no tiene un producto, vale el precio de la general.</p>
       </div>
     </div>
 
@@ -34,7 +34,7 @@
           >
             <span class="min-w-0 truncate text-slate-800 dark:text-slate-100">{{ l.nombre }}</span>
             <span class="flex items-center gap-1 shrink-0">
-              <span v-if="l.es_default" class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">default</span>
+              <span v-if="l.es_default" class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">general</span>
               <span v-if="!l.activo" class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-500">inactiva</span>
             </span>
           </button>
@@ -62,6 +62,7 @@
                 @click="guardarLista"
               >Guardar nombre</button>
               <button
+                v-if="!listaSel.es_default"
                 type="button"
                 class="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
                 @click="toggleActiva"
@@ -83,13 +84,15 @@
               </label>
               <label class="text-xs font-semibold text-slate-600 dark:text-slate-300">
                 Redondeo
-                <input
+                <select
                   v-model.number="aumento.redondeo"
-                  type="number"
-                  min="0"
-                  max="4"
-                  class="mt-1 w-20 px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-right outline-none focus:border-brand-500"
-                />
+                  class="mt-1 block px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 outline-none focus:border-brand-500"
+                >
+                  <option :value="2">Con centavos</option>
+                  <option :value="0">A $1</option>
+                  <option :value="-1">A $10</option>
+                  <option :value="-2">A $100</option>
+                </select>
               </label>
               <button
                 type="button"
@@ -140,7 +143,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, watch } from 'vue'
 import api from '@/services/api'
 import { useToastStore } from '@/stores/toasts'
 import { formatCurrency as fc } from '@/composables/useUtils'
@@ -156,6 +159,10 @@ const preview = ref([])
 const guardando = ref(false)
 const previsualizando = ref(false)
 const aplicando = ref(false)
+
+// Lo que se aplica es siempre lo que se vio: si cambia el % o el redondeo hay
+// que volver a pedir la vista previa.
+watch(() => [aumento.porcentaje, aumento.redondeo], () => { preview.value = [] })
 
 const listaSel = computed(() => listas.value.find(l => l.id === seleccionada.value) || null)
 

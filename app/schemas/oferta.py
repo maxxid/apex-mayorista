@@ -19,7 +19,7 @@ class OfertaBase(BaseModel):
 
 class OfertaCreate(OfertaBase):
     """Schema para crear una oferta."""
-    pass
+    activo: bool = True
 
 
 class OfertaUpdate(BaseModel):

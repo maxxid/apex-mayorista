@@ -3,6 +3,7 @@ import { ref, reactive, computed } from 'vue'
 import api, { esErrorDeRed } from '@/services/api'
 import { useToastStore } from '@/stores/toasts'
 import { offlineGet, offlineSet, offlineDel } from '@/services/offlineDb'
+import { calcularDescuentos, round2 as _round2 } from '@/utils/promos'
 
 const CLAVE_CARRITO = 'apex-autoventa-carrito'
 const CLAVE_COLA = 'apex-autoventa-cola'
@@ -46,69 +47,6 @@ function hoyLocal(iso) {
 
 function codigoOffline() {
   return `OFF-${nuevaKey().slice(0, 5).toUpperCase()}`
-}
-
-function _round2(valor) {
-  return Math.round((Number(valor) || 0) * 100) / 100
-}
-
-function _calcularDescuentoBulto(lineas) {
-  const grupos = new Map()
-  for (const l of lineas) {
-    if (!l.grupo_bulto_id || !l.grupo_bulto_unidades) continue
-    const qty = l.unidad === 'bulto'
-      ? (Number(l.cantidad) || 0) * (Number(l.unidades_por_bulto) || 1)
-      : (Number(l.cantidad) || 0)
-    if (!(qty > 0)) continue
-    const key = String(l.grupo_bulto_id)
-    if (!grupos.has(key)) {
-      grupos.set(key, {
-        grupo_id: l.grupo_bulto_id,
-        grupo_nombre: l.grupo_bulto_nombre || 'Bulto',
-        unidades_grupo: Number(l.grupo_bulto_unidades) || 1,
-        total: 0,
-        items: [],
-      })
-    }
-    const g = grupos.get(key)
-    const pu = l.precio_unidad != null ? Number(l.precio_unidad) : Number(l.precio_unitario) || 0
-    const pbu = l.precio_bulto_unidad != null ? Number(l.precio_bulto_unidad) : null
-    g.items.push({ qty, precioUnidad: Number(pu) || 0, precioBultoUnidad: pbu })
-    g.total += qty
-  }
-
-  let descuento = 0
-  const detalle = []
-  for (const g of grupos.values()) {
-    const n = g.unidades_grupo
-    if (n <= 0 || g.total <= 0) continue
-    const bultos = Math.floor(g.total / n)
-    const unidadesBulto = bultos * n
-    const faltan = (n - (g.total % n)) % n
-    let monto = 0
-    for (const it of g.items) {
-      const asignado = unidadesBulto > 0
-        ? Math.min(it.qty, (unidadesBulto * it.qty) / g.total)
-        : 0
-      const ahorroUnit = (
-        it.precioBultoUnidad != null && it.precioBultoUnidad < it.precioUnidad
-      ) ? it.precioUnidad - it.precioBultoUnidad : 0
-      monto += asignado * ahorroUnit
-    }
-    const montoRed = _round2(monto)
-    descuento += monto
-    detalle.push({
-      grupo_id: g.grupo_id,
-      grupo_nombre: g.grupo_nombre,
-      unidades: _round2(g.total),
-      unidades_por_bulto: n,
-      bultos,
-      unidades_bulto: _round2(unidadesBulto),
-      faltan: _round2(faltan),
-      monto: montoRed,
-    })
-  }
-  return { descuento: _round2(descuento), detalle }
 }
 
 export function lineKey(productoId, unidad) {
@@ -171,9 +109,11 @@ export const useAutoventaStore = defineStore('autoventa', () => {
   const subtotal = computed(() =>
     Math.round(carrito.value.reduce((s, l) => s + (Number(l.cantidad) || 0) * (Number(l.precio_unitario) || 0), 0) * 100) / 100
   )
-  const calculoBulto = computed(() => _calcularDescuentoBulto(carrito.value))
+  // `descuentoBulto` es el descuento total del pedido: bulto combinado + ofertas.
+  const calculoBulto = computed(() => calcularDescuentos(carrito.value))
   const descuentoBulto = computed(() => calculoBulto.value.descuento)
-  const detalleBulto = computed(() => calculoBulto.value.detalle)
+  const detalleBulto = computed(() => calculoBulto.value.detalleBulto)
+  const detalleOfertas = computed(() => calculoBulto.value.detalleOfertas)
   const total = computed(() => Math.max(0, _round2(subtotal.value - descuentoBulto.value)))
 
   // Entrega parcial: cada línea guarda la cantidad total pedida y, además,
@@ -201,10 +141,15 @@ export const useAutoventaStore = defineStore('autoventa', () => {
   const subtotalEntrega = computed(() =>
     _round2(carrito.value.reduce((s, l) => s + _entregaLinea(l) * (Number(l.precio_unitario) || 0), 0))
   )
-  const calculoBultoEntrega = computed(() => _calcularDescuentoBulto(entregaLineas.value))
+  const calculoBultoEntrega = computed(() => calcularDescuentos(entregaLineas.value))
   const descuentoBultoEntrega = computed(() => calculoBultoEntrega.value.descuento)
   const detalleBultoEntrega = computed(() => calculoBultoEntrega.value.detalle)
   const totalEntrega = computed(() => Math.max(0, _round2(subtotalEntrega.value - descuentoBultoEntrega.value)))
+  // Unidades sin cargo: las del pedido completo y cuántas salen ahora.
+  const bonificaciones = computed(() => calculoBulto.value.bonificaciones.map(b => {
+    const ahora = calculoBultoEntrega.value.bonificaciones.find(e => e.producto_id === b.producto_id)
+    return { ...b, cantidad_entregada: Math.min(b.cantidad, ahora?.cantidad || 0) }
+  }))
   const hayEntregaAhora = computed(() => entregaLineas.value.length > 0)
   // Solo pedido: hay productos en el carrito pero nada pasa a "Entrega ahora".
   const esSoloPedido = computed(() => carrito.value.length > 0 && !hayEntregaAhora.value)
@@ -799,6 +744,8 @@ export const useAutoventaStore = defineStore('autoventa', () => {
         grupo_bulto_unidades: vendeBulto ? (p.grupo_bulto_unidades ?? null) : null,
         disponible: p.disponible,
         controla_stock: p.controla_stock,
+        venta_unidad: p.venta_unidad,
+        ofertas: p.ofertas || [],
       })
     }
     const faltantes = carrito.value.length - nuevos.length
@@ -857,6 +804,10 @@ export const useAutoventaStore = defineStore('autoventa', () => {
       carrito.value.splice(idx, 1)
     } else if (idx === -1) {
       const precio = unidad === 'bulto' ? prod.precio_bulto : prod.precio_unidad
+      if (!(Number(precio) > 0)) {
+        toast.warning(`${prod.nombre ?? prod.producto_nombre} no tiene precio cargado`)
+        return
+      }
       carrito.value.push({
         producto_id: prod.id ?? prod.producto_id,
         nombre: prod.nombre ?? prod.producto_nombre,
@@ -875,6 +826,8 @@ export const useAutoventaStore = defineStore('autoventa', () => {
         unidades_por_bulto: prod.unidades_por_bulto || 1,
         disponible: prod.disponible,
         controla_stock: prod.controla_stock,
+        venta_unidad: prod.venta_unidad,
+        ofertas: prod.ofertas || [],
       })
     } else {
       carrito.value[idx].cantidad = cant
@@ -990,10 +943,18 @@ export const useAutoventaStore = defineStore('autoventa', () => {
         unidades_por_bulto: l.unidad === 'bulto' ? l.unidades_por_bulto : null,
         precio_unitario: Number(l.precio_unitario) || 0,
         subtotal: _round2((Number(l.cantidad) || 0) * (Number(l.precio_unitario) || 0)),
-      })),
+      })).concat(bonificaciones.value.filter(b => b.cantidad_entregada > 0).map(b => ({
+        nombre: b.nombre,
+        cantidad: b.cantidad_entregada,
+        unidad: b.unidad,
+        unidades_por_bulto: null,
+        precio_unitario: 0,
+        subtotal: 0,
+        bonificacion: true,
+      }))),
       subtotal,
       descuento,
-      descuento_detalle: detalleBultoEntrega.value,
+      descuento_detalle: calculoBultoEntrega.value.detalle,
       total,
       medio_pago: _medioDeVenta(payload.condicion_pago, payload.cobros),
       offline: true,
@@ -1106,9 +1067,10 @@ export const useAutoventaStore = defineStore('autoventa', () => {
       forzar_stock,
       reparto_id: ruta.value.reparto_id,
       descuento_bulto: descuentoBultoEntrega.value,
-      descuento_detalle: detalleBultoEntrega.value,
+      descuento_detalle: calculoBultoEntrega.value.detalle,
       descuento_pedido: descuentoBulto.value,
-      descuento_pedido_detalle: detalleBulto.value,
+      descuento_pedido_detalle: calculoBulto.value.detalle,
+      bonificaciones: bonificaciones.value,
     }
 
     const cerrarVenta = (resultado) => {
@@ -1141,6 +1103,9 @@ export const useAutoventaStore = defineStore('autoventa', () => {
         _marcarSinRed()
         return cerrarVenta(_encolarVenta(payload, { pagaCon, fechaVisita }))
       }
+      // Cambió un precio o venció una oferta con el carrito armado: se traen
+      // los valores nuevos para que el total vuelva a coincidir.
+      if (/cobros suman|precio cargado/.test(e?.message || '')) await repreciar()
       throw e
     }
   }
@@ -1539,7 +1504,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     cliente, catalogo, catalogoTotal, catalogoPagina, catalogoHayMas,
     cargandoCatalogo, cargandoMasCatalogo, categorias, marcas, listas, habituales,
     busqueda, categoriaActiva, filtros, orden, hayFiltros,
-    carrito, itemsCount, subtotal, descuentoBulto, detalleBulto, total,
+    carrito, itemsCount, subtotal, descuentoBulto, detalleBulto, detalleOfertas, bonificaciones, total,
     entregaLineas, subtotalEntrega, descuentoBultoEntrega, detalleBultoEntrega, totalEntrega,
     hayPendiente,
     esSoloPedido, hayEntregaAhora,

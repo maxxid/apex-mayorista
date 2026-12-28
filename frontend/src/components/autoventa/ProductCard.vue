@@ -164,6 +164,11 @@ function set(unidad, cantidad) {
           </p>
         </div>
 
+        <p
+          v-if="producto.ofertas?.length"
+          class="text-[10px] leading-tight font-bold text-amber-700 dark:text-amber-300 truncate"
+        ><i class="fa-solid fa-tag mr-1"></i>{{ producto.ofertas.map(o => o.texto).join(' · ') }}</p>
+
         <p class="text-[10px] leading-none" :class="stockClass">{{ stockTexto }}</p>
       </div>
 

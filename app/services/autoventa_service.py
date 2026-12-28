@@ -32,6 +32,7 @@ from app.services import (
     numero_service,
     pedido_service,
     precio_service,
+    promo_service,
     stock_service,
     venta_service,
 )
@@ -424,6 +425,91 @@ def _normalizar_cobros(cobros: Optional[List[dict]], medio_default: str) -> List
     return normalizados
 
 
+def _promos_de(resueltos, campo_cantidad, campo_subtotal, calculo_bulto, ofertas) -> dict:
+    """Ofertas sobre el carrito, después del descuento por bulto combinado."""
+    lineas = []
+    for idx, r in enumerate(resueltos):
+        producto = r["producto"]
+        en_bulto = calculo_bulto["lineas"].get(idx) or {}
+        lineas.append({
+            "linea_id": idx,
+            "producto_id": producto.id,
+            "nombre": producto.nombre,
+            "unidad": r["unidad"],
+            "cantidad": r[campo_cantidad],
+            "factor": producto.unidades_por_bulto,
+            "solo_bulto": not precio_service.venta_unidad_habilitada(producto),
+            "neto": r[campo_subtotal] - float(en_bulto.get("descuento") or 0),
+        })
+    return promo_service.calcular(lineas, ofertas)
+
+
+def _renglon_gratis(producto, unidad, cantidad, entregada, info) -> dict:
+    return {
+        "producto": producto,
+        "unidad": unidad,
+        "cantidad": cantidad,
+        "cantidad_entregada": min(entregada, cantidad),
+        "precio": 0.0,
+        "subtotal": 0.0,
+        "subtotal_entrega": 0.0,
+        "bonificacion": True,
+        "oferta_info": info,
+    }
+
+
+def _bonificaciones_de(resueltos, promos_pedido, promos_entrega) -> List[dict]:
+    """Unidades sin cargo: lo prometido por el pedido y lo que se entrega ahora."""
+    productos = {r["producto"].id: r["producto"] for r in resueltos}
+    ahora = {b["producto_id"]: b for b in promos_entrega["bonificaciones"]}
+    salida = []
+    for b in promos_pedido["bonificaciones"]:
+        entrega = ahora.get(b["producto_id"])
+        salida.append(_renglon_gratis(
+            productos[b["producto_id"]], b["unidad"], b["cantidad"],
+            entrega["cantidad"] if entrega else 0, b["info"],
+        ))
+    return salida
+
+
+def _bonificaciones_offline(db: Session, bonificaciones) -> List[dict]:
+    salida = []
+    for b in bonificaciones or []:
+        producto = db.query(Producto).filter(Producto.id == b.get("producto_id")).first()
+        cantidad = float(b.get("cantidad") or 0)
+        if producto is None or cantidad <= 0:
+            continue
+        salida.append(_renglon_gratis(
+            producto,
+            "bulto" if b.get("unidad") == "bulto" else "unidad",
+            cantidad,
+            max(0.0, float(b.get("cantidad_entregada") or 0)),
+            str(b.get("info") or "Bonificación")[:200],
+        ))
+    return salida
+
+
+def _avisar_stock_regalo(db: Session, regalo: dict, resueltos, warnings: List[str]) -> None:
+    producto = regalo["producto"]
+    if regalo["cantidad_entregada"] <= 0:
+        return
+
+    def base(r):
+        factor = float(producto.unidades_por_bulto or 1) if r["unidad"] == "bulto" else 1.0
+        return r["cantidad_entregada"] * factor
+
+    disponible = stock_service.disponible(db, producto.id)
+    if disponible is None:
+        return
+    vendidas = sum(base(r) for r in resueltos if r["producto"].id == producto.id)
+    # Si ya no alcanzaba para lo vendido, ese aviso salió con el renglón.
+    if disponible >= vendidas and disponible < vendidas + base(regalo):
+        warnings.append(
+            f"Stock de {producto.nombre} insuficiente para la bonificación: "
+            f"disponible {disponible:g}, salen {vendidas + base(regalo):g} u."
+        )
+
+
 def crear_autoventa(
     db: Session,
     *,
@@ -442,6 +528,7 @@ def crear_autoventa(
     descuento_detalle: Optional[list] = None,
     descuento_pedido: Optional[float] = None,
     descuento_pedido_detalle: Optional[list] = None,
+    bonificaciones: Optional[List[dict]] = None,
     fecha_visita=None,
 ) -> dict:
     """Crea pedido + venta + descuento de stock + cobro.
@@ -554,11 +641,9 @@ def crear_autoventa(
             if precio_congelado is not None:
                 precio = float(precio_congelado)
             else:
-                precio = float(
-                    precio_service.resolver_precio(
-                        db, producto, "unidad", cliente=cliente,
-                        lista_precio_id=lista_precio_id,
-                    ) or 0
+                precio = precio_service.precio_para_vender(
+                    db, producto, "unidad", cliente=cliente,
+                    lista_precio_id=lista_precio_id,
                 )
             precio_bulto_ref = float(
                 precio_service.resolver_precio(
@@ -575,11 +660,9 @@ def crear_autoventa(
             if precio_congelado is not None:
                 precio = float(precio_congelado)
             else:
-                precio = float(
-                    precio_service.resolver_precio(
-                        db, producto, unidad, cliente=cliente,
-                        lista_precio_id=lista_precio_id,
-                    ) or 0
+                precio = precio_service.precio_para_vender(
+                    db, producto, unidad, cliente=cliente,
+                    lista_precio_id=lista_precio_id,
                 )
             precio_unidad_ref = float(
                 precio_service.resolver_precio(
@@ -599,7 +682,7 @@ def crear_autoventa(
             raise ValueError("El precio no puede ser negativo")
         precio = round(float(precio), 2)
         precio_unidad_ref = round(float(precio_unidad_ref), 2)
-        precio_bulto_unidad = round(float(precio_bulto_unidad), 2)
+        precio_bulto_unidad = round(float(precio_bulto_unidad), 6)
 
         if base_entrega > 0:
             disp = stock_service.disponible(db, producto.id)
@@ -623,6 +706,8 @@ def crear_autoventa(
             "precio": precio,
             "subtotal": subtotal_item,
             "subtotal_entrega": subtotal_item_entrega,
+            "bonificacion": False,
+            "oferta_info": None,
         })
         base_linea = {
             "linea_id": idx,
@@ -643,18 +728,37 @@ def crear_autoventa(
 
     calculo_pedido = bulto_service.calcular(lineas_bulto_pedido)
     calculo_entrega = bulto_service.calcular(lineas_bulto_entrega)
+    ofertas = promo_service.ofertas_por_producto(db, [r["producto"].id for r in resueltos])
+    promos_pedido = _promos_de(resueltos, "cantidad", "subtotal", calculo_pedido, ofertas)
+    promos_entrega = _promos_de(
+        resueltos, "cantidad_entregada", "subtotal_entrega", calculo_entrega, ofertas
+    )
+    if offline_sync:
+        # Vendido sin señal: vale lo que mostró el teléfono, también los regalos.
+        gratis = _bonificaciones_offline(db, bonificaciones)
+    else:
+        gratis = _bonificaciones_de(resueltos, promos_pedido, promos_entrega)
+    for idx, r in enumerate(resueltos):
+        linea = promos_pedido["lineas"].get(idx) or promos_entrega["lineas"].get(idx)
+        r["oferta_info"] = linea["info"] if linea else None
+    for g in gratis:
+        if g["cantidad_entregada"] < g["cantidad"] - 1e-9:
+            hay_pendiente = True
+        _avisar_stock_regalo(db, g, resueltos, warnings)
+    resueltos.extend(gratis)
+
     if offline_sync and descuento_pedido is not None:
         descuento_pedido_val = round(max(0.0, min(float(descuento_pedido), subtotal_pedido)), 2)
         detalle_pedido = descuento_pedido_detalle or calculo_pedido["detalle"]
     else:
-        descuento_pedido_val = calculo_pedido["descuento"]
-        detalle_pedido = calculo_pedido["detalle"]
+        descuento_pedido_val = round(calculo_pedido["descuento"] + promos_pedido["descuento"], 2)
+        detalle_pedido = calculo_pedido["detalle"] + promos_pedido["detalle"]
     if offline_sync and descuento_bulto is not None:
         descuento_entrega = round(max(0.0, min(float(descuento_bulto), subtotal_entrega)), 2)
         detalle_entrega = descuento_detalle or calculo_entrega["detalle"]
     else:
-        descuento_entrega = calculo_entrega["descuento"]
-        detalle_entrega = calculo_entrega["detalle"]
+        descuento_entrega = round(calculo_entrega["descuento"] + promos_entrega["descuento"], 2)
+        detalle_entrega = calculo_entrega["detalle"] + promos_entrega["detalle"]
     total_pedido = round(subtotal_pedido - descuento_pedido_val, 2)
     total_entrega = round(subtotal_entrega - descuento_entrega, 2)
 
@@ -724,7 +828,8 @@ def crear_autoventa(
             precio_unitario=r["precio"],
             descuento=0.0,
             subtotal=r["subtotal"],
-            es_bonificacion=False,
+            es_bonificacion=r["bonificacion"],
+            oferta_info=r["oferta_info"],
             cantidad_entregada=r["cantidad_entregada"],
         ))
 
@@ -767,6 +872,10 @@ def crear_autoventa(
             db, venta, r["producto"].id, r["cantidad_entregada"],
             precio_unitario=r["precio"],
             unidad_pedido=r["unidad"],
+            oferta_tipo=(
+                "bonificacion" if r["bonificacion"] else "oferta" if r["oferta_info"] else None
+            ),
+            oferta_info=r["oferta_info"],
         )
 
     venta = venta_service.confirmar_venta(
@@ -859,6 +968,7 @@ def _datos_ticket(db: Session, venta: Venta, pedido: Optional[Pedido]) -> dict:
             "unidades_por_bulto": float(vi.unidades_por_bulto) if vi.unidades_por_bulto else None,
             "precio_unitario": float(vi.precio_unitario),
             "subtotal": float(vi.subtotal),
+            "bonificacion": vi.oferta_tipo == "bonificacion",
         })
 
     negocio = datos_negocio(db)

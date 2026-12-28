@@ -113,6 +113,7 @@
             <template v-if="vendeUnidadProducto(p) && vendeBultoProducto(p)"> · </template>
             <template v-if="vendeBultoProducto(p)">bulto x{{ p.unidades_por_bulto }} <strong class="font-mono-data">{{ fc(p.precio_bulto) }}</strong></template>
           </p>
+          <p v-if="textoOferta(p)" class="text-[10px] font-bold text-amber-700 dark:text-amber-300 mt-0.5">🏷 {{ textoOferta(p) }}</p>
           <div class="flex items-center justify-between gap-2 mt-2">
             <span class="text-[11px]" :class="colorStock(p.disponible)">Stock {{ p.disponible == null ? '∞' : p.disponible }}</span>
             <div class="flex gap-1.5">
@@ -143,6 +144,7 @@
               v-if="vendeBultoProducto(p)"
               :class="vendeUnidadProducto(p) ? 'text-[10px] text-slate-400' : ''"
             >b×{{ p.unidades_por_bulto }} <strong class="font-mono-data">{{ fc(p.precio_bulto) }}</strong></p>
+            <p v-if="textoOferta(p)" class="text-[10px] font-bold text-amber-700 dark:text-amber-300 mt-0.5">🏷 {{ textoOferta(p) }}</p>
           </div>
           <p class="text-[10px] mt-1" :class="colorStock(p.disponible)">Stock {{ p.disponible == null ? '∞' : p.disponible }}</p>
           <div class="mt-auto pt-1.5 flex gap-1">
@@ -192,15 +194,21 @@
               <span v-if="item.es_bonificacion" class="text-[9px] font-bold text-emerald-600">GRATIS</span>
             </p>
             <p class="text-[10px] text-slate-400">{{ item.cantidad }} {{ item.unidad_pedido === 'bulto' ? 'bulto(s)' : 'u.' }} × {{ fc(item.precio_unitario) }}</p>
+            <p v-if="item.oferta_info" class="text-[10px] font-semibold text-amber-700 dark:text-amber-300">🏷 {{ item.oferta_info.split(' · oferta #')[0] }}</p>
           </div>
           <template v-if="!item.es_bonificacion">
             <button type="button" class="w-6 h-6 rounded bg-slate-100 dark:bg-slate-800 text-xs" @click="cambiarCantidad(item, item.cantidad - 1)">&minus;</button>
             <button type="button" class="w-6 h-6 rounded bg-slate-100 dark:bg-slate-800 text-xs" @click="cambiarCantidad(item, item.cantidad + 1)">+</button>
           </template>
           <span class="w-16 text-right text-xs font-mono-data font-bold">{{ fc(item.subtotal) }}</span>
-          <button type="button" class="w-6 h-6 text-rose-400" @click="quitar(item)"><i class="fa-solid fa-xmark text-xs"></i></button>
+          <button v-if="!item.es_bonificacion" type="button" class="w-6 h-6 text-rose-400" @click="quitar(item)"><i class="fa-solid fa-xmark text-xs"></i></button>
         </div>
         <p v-if="!itemsCarrito.length" class="text-center text-xs text-slate-400 py-6">Carrito vacío.</p>
+        <p v-for="g in gruposCarrito" :key="g.grupo_id" class="text-[11px] rounded-lg bg-slate-50 dark:bg-slate-800 px-2 py-1.5 text-slate-600 dark:text-slate-300">
+          <strong>{{ g.grupo_nombre }}</strong>: {{ g.unidades }} u.<template v-if="g.bultos"> · {{ g.bultos }} bulto(s) completo(s)</template>
+          <template v-if="g.monto > 0"> · <span class="font-bold text-emerald-600 dark:text-emerald-400">−{{ fc(g.monto) }}</span></template>
+          <template v-if="g.faltan"> · faltan {{ g.faltan }} u. para el próximo precio de bulto</template>
+        </p>
         <div class="text-sm space-y-1 pt-1">
           <div class="flex justify-between text-slate-500"><span>Subtotal</span><span class="font-mono-data">{{ fc(pedido?.subtotal) }}</span></div>
           <div class="flex justify-between text-rose-500"><span>Descuento</span><span class="font-mono-data">−{{ fc(pedido?.descuento) }}</span></div>
@@ -224,6 +232,8 @@
             <template v-if="vendeUnidadProducto(detalleProducto) && vendeBultoProducto(detalleProducto)"> · </template>
             <template v-if="vendeBultoProducto(detalleProducto)">bulto x{{ detalleProducto?.unidades_por_bulto }} <strong class="font-mono-data">{{ fc(detalleProducto?.precio_bulto) }}</strong></template>
           </p>
+          <p v-if="textoOferta(detalleProducto)" class="text-[10px] font-bold text-amber-700 dark:text-amber-300 mt-0.5">🏷 {{ textoOferta(detalleProducto) }}</p>
+          <p v-if="detalleProducto?.grupo_bulto_id">Combina con otros de {{ detalleProducto.grupo_bulto_nombre }}: cada {{ detalleProducto.grupo_bulto_unidades }} u. entra el precio de bulto.</p>
           <p :class="colorStock(detalleProducto?.disponible)">Disponible {{ detalleProducto?.disponible == null ? '∞' : detalleProducto?.disponible }}</p>
         </div>
         <div class="flex items-center gap-2">
@@ -255,7 +265,7 @@
           <p class="text-[11px] font-semibold text-slate-500">🏷 Una promo puntual</p>
           <select v-model="promoSeleccionada" class="w-full px-2 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200">
             <option value="">Elegir promo…</option>
-            <option v-for="o in ofertas" :key="o.id" :value="o.id">{{ o.producto_nombre }} · {{ o.tipo }}</option>
+            <option v-for="o in ofertas" :key="o.id" :value="o.id">{{ o.producto_nombre }} · {{ o.texto }}</option>
           </select>
           <button type="button" class="w-full py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold disabled:opacity-50" :disabled="!promoSeleccionada" @click="enviarWa('promo')">Enviar promo</button>
         </div>
@@ -392,6 +402,12 @@ const productosGrid = computed(() => {
   }
   return lista
 })
+
+const gruposCarrito = computed(() => (pedido.value?.descuento_detalle || []).filter(d => d.grupo_id))
+
+function textoOferta(p) {
+  return (p?.ofertas || []).map(o => o.texto).join(' · ')
+}
 
 function ofertaDe(productoId) {
   return ofertas.value.find(o => o.producto_id === productoId)
