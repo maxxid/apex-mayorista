@@ -111,6 +111,13 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Carga inicial: roles, dirección y lista de clientes — 28/12/2026
+
+- **Usuarios:** no se podían crear preventistas, repartidores ni administrativos (los rechazaba la pantalla y el servidor). Los roles válidos salen ahora de `ROLES` en `app/auth/permisos.py`; la matriz suma Repartos y Autoventa.
+- **Clientes:** la ficha no tenía **dirección**, que es la que ve el repartidor. La lista mostraba solo los primeros 50 sin avisar; ahora trae hasta 1000 e informa el total.
+- **Falta:** importar clientes desde Excel, cargar la deuda inicial y dar de baja un cliente desde la pantalla.
+- **Tests:** `tests/test_carga_inicial.py`.
+
 ### Repartos: recorrido aprendido por zona — 24/12/2026
 
 - **Aprende solo:** cada entrega guarda la hora (`reparto_pedidos.entregado_en`). `recorrido_service.py` calcula el orden habitual con los últimos 6 repartos de la zona, por mayoría; no hay tabla del recorrido.

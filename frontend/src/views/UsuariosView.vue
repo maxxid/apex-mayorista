@@ -23,7 +23,7 @@
             <div class="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center text-xs font-semibold text-slate-500">
               {{ (row.nombre || row.username || '??').charAt(0).toUpperCase() }}
             </div>
-            <span class="font-medium text-slate-900">{{ row.username }}</span>
+            <span class="font-medium text-slate-900 dark:text-white">{{ row.username }}</span>
           </div>
         </template>
         <template #role="{ row }">
@@ -32,7 +32,7 @@
             size="sm"
           >
             <i :class="roleIcon(row.role)" class="mr-1"></i>
-            {{ row.role }}
+            {{ rolNombre(row.role) }}
           </BaseBadge>
         </template>
         <template #lastAccess="{ row }">
@@ -130,12 +130,7 @@
           label="Rol"
           required
           placeholder="Seleccionar rol"
-          :options="[
-            { value: 'admin', label: 'Administrador' },
-            { value: 'encargado', label: 'Encargado' },
-            { value: 'cajero', label: 'Cajero' },
-            { value: 'repositor', label: 'Repositor' }
-          ]"
+          :options="ROLES"
           option-value="value"
           option-label="label"
         />
@@ -343,8 +338,23 @@ function etiquetaPermiso(clave) {
   return permisosDisponibles.value.find(p => p.clave === clave)?.etiqueta || clave
 }
 
+// Mismos roles que ROLES en app/auth/permisos.py.
+const ROLES = [
+  { value: 'admin', label: 'Administrador — ve todo' },
+  { value: 'encargado', label: 'Encargado — repartos, caja y clientes' },
+  { value: 'preventista', label: 'Preventista — toma pedidos y Autoventa' },
+  { value: 'repartidor', label: 'Repartidor — entrega y cobra' },
+  { value: 'administrativo', label: 'Administrativo — revisa pedidos' },
+  { value: 'cajero', label: 'Cajero — caja y rendiciones' },
+  { value: 'repositor', label: 'Repositor — stock' },
+]
+
+function rolNombre(clave) {
+  return ROLES.find(r => r.value === clave)?.label.split(' — ')[0] || clave
+}
+
 function rolCorto(clave) {
-  return { admin: 'Dueño', encargado: 'Encarg.', cajero: 'Cajero', repositor: 'Repos.' }[clave] || clave
+  return { admin: 'Dueño', encargado: 'Encarg.', cajero: 'Cajero', repositor: 'Repos.', preventista: 'Prev.', repartidor: 'Repart.', administrativo: 'Adm.' }[clave] || clave
 }
 
 function formatFechaHora(fecha) {
@@ -366,7 +376,7 @@ function togglePermiso(clave) {
 }
 
 function roleIcon(role) {
-  const map = { admin: 'fa-solid fa-shield-halved', encargado: 'fa-solid fa-user-tie', cajero: 'fa-solid fa-calculator', repositor: 'fa-solid fa-box' }
+  const map = { admin: 'fa-solid fa-shield-halved', encargado: 'fa-solid fa-user-tie', cajero: 'fa-solid fa-calculator', repositor: 'fa-solid fa-box', preventista: 'fa-solid fa-clipboard-list', repartidor: 'fa-solid fa-truck', administrativo: 'fa-solid fa-file-lines' }
   return map[role] || 'fa-solid fa-user'
 }
 

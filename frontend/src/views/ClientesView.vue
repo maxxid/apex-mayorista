@@ -82,6 +82,7 @@
         </template>
         <template #name="{ row }">
           <span class="font-medium text-slate-900 dark:text-white">{{ row.name }}</span>
+          <span class="block text-[11px]" :class="row.direccion ? 'text-slate-400' : 'text-amber-600 dark:text-amber-400'">{{ row.direccion || 'Sin dirección' }}</span>
         </template>
         <template #docType="{ row }">
           <span class="text-xs text-slate-600 dark:text-slate-300">{{ row.docType }}</span>
@@ -173,7 +174,7 @@
       </BaseTable>
 
       <div class="px-5 py-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
-        Mostrando {{ clients.length }} clientes
+        {{ totalClientes > clients.length ? `Mostrando ${clients.length} de ${totalClientes} clientes. Usá el buscador para encontrar el resto.` : `${clients.length} cliente(s)` }}
       </div>
     </BaseCard>
 
@@ -212,6 +213,13 @@
             input-class="font-mono-data"
           />
         </div>
+        <BaseInput
+          v-model="form.direccion"
+          label="Dirección"
+          type="text"
+          placeholder="Calle y número, barrio"
+          hint="Es la que ve el repartidor en su Hoja de Ruta."
+        />
         <div>
           <label class="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Teléfono</label>
           <div class="flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 overflow-hidden focus-within:border-brand-500">
@@ -596,6 +604,7 @@ const syncing = ref(false)
 const saving = ref(false)
 
 const clients = ref([])
+const totalClientes = ref(0)
 const zonas = ref([])
 const subzonas = ref([])
 const listas = ref([])
@@ -728,6 +737,7 @@ function formToPayload() {
     nombre: form.name,
     tipo_documento: form.docType || 'DNI',
     numero_documento: _strOrNull(String(form.docNumber || '').trim()),
+    direccion: _strOrNull(String(form.direccion || '').trim()),
     telefono: _telefonoCompleto(form.phone),
     limite_credito: form.creditLimit,
     zona_id: _numOrNull(form.zona_id),
@@ -775,6 +785,7 @@ const form = reactive({
   name: '',
   docType: '',
   docNumber: '',
+  direccion: '',
   phone: '',
   creditLimit: 0,
   zona_id: '',
@@ -834,14 +845,15 @@ async function loadCatalogs() {
 }
 
 async function loadClients() {
-  const params = {}
+  const params = { page_size: 1000 }
   if (filtros.search?.trim()) params.search = filtros.search.trim()
   if (filtros.zona_id !== '' && filtros.zona_id != null) params.zona_id = Number(filtros.zona_id)
   if (filtros.dia_visita !== '' && filtros.dia_visita != null) params.dia_visita = Number(filtros.dia_visita)
   if (filtros.lista_precio_id !== '' && filtros.lista_precio_id != null) params.lista_precio_id = Number(filtros.lista_precio_id)
   try {
-    const resp = await api.get('/api/clientes', params)
+    const resp = await api.getFull('/api/clientes', params)
     clients.value = _filas(resp).map(apiToClient)
+    totalClientes.value = resp?.total ?? clients.value.length
   } catch { /* sin datos */ }
 }
 
@@ -868,6 +880,7 @@ function openCreateModal() {
   form.name = ''
   form.docType = ''
   form.docNumber = ''
+  form.direccion = ''
   form.phone = ''
   form.creditLimit = 0
   form.zona_id = ''
@@ -888,6 +901,7 @@ function openEditModal(client) {
   form.name = client.name
   form.docType = client.docType
   form.docNumber = client.docNumber
+  form.direccion = client.direccion
   form.phone = _telefonoLocal(client.phone)
   form.creditLimit = client.creditLimit
   form.zona_id = client.zonaId

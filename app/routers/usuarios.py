@@ -8,20 +8,19 @@ import json
 from app.database import get_db
 from app.auth.security import hash_password
 from app.auth.dependencies import require_role
-from app.auth.permisos import permisos_de, validar_permisos
+from app.auth.permisos import ROLES as ROLES_VALIDOS, permisos_de, validar_permisos
 from app.models.usuario import Usuario
 from app.schemas.common import RespuestaBase, RespuestaData, RespuestaLista
 
 router = APIRouter(prefix="/api/usuarios", tags=["Usuarios"])
 
-ROLES_VALIDOS = ("admin", "cajero", "encargado", "repositor")
 
 
 class UsuarioCreate(BaseModel):
     username: str = Field(..., min_length=3, max_length=50)
     password: str = Field(..., min_length=4)
     nombre: str = Field(..., min_length=1, max_length=150)
-    rol: str = Field(default="cajero")  # admin | cajero | encargado | repositor
+    rol: str = Field(default="cajero")  # ver ROLES en app/auth/permisos.py
     # Permisos especiales sueltos, p. ej. ["ver_reportes"]. Ver
     # app/auth/permisos.py. Irrelevante para el rol admin, que tiene todo.
     permisos: Optional[List[str]] = None

@@ -136,10 +136,19 @@ MATRIZ = (
         "area": "Pedidos",
         "icono": "fa-solid fa-clipboard-list",
         "acciones": (
-            {"accion": "Tomar pedidos y registrar visitas", "roles": ("admin", "encargado", "preventista")},
-            {"accion": "Ver todos los pedidos", "roles": ("admin", "encargado")},
+            {"accion": "Tomar pedidos y registrar visitas", "roles": ("admin", "encargado", "preventista", "administrativo")},
+            {"accion": "Ver todos los pedidos", "roles": ("admin", "encargado", "administrativo")},
             {"accion": "Ver solo sus propios pedidos", "roles": ("preventista",)},
             {"accion": "Anular pedidos colgados", "roles": ("admin", "encargado")},
+        ),
+    },
+    {
+        "area": "Repartos y Autoventa",
+        "icono": "fa-solid fa-truck",
+        "acciones": (
+            {"accion": "Armar repartos y sacarlos a la calle", "roles": ("admin", "encargado")},
+            {"accion": "Entregar y cobrar desde la Hoja de Ruta", "roles": ("admin", "encargado", "repartidor")},
+            {"accion": "Vender con la mercadería en la camioneta (Autoventa)", "roles": ("admin", "preventista")},
         ),
     },
     {
