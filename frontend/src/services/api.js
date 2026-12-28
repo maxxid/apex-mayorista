@@ -147,6 +147,9 @@ export default {
   get(path, params) { return request('GET', path, null, params) },
   // Igual que get(), pero devuelve el sobre completo (data + total + page).
   getFull(path, params) { return request('GET', path, null, params, {}, false) },
+  // Igual que post()/put(), pero con el sobre: ahí viene el mensaje del servidor.
+  postFull(path, body) { return request('POST', path, body, null, {}, false) },
+  putFull(path, body) { return request('PUT', path, body, null, {}, false) },
   post(path, body) { return request('POST', path, body) },
   postForm(path, formData) { return request('POST', path, formData) },
   put(path, body) { return request('PUT', path, body) },

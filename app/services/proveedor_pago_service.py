@@ -38,6 +38,7 @@ from app.models.compra import Compra
 from app.services.caja_service import (
     MEDIOS_INGRESO,
     caja_abierta,
+    _apertura_sesion_actual,
     _exigir_sesion_arqueable,
     _recalcular_cierre,
 )
@@ -150,6 +151,10 @@ def sincronizar_deuda_compra(db: Session, compra: Compra) -> Optional[DeudaProve
                     f"(${deuda.pagada:,.2f}). Anulá el pago antes de anular la compra."
                 )
             anular_deuda(db, deuda.id, compra.usuario_id)
+        return None
+
+    if compra.estado == "pendiente":
+        # Pedido que todavía no llegó: se debe recién cuando entra la mercadería.
         return None
 
     if (compra.total or 0.0) <= 0:
@@ -370,6 +375,44 @@ def registrar_pago(
     return pago
 
 
+def anotar_pago_de_caja(
+    db: Session, movimiento: MovimientoCaja, proveedor_id: int, descripcion: str = ""
+) -> Optional[PagoProveedor]:
+    """Lleva a la cuenta del proveedor un pago cargado desde Caja.
+
+    Si el monto es justo lo que falta de una compra, se aplica a la más vieja.
+    Si no, queda a cuenta: baja el total que se le debe sin elegir compra.
+    """
+    proveedor = db.query(Proveedor).filter(Proveedor.id == proveedor_id).first()
+    if proveedor is None:
+        return None
+    monto = _redondear(movimiento.monto)
+    deuda = next(
+        (d for d in listar_deudas(db, proveedor_id=proveedor_id) if abs(d.saldo - monto) < 0.01),
+        None,
+    )
+    pago = PagoProveedor(
+        proveedor_id=proveedor_id,
+        usuario_id=movimiento.usuario_id,
+        monto=monto,
+        medio_pago=movimiento.medio_pago,
+        fecha=_ahora(),
+        deuda_id=deuda.id if deuda else None,
+        proveedor_nombre=proveedor.nombre,
+        descripcion=(descripcion or "").strip()[:200] or None,
+        afecta_arqueo=True,
+        sesion_cierre_id=movimiento.sesion_cierre_id,
+        movimiento_caja_id=movimiento.id,
+        anulado=False,
+    )
+    db.add(pago)
+    db.flush()
+    if deuda is not None:
+        _aplicar_a_deuda(db, deuda, monto)
+    recalcular_saldo(db, proveedor_id)
+    return pago
+
+
 def _aplicar_a_deuda(db: Session, deuda: DeudaProveedor, monto: float) -> None:
     """Descuenta el pago de la deuda y actualiza su estado."""
     nuevo_saldo = _redondear(deuda.saldo - monto)
@@ -380,7 +423,7 @@ def _aplicar_a_deuda(db: Session, deuda: DeudaProveedor, monto: float) -> None:
         deuda.saldo = 0.0
         deuda.estado = "cancelada"
     else:
-        deuda.estado = "parcial"
+        deuda.estado = "parcial" if deuda.pagada > 0 else "pendiente"
 
 
 def anular_pago(
@@ -401,30 +444,38 @@ def anular_pago(
     if pago.anulado:
         raise ValueError("El pago ya está anulado.")
 
-    if pago.deuda_id:
-        deuda = obtener_deuda(db, pago.deuda_id)
-        # Sólo se devuelve a la deuda si el pago se aplicó a una deuda. Un pago
-        # sin deuda asociada nunca bajó el saldo de ninguna.
-        _aplicar_a_deuda(db, deuda, -pago.monto)
-
+    movimiento = None
     if pago.afecta_arqueo and pago.movimiento_caja_id:
         movimiento = (
             db.query(MovimientoCaja)
             .filter(MovimientoCaja.id == pago.movimiento_caja_id)
             .first()
         )
-        if movimiento is not None:
-            if movimiento.sesion_cierre_id:
-                cierre, _ = _exigir_sesion_arqueable(
-                    db, movimiento.sesion_cierre_id, movimiento.sucursal_id
-                )
-                db.delete(movimiento)
-                db.flush()
-                _recalcular_cierre(db, cierre, movimiento.sucursal_id)
-            else:
-                # Sesión abierta: el movimiento sigue formando parte del
-                # saldo de hoy, así que se borra como cualquier egreso.
-                db.delete(movimiento)
+    if movimiento is not None and not movimiento.sesion_cierre_id:
+        # Sin sesión anotada solo se puede borrar si es de la caja abierta: si
+        # esa caja ya se cerró, borrarlo cambiaría un arqueo terminado.
+        apertura = _apertura_sesion_actual(db, movimiento.sucursal_id)
+        if not caja_abierta(db, movimiento.sucursal_id) or not apertura or movimiento.id < apertura.id:
+            raise ValueError("La caja de la que salió este pago ya se cerró: no se puede anular.")
+
+    if pago.deuda_id:
+        deuda = obtener_deuda(db, pago.deuda_id)
+        # Sólo se devuelve a la deuda si el pago se aplicó a una deuda. Un pago
+        # sin deuda asociada nunca bajó el saldo de ninguna.
+        _aplicar_a_deuda(db, deuda, -pago.monto)
+
+    if movimiento is not None:
+        sucursal_id = movimiento.sucursal_id
+        cierre = None
+        if movimiento.sesion_cierre_id:
+            cierre, _ = _exigir_sesion_arqueable(db, movimiento.sesion_cierre_id, sucursal_id)
+        # El pago deja de apuntar al movimiento antes de borrarlo (clave foránea).
+        pago.movimiento_caja_id = None
+        db.flush()
+        db.delete(movimiento)
+        db.flush()
+        if cierre is not None:
+            _recalcular_cierre(db, cierre, sucursal_id)
 
     pago.anulado = True
     pago.anulado_por_id = usuario_id
@@ -471,12 +522,16 @@ def pagos_sin_verificar(db: Session, sucursal_id: Optional[int] = None) -> List[
 def recalcular_saldo(db: Session, proveedor_id: int) -> float:
     """Recalcula el saldo cacheado del proveedor desde las filas reales.
 
-    Saldo = suma de deudas pendientes - suma de pagos activos. Un anticipo
-    (pago sin deuda) hace que el saldo baje de cero, que es lo correcto: le
-    debemos menos que cero, o sea nos debe el proveedor.
+    Saldo = lo que falta pagar de cada deuda - pagos a cuenta. Un pago aplicado
+    a una deuda ya bajó el saldo de esa deuda: restarlo otra vez lo contaría
+    doble. Un anticipo (pago sin deuda) puede dejar el saldo debajo de cero:
+    es plata a favor nuestro.
 
     Esta función es la única que escribe en Proveedor.saldo_cta_corriente.
     """
+    # La sesión de la app no baja sola los cambios antes de consultar: sin esto
+    # la suma salía con el saldo de antes del pago.
+    db.flush()
     total_deudas = (
         db.query(func.coalesce(func.sum(DeudaProveedor.saldo), 0.0))
         .filter(DeudaProveedor.proveedor_id == proveedor_id)
@@ -487,6 +542,7 @@ def recalcular_saldo(db: Session, proveedor_id: int) -> float:
         .filter(
             PagoProveedor.proveedor_id == proveedor_id,
             PagoProveedor.anulado.is_(False),
+            PagoProveedor.deuda_id.is_(None),
         )
         .scalar()
     )
@@ -509,6 +565,7 @@ def estado_cuenta(db: Session, proveedor_id: int) -> dict:
     deudas = listar_deudas(db, proveedor_id=proveedor_id)
     pagos = listar_pagos(db, proveedor_id=proveedor_id)
 
+    a_cuenta = sum(p.monto for p in pagos if p.deuda_id is None)
     total_deudas = sum(d.monto_original for d in deudas)
     total_pagado = sum(p.monto for p in pagos)
     vencidas = [d for d in deudas if d.fecha_vencimiento and d.fecha_vencimiento < _ahora()]
@@ -522,6 +579,7 @@ def estado_cuenta(db: Session, proveedor_id: int) -> dict:
         "saldo": proveedor.saldo_cta_corriente,
         "total_deudas": _redondear(total_deudas),
         "total_pagado": _redondear(total_pagado),
+        "pagado_a_cuenta": _redondear(a_cuenta),
         "deudas_pendientes": len([d for d in deudas if d.saldo > 0]),
         "deudas_vencidas": len(vencidas),
         "pagos_sin_verificar": len([p for p in pagos if not p.verificado]),

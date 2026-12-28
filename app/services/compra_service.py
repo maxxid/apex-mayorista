@@ -4,7 +4,7 @@ Reglas de negocio:
 - Una compra empieza en estado "pendiente".
 - Al recibir: crea un lote con la cantidad y fecha_vencimiento informadas,
   ingresa stock, actualiza precio_costo del producto.
-- Al anular (solo si está pendiente): no revierte stock porque nunca se ingresó.
+- Al anular: ver `anular_compra` (pendiente, parcial y recibida se deshacen distinto).
 - Número autoincremental: C-00000001.
 """
 
@@ -13,8 +13,11 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.models.compra import Compra, CompraItem
+from app.models.lote import Lote
+from app.models.movimiento_stock import MovimientoStock
 from app.models.producto import Producto, producto_proveedor
-from app.services import stock_service, lote_service
+from app.models.proveedor_pago import DeudaProveedor
+from app.services import lote_service
 from app.services.proveedor_pago_service import sincronizar_deuda_compra
 
 
@@ -132,6 +135,56 @@ def quitar_item(db: Session, compra: Compra, item_id: int):
     db.commit()
 
 
+def _ingresar_mercaderia(
+    db: Session, compra: Compra, item: CompraItem, cantidad: float,
+    fecha_vto: Optional[datetime], usuario_id: int,
+) -> None:
+    """Crea el lote y anota la entrada. El stock sale de los lotes: no se suma aparte."""
+    anterior = lote_service._recalcular_stock_producto(db, item.producto_id)
+    lote = Lote(
+        producto_id=item.producto_id,
+        codigo_lote=f"C-{compra.numero}-I{item.id}",
+        fecha_vencimiento=fecha_vto,
+        cantidad_inicial=cantidad,
+        cantidad_actual=cantidad,
+        costo=item.precio_unitario,
+        notas=f"Lote creado al recibir compra {compra.numero}",
+        activo=True,
+        compra_id=compra.id,
+        compra_item_id=item.id,
+    )
+    db.add(lote)
+    db.flush()
+    resultante = lote_service._recalcular_stock_producto(db, item.producto_id)
+    db.add(MovimientoStock(
+        producto_id=item.producto_id, lote_id=lote.id, tipo="entrada",
+        cantidad=cantidad, stock_anterior=anterior, stock_resultante=resultante,
+        referencia_tipo="compra", referencia_id=compra.id, usuario_id=usuario_id,
+    ))
+
+
+def _cantidades_a_recibir(compra: Compra, cantidades: Optional[dict]) -> dict:
+    """Valida todo antes de mover stock: {item_id: cantidad que entra ahora}."""
+    resultado = {}
+    for item in compra.items:
+        pendiente = item.pendiente_recibir
+        cantidad = pendiente
+        if cantidades and str(item.id) in cantidades:
+            try:
+                cantidad = float(cantidades[str(item.id)] or 0)
+            except (TypeError, ValueError):
+                cantidad = -1
+            if not 0 <= cantidad <= pendiente:
+                nombre = item.producto.nombre if item.producto else f"ítem {item.id}"
+                raise ValueError(
+                    f"Cantidad inválida para {nombre}: faltan recibir {pendiente:g} unidades"
+                )
+        resultado[item.id] = cantidad
+    if not any(c > 0 for c in resultado.values()):
+        raise ValueError("Ingresá al menos una cantidad a recibir")
+    return resultado
+
+
 def recibir_compra(
     db: Session,
     compra: Compra,
@@ -141,6 +194,8 @@ def recibir_compra(
 ) -> Compra:
     """Recibe la mercadería total o parcialmente: crea lote, ingresa stock, actualiza costo.
 
+    Una compra parcial se puede volver a recibir hasta completarla.
+
     Args:
         cantidades: Dict opcional {item_id: cantidad_a_recibir}.
                     Si es None, recibe el pendiente completo de cada item.
@@ -148,79 +203,39 @@ def recibir_compra(
                       Si no se provee, el lote queda sin fecha.
 
     Raises:
-        ValueError: Si no está pendiente o cantidad > pendiente recibir.
+        ValueError: Si ya está cerrada o cantidad > pendiente recibir.
     """
-    if compra.estado != "pendiente":
-        raise ValueError("Solo se pueden recibir compras pendientes")
+    if compra.estado not in ("pendiente", "parcial"):
+        raise ValueError("Esta compra ya no tiene mercadería por recibir")
 
     uid = usuario_id or compra.usuario_id
-    todos_recibidos = True
-    algun_recibido = False
+    a_recibir = _cantidades_a_recibir(compra, cantidades)
 
     for item in compra.items:
-        pendiente = item.pendiente_recibir
-        if pendiente <= 0:
-            continue
+        cantidad = a_recibir[item.id]
+        if cantidad > 0:
+            fecha_vto = None
+            raw = (vencimientos or {}).get(str(item.id))
+            if raw:
+                try:
+                    fecha_vto = datetime.fromisoformat(raw)
+                except (TypeError, ValueError):
+                    fecha_vto = None
 
-        cantidad_recibir = pendiente
-        if cantidades and str(item.id) in cantidades:
-            qty = float(cantidades[str(item.id)])
-            if qty < 0 or qty > pendiente:
-                raise ValueError(
-                    f"Cantidad inválida para item {item.id}: a recibir={qty}, pendiente={pendiente}"
-                )
-            cantidad_recibir = qty
+            item.cantidad_recibida = (item.cantidad_recibida or 0) + cantidad
+            _ingresar_mercaderia(db, compra, item, cantidad, fecha_vto, uid)
+            producto = item.producto
+            if item.precio_unitario:
+                producto.precio_costo = item.precio_unitario
+            _asegurar_vinculo_proveedor(db, producto.id, compra.proveedor_id)
+            producto.stock_transito = max(0, (producto.stock_transito or 0) - cantidad)
+        item.subtotal = (item.cantidad_recibida or 0) * item.precio_unitario
 
-        if cantidad_recibir > 0:
-            algun_recibido = True
-
-        item.cantidad_recibida = (item.cantidad_recibida or 0) + cantidad_recibir
-        item.subtotal = item.cantidad_recibida * item.precio_unitario
-
-        if item.pendiente_recibir > 0:
-            todos_recibidos = False
-
-        producto = db.query(Producto).filter(Producto.id == item.producto_id).first()
-        if producto:
-            if cantidad_recibir > 0:
-                fecha_vto = None
-                if vencimientos and str(item.id) in vencimientos:
-                    raw = vencimientos[str(item.id)]
-                    if raw:
-                        try:
-                            fecha_vto = datetime.fromisoformat(raw)
-                        except (TypeError, ValueError):
-                            fecha_vto = None
-
-                codigo_lote = f"C-{compra.numero}-I{item.id}"
-                lote_service.crear_lote(
-                    db,
-                    producto_id=item.producto_id,
-                    codigo_lote=codigo_lote,
-                    fecha_vencimiento=fecha_vto,
-                    cantidad=cantidad_recibir,
-                    costo=item.precio_unitario,
-                    notas=f"Lote creado al recibir compra {compra.numero}",
-                    compra_id=compra.id,
-                    compra_item_id=item.id,
-                )
-                stock_service.ajustar_stock(
-                    db, producto_id=item.producto_id, cantidad=cantidad_recibir,
-                    tipo="entrada", usuario_id=uid,
-                    referencia_tipo="compra", referencia_id=compra.id,
-                )
-                if item.precio_unitario:
-                    producto.precio_costo = item.precio_unitario
-                _asegurar_vinculo_proveedor(db, producto.id, compra.proveedor_id)
-            producto.stock_transito = max(0, (producto.stock_transito or 0) - cantidad_recibir)
-
-    if todos_recibidos:
-        compra.estado = "recibida"
-    elif algun_recibido:
-        compra.estado = "parcial"
+    completa = all(item.pendiente_recibir <= 0 for item in compra.items)
+    compra.estado = "recibida" if completa else "parcial"
     _recalcular_totales(db, compra)
     # El total se recalcula sobre lo recibido, así que la deuda se ajusta con la
-    # mercadería que efectivamente entró. Si algo se pagó antes, sólo se moves la
+    # mercadería que efectivamente entró. Si algo se pagó antes, sólo se mueve la
     # diferencia.
     sincronizar_deuda_compra(db, compra)
     db.commit()
@@ -228,22 +243,94 @@ def recibir_compra(
     return compra
 
 
-def anular_compra(db: Session, compra: Compra) -> Compra:
-    """Anula una compra pendiente o parcialmente recibida. Revierte stock en tránsito."""
-    if compra.estado not in ("pendiente", "parcial"):
-        raise ValueError("Solo se pueden anular compras pendientes o parcialmente recibidas")
-    # Si ya se le pagó al proveedor por esta compra, anularla dejaría el pago sin
-    # causa. Se avisa antes de tocar nada para que no haya que revertir a medias.
-    sincronizar_deuda_compra(db, compra)
+def _anotar(compra: Compra, texto: str) -> None:
+    compra.notas = f"{compra.notas}\n{texto}" if compra.notas else texto
+
+
+def _cancelar_faltante(db: Session, compra: Compra) -> None:
+    """Cierra una compra parcial: lo que entró se queda (y se debe), lo demás se cae."""
+    faltantes = []
     for item in compra.items:
         pendiente = item.pendiente_recibir
-        if pendiente > 0:
-            producto = db.query(Producto).filter(Producto.id == item.producto_id).first()
-            if producto:
-                producto.stock_transito = max(0, (producto.stock_transito or 0) - pendiente)
-    compra.estado = "anulada"
-    # Cancelar la deuda: una compra anulada no debe nada. sincronizar_deuda_compra
-    # corre acá y se encarga de bajarla a cero.
+        if pendiente <= 0:
+            continue
+        producto = item.producto
+        producto.stock_transito = max(0, (producto.stock_transito or 0) - pendiente)
+        faltantes.append(f"{producto.nombre}: {pendiente:g} u de {item.cantidad:g}")
+        item.cantidad = item.cantidad_recibida or 0
+    _anotar(compra, "No se recibió: " + "; ".join(faltantes))
+    compra.estado = "recibida"
+
+
+def _devolver_mercaderia(db: Session, compra: Compra, usuario_id: int) -> None:
+    """Saca del stock lo que entró con una compra mal cargada."""
+    lotes = db.query(Lote).filter(Lote.compra_id == compra.id).all()
+    for lote in lotes:
+        if not lote.activo or abs(lote.cantidad_actual - lote.cantidad_inicial) > 0.001:
+            raise ValueError(
+                f"Ya se movió mercadería de esta compra ({lote.producto.nombre}): no se puede "
+                "anular. Corregí la cantidad desde Productos."
+            )
+    for lote in lotes:
+        cantidad = lote.cantidad_actual
+        anterior = lote_service._recalcular_stock_producto(db, lote.producto_id)
+        lote.cantidad_actual = 0
+        lote.activo = False
+        db.flush()
+        resultante = lote_service._recalcular_stock_producto(db, lote.producto_id)
+        db.add(MovimientoStock(
+            producto_id=lote.producto_id, lote_id=lote.id, tipo="salida",
+            cantidad=cantidad, stock_anterior=anterior, stock_resultante=resultante,
+            referencia_tipo="compra", referencia_id=compra.id, usuario_id=usuario_id,
+            notas=f"Compra {compra.numero} anulada",
+        ))
+    # El costo vuelve al de la última compra que sigue en pie, si hay una.
+    for item in compra.items:
+        previo = (
+            db.query(CompraItem.precio_unitario)
+            .join(Compra, Compra.id == CompraItem.compra_id)
+            .filter(
+                CompraItem.producto_id == item.producto_id,
+                CompraItem.cantidad_recibida > 0,
+                CompraItem.precio_unitario > 0,
+                Compra.id != compra.id,
+                Compra.estado.in_(("recibida", "parcial")),
+            )
+            .order_by(Compra.id.desc())
+            .first()
+        )
+        if previo and item.producto.precio_costo == item.precio_unitario:
+            item.producto.precio_costo = previo[0]
+
+
+def anular_compra(db: Session, compra: Compra, usuario_id: Optional[int] = None) -> Compra:
+    """Deshace una compra según en qué punto esté.
+
+    - pendiente: se anula, no había entrado nada.
+    - parcial: se cancela lo que falta; lo recibido queda en stock y se debe.
+    - recibida: se saca la mercadería del stock, solo si no se vendió nada de
+      esos lotes y no tiene pagos.
+    """
+    if compra.estado == "anulada":
+        raise ValueError("La compra ya está anulada")
+    if compra.estado == "parcial":
+        _cancelar_faltante(db, compra)
+    else:
+        deuda = db.query(DeudaProveedor).filter(DeudaProveedor.compra_id == compra.id).first()
+        if deuda is not None and deuda.pagada > 0:
+            raise ValueError(
+                f"La compra {compra.numero} ya tiene pagos aplicados "
+                f"(${deuda.pagada:,.2f}). Anulá el pago desde Proveedores antes de anular la compra."
+            )
+        if compra.estado == "recibida":
+            _devolver_mercaderia(db, compra, usuario_id or compra.usuario_id)
+        else:
+            for item in compra.items:
+                item.producto.stock_transito = max(
+                    0, (item.producto.stock_transito or 0) - item.pendiente_recibir
+                )
+        compra.estado = "anulada"
+    _recalcular_totales(db, compra)
     sincronizar_deuda_compra(db, compra)
     db.commit()
     db.refresh(compra)

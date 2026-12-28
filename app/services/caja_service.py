@@ -850,6 +850,10 @@ def registrar_pago_proveedor(
         sucursal_id=sucursal_id,
     )
     db.add(movimiento)
+    db.flush()
+    if proveedor_id is not None:
+        from app.services import proveedor_pago_service
+        proveedor_pago_service.anotar_pago_de_caja(db, movimiento, proveedor_id, descripcion)
     db.commit()
     db.refresh(movimiento)
 
@@ -858,7 +862,9 @@ def registrar_pago_proveedor(
     return movimiento
 
 
-def eliminar_pago_proveedor(db: Session, pago_id: int, sucursal_id: int = 1) -> None:
+def eliminar_pago_proveedor(
+    db: Session, pago_id: int, sucursal_id: int = 1, usuario_id: Optional[int] = None
+) -> None:
     """Da de baja un pago a proveedor mal cargado, si su sesión es arqueable."""
     movimiento = (
         db.query(MovimientoCaja)
@@ -878,6 +884,20 @@ def eliminar_pago_proveedor(db: Session, pago_id: int, sucursal_id: int = 1) -> 
         cierre, _ = _exigir_sesion_arqueable(db, movimiento.sesion_cierre_id, sucursal_id)
     elif not caja_abierta(db, sucursal_id):
         raise ValueError("No hay caja abierta para modificar el pago.")
+
+    # Si el pago está en la cuenta del proveedor se anula ahí, que además saca
+    # este movimiento: borrarlo suelto dejaría la deuda como pagada.
+    from app.models.proveedor_pago import PagoProveedor
+    from app.services import proveedor_pago_service
+    pago = db.query(PagoProveedor).filter(
+        PagoProveedor.movimiento_caja_id == movimiento.id, PagoProveedor.anulado.is_(False)
+    ).first()
+    if pago is not None:
+        proveedor_pago_service.anular_pago(
+            db, pago.id, usuario_id or movimiento.usuario_id, "Anulado desde Caja"
+        )
+        db.commit()
+        return
 
     db.delete(movimiento)
     db.commit()

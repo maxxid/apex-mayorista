@@ -21,7 +21,7 @@ class StockCambio(ValueError):
         )
 
 
-def _completar_precios(db: Session, producto: Producto, campos: dict) -> dict:
+def completar_precios(db: Session, producto: Producto, campos: dict) -> dict:
     """Traduce el "Precio unit." de la grilla a los precios que guarda el producto.
 
     La grilla muestra el precio de lista. Si era igual al Precio Venta, se
@@ -58,7 +58,7 @@ def guardar_fila(
             raise StockCambio(stock_visto, actual)
         diferencia = round(stock_nuevo - actual, 3)
 
-    campos = _completar_precios(db, producto, dict(campos))
+    campos = completar_precios(db, producto, dict(campos))
     # También recalcula `stock_actual` desde los lotes, así el movimiento de
     # abajo registra el stock anterior correcto.
     producto = producto_service.actualizar_producto(db, producto, campos)

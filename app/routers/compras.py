@@ -6,12 +6,14 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 from app.database import get_db
 from app.services import compra_service
-from app.services import auditoria_service
+from app.services import auditoria_service, edicion_rapida_service, precio_service, proveedor_pago_service
 from app.schemas.common import RespuestaData, RespuestaLista
 from app.auth.dependencies import get_current_user, require_role
 from app.models.usuario import Usuario
 from app.models.compra import Compra
 from app.models.producto import Producto
+from app.models.proveedor import Proveedor
+from app.models.proveedor_pago import DeudaProveedor
 
 router = APIRouter(prefix="/api/compras", tags=["Compras"])
 
@@ -31,6 +33,7 @@ def _compra_to_dict(c: Compra) -> dict:
             {
                 "id": i.id, "producto_id": i.producto_id,
                 "producto_nombre": i.producto.nombre if i.producto else "",
+                "unidades_por_bulto": (i.producto.unidades_por_bulto or 1) if i.producto else 1,
                 "cantidad": i.cantidad,
                 "cantidad_recibida": i.cantidad_recibida or 0,
                 "pendiente_recibir": i.pendiente_recibir if hasattr(i, 'pendiente_recibir') else max(0, i.cantidad - (i.cantidad_recibida or 0)),
@@ -96,6 +99,15 @@ def crear(
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role("admin", "encargado")),
 ):
+    if data.recibir_directo and not data.items:
+        raise HTTPException(status_code=400, detail="Agregá al menos un producto")
+    # Todo se valida antes de crear nada: un error a mitad de camino dejaba la
+    # compra cargada a medias.
+    if not db.query(Proveedor.id).filter(Proveedor.id == data.proveedor_id).first():
+        raise HTTPException(status_code=400, detail="El proveedor no existe")
+    for item_data in (data.items or []):
+        _validar_item(db, item_data)
+
     c = compra_service.crear_compra(db, user.id, data.proveedor_id, data.sucursal_id, data.notas)
 
     from app.models.compra import CompraItem
@@ -104,6 +116,7 @@ def crear(
 
     vencimientos = {}
     productos_creados = 0
+    precios_nuevos = []
     items_ids = []
 
     for item_data in (data.items or []):
@@ -118,7 +131,11 @@ def crear(
 
         producto_id = None
         prod = None
-        if codigo:
+        if item_data.get("producto_id"):
+            prod = db.query(Producto).filter(
+                Producto.id == item_data["producto_id"], Producto.activo == True
+            ).first()
+        if not prod and codigo:
             # Una fila con `activo` NULL retiene el código (UNIQUE) pero no
             # aparece en ninguna lista: sin normalizarla, el alta de acá choca
             # contra el UNIQUE y la mercadería no entra.
@@ -158,9 +175,13 @@ def crear(
             nuevo_data["fuente"] = "manual"
             if item_data.get("sector_id"):
                 nuevo_data["sector_id"] = item_data["sector_id"]
+            if item_data.get("unidades_por_bulto"):
+                nuevo_data["unidades_por_bulto"] = int(item_data["unidades_por_bulto"])
             prod = producto_service.crear_producto(db, nuevo_data)
             productos_creados += 1
             producto_id = prod.id
+        elif item_data.get("cambiar_precio_venta") and data.recibir_directo:
+            precios_nuevos.append((prod, float(item_data["precio_venta"])))
 
         # Reubicación: si al cargar se eligió sector, se aplica también a los
         # productos que ya existían (null = no tocar).
@@ -198,8 +219,17 @@ def crear(
             db, c, user.id, cantidades=None, vencimientos=vencimientos
         )
 
+    con_precio_bulto = []
+    for prod, precio_nuevo in precios_nuevos:
+        campos = edicion_rapida_service.completar_precios(db, prod, {"precio_unidad": precio_nuevo})
+        producto_service.actualizar_producto(db, prod, campos)
+        if precio_service.precios_default_por_producto(db, [prod.id]).get(prod.id, (None, None))[1]:
+            con_precio_bulto.append(prod.nombre)
+
     pago = None
-    if data.pagar_con_caja:
+    if data.pagar_con_caja and c.estado == "pendiente":
+        msg_pago = " · el pago se registra cuando llegue la mercadería"
+    elif data.pagar_con_caja:
         pago = _registrar_pago_de_compra(db, c, data, user)
         if pago is None:
             msg_pago = " · no se registró el pago: la caja no está abierta"
@@ -213,9 +243,32 @@ def crear(
         msg = f"Compra {c.numero} recibida"
     if productos_creados:
         msg += f" · {productos_creados} producto(s) nuevo(s)"
+    if precios_nuevos:
+        msg += f" · {len(precios_nuevos)} precio(s) de venta actualizado(s)"
+    if con_precio_bulto:
+        msg += f" · revisá el precio por bulto de: {', '.join(con_precio_bulto)}"
     msg += msg_pago
 
     return RespuestaData(data=_compra_to_dict(c), message=msg)
+
+
+def _validar_item(db: Session, item: dict) -> None:
+    nombre = item.get("producto") or item.get("codigo_barras") or "un producto"
+    try:
+        cantidad = float(item.get("cantidad", 1))
+        precio = float(item.get("precio") or 0)
+        venta = float(item.get("precio_venta") or 0)
+        por_bulto = float(item.get("unidades_por_bulto") or 1)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail=f"Revisá la cantidad y el precio de {nombre}")
+    if not 0 < cantidad < 1e9:
+        raise HTTPException(status_code=400, detail=f"La cantidad de {nombre} tiene que ser mayor a 0")
+    if not 0 <= precio < 1e12 or not 0 <= venta < 1e12:
+        raise HTTPException(status_code=400, detail=f"El precio de {nombre} no puede ser negativo")
+    if por_bulto < 1 or por_bulto != int(por_bulto):
+        raise HTTPException(status_code=400, detail=f"Revisá las unidades por bulto de {nombre}")
+    if item.get("cambiar_precio_venta") and venta <= 0:
+        raise HTTPException(status_code=400, detail=f"El precio de venta de {nombre} tiene que ser mayor a 0")
 
 
 def _registrar_pago_de_compra(db: Session, c: Compra, data: CompraCreate, user: Usuario):
@@ -236,18 +289,22 @@ def _registrar_pago_de_compra(db: Session, c: Compra, data: CompraCreate, user: 
     if data.notas:
         detalle += f" — {data.notas[:80]}"
 
-    pago = caja_service.registrar_pago_proveedor(
+    # Se aplica a la deuda de esta compra: si no, quedaba pagada en la caja y
+    # debiéndose en la cuenta del proveedor.
+    deuda = db.query(DeudaProveedor).filter(DeudaProveedor.compra_id == c.id).first()
+    pago = proveedor_pago_service.registrar_pago(
         db,
+        c.proveedor_id,
         float(c.total),
         user.id,
-        proveedor_id=c.proveedor_id,
-        proveedor_nombre=c.proveedor.nombre if c.proveedor else "",
-        descripcion=detalle,
         medio_pago=data.medio_pago_caja,
+        deuda_id=deuda.id if deuda else None,
+        descripcion=detalle,
         sucursal_id=data.sucursal_id,
     )
+    db.commit()
     auditoria_service.registrar(db, user.id, "pago_proveedor_caja", None, None, {
-        "movimiento_id": pago.id,
+        "movimiento_id": pago.movimiento_caja_id,
         "monto": pago.monto,
         "proveedor_id": c.proveedor_id,
         "compra_id": c.id,
@@ -316,7 +373,10 @@ def recibir(
         c = compra_service.recibir_compra(
             db, c, user.id, cantidades=cantidades, vencimientos=vencimientos
         )
-        return RespuestaData(data=_compra_to_dict(c), message=f"Compra {c.numero} recibida.")
+        return RespuestaData(data=_compra_to_dict(c), message=(
+            f"Compra {c.numero} recibida" if c.estado == "recibida"
+            else f"Recepción parcial de {c.numero} registrada"
+        ))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -330,9 +390,16 @@ def anular(
     c = compra_service.obtener_compra(db, compra_id)
     if not c: raise HTTPException(status_code=404, detail="Compra no encontrada")
     try:
-        c = compra_service.anular_compra(db, c)
-        return RespuestaData(data=_compra_to_dict(c), message=f"Compra {c.numero} anulada")
+        era_parcial = c.estado == "parcial"
+        c = compra_service.anular_compra(db, c, user.id)
+        auditoria_service.registrar(db, user.id, "anular_compra", None, None, {
+            "compra_id": c.id, "numero": c.numero, "solo_faltante": era_parcial,
+        })
+        return RespuestaData(data=_compra_to_dict(c), message=(
+            f"Se canceló lo que faltaba de {c.numero}" if era_parcial else f"Compra {c.numero} anulada"
+        ))
     except ValueError as e:
+        db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
 
 

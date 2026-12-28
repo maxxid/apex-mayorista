@@ -52,10 +52,13 @@ def listar(
     search: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100000),
+    incluir_inactivos: bool = False,
     db: Session = Depends(get_db),
     user: Usuario = Depends(get_current_user),
 ):
-    query = db.query(Proveedor).filter(Proveedor.activo == True)
+    query = db.query(Proveedor)
+    if not incluir_inactivos:
+        query = query.filter(Proveedor.activo == True)
     if search:
         like = f"%{search}%"
         query = query.filter(Proveedor.nombre.ilike(like) | Proveedor.cuit.ilike(like))

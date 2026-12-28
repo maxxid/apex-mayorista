@@ -28,6 +28,7 @@
           {{ syncing ? 'Sincronizando...' : 'Sincronizar' }}
         </BaseButton>
         <BaseButton
+          v-if="auth.isEncargado"
           variant="primary"
           size="md"
           @click="openCreateModal"
@@ -41,7 +42,7 @@
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       <BaseCard padding="md">
         <p class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Total proveedores</p>
-        <p class="text-2xl font-mono-data font-bold text-slate-900 mt-1">{{ suppliers.length }}</p>
+        <p class="text-2xl font-mono-data font-bold text-slate-900 dark:text-white mt-1">{{ suppliers.length }}</p>
       </BaseCard>
       <BaseCard padding="md">
         <p class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Activos</p>
@@ -52,8 +53,8 @@
         <p class="text-2xl font-mono-data font-bold text-red-500 mt-1">{{ suppliers.filter(s => !s.activo).length }}</p>
       </BaseCard>
       <BaseCard padding="md">
-        <p class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Último agregado</p>
-        <p class="text-sm font-medium text-slate-900 mt-1 truncate">{{ ultimoAgregado?.nombre || '—' }}</p>
+        <p class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Les debemos</p>
+        <p class="text-2xl font-mono-data font-bold text-amber-600 mt-1">{{ fc(totalDeuda) }}</p>
       </BaseCard>
     </div>
 
@@ -75,6 +76,14 @@
         <template #email="{ row }">
           <a v-if="row.email" :href="'mailto:' + row.email" class="text-brand-600 dark:text-brand-400 hover:underline">{{ row.email }}</a>
           <span v-else class="text-slate-400 dark:text-slate-500">—</span>
+        </template>
+        <template #saldo_cta_corriente="{ row }">
+          <button
+            class="font-mono-data font-semibold hover:underline"
+            :class="row.saldo_cta_corriente > 0 ? 'text-amber-600 dark:text-amber-400' : row.saldo_cta_corriente < 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'"
+            title="Ver la cuenta"
+            @click="cuentaDe = row"
+          >{{ row.saldo_cta_corriente < 0 ? `A favor ${fc(-row.saldo_cta_corriente)}` : fc(row.saldo_cta_corriente || 0) }}</button>
         </template>
         <template #nombre_contacto="{ row }">
           <span class="text-slate-600 dark:text-slate-400">{{ row.nombre_contacto || '—' }}</span>
@@ -106,12 +115,22 @@
               variant="ghost"
               size="sm"
               icon-only
+              title="Cuenta: lo que se le debe y sus pagos"
+              @click="cuentaDe = row"
+            >
+              <i class="fa-solid fa-hand-holding-dollar"></i>
+            </BaseButton>
+            <BaseButton
+              variant="ghost"
+              size="sm"
+              icon-only
               @click="openComprasModal(row)"
               title="Ver las compras que se le hicieron"
             >
               <i class="fa-solid fa-basket-shopping"></i>
             </BaseButton>
             <BaseButton
+              v-if="auth.isEncargado"
               variant="ghost"
               size="sm"
               icon-only
@@ -121,6 +140,7 @@
               <i class="fa-solid fa-pen-to-square"></i>
             </BaseButton>
             <BaseButton
+              v-if="auth.isEncargado"
               variant="ghost"
               size="sm"
               icon-only
@@ -279,6 +299,13 @@
         </div>
       </div>
     </BaseModal>
+
+    <CuentaProveedorModal
+      :proveedor="cuentaDe"
+      :puede-editar="auth.isEncargado"
+      @cerrar="cuentaDe = null"
+      @cambio="fetchProveedores"
+    />
   </div>
 </template>
 
@@ -286,6 +313,8 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import api from '@/services/api'
 import { useToastStore } from '@/stores/toasts'
+import { useAuthStore } from '@/stores/auth'
+import CuentaProveedorModal from '@/components/proveedores/CuentaProveedorModal.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
@@ -295,6 +324,8 @@ import BaseBadge from '@/components/ui/BaseBadge.vue'
 import { formatCurrency as fc, formatDateShort, formatDateTime } from '@/composables/useUtils'
 
 const toast = useToastStore()
+const auth = useAuthStore()
+const cuentaDe = ref(null)
 
 const syncing = ref(false)
 const saving = ref(false)
@@ -311,6 +342,7 @@ const columns = [
   { key: 'telefono', label: 'Teléfono' },
   { key: 'email', label: 'Email' },
   { key: 'nombre_contacto', label: 'Contacto' },
+  { key: 'saldo_cta_corriente', label: 'Le debemos' },
   { key: 'activo', label: 'Estado' },
   { key: 'actions', label: 'Acciones' },
 ]
@@ -326,18 +358,13 @@ const form = reactive({
   nombre_contacto: '',
 })
 
-const ultimoAgregado = computed(() => {
-  if (!suppliers.value.length) return null
-  return suppliers.value
-    .filter(s => s.created_at)
-    .reduce((max, s) => !max || new Date(s.created_at) > new Date(max.created_at) ? s : max, null)
-    || suppliers.value[suppliers.value.length - 1]
-})
+const totalDeuda = computed(() =>
+  suppliers.value.reduce((s, p) => s + Math.max(0, p.saldo_cta_corriente || 0), 0))
 
 async function fetchProveedores() {
   loading.value = true
   try {
-    const data = await api.get('/api/proveedores?page_size=100000')
+    const data = await api.get('/api/proveedores?page_size=100000&incluir_inactivos=true')
     suppliers.value = Array.isArray(data) ? data : []
   } catch (e) {
     toast.error('No se pudieron cargar los proveedores')
@@ -350,7 +377,7 @@ async function fetchProveedores() {
 async function syncProveedores() {
   syncing.value = true
   try {
-    const data = await api.get('/api/proveedores?page_size=100000')
+    const data = await api.get('/api/proveedores?page_size=100000&incluir_inactivos=true')
     suppliers.value = Array.isArray(data) ? data : []
     toast.success(`${suppliers.value.length} proveedor(es) sincronizados`)
   } catch (e) {

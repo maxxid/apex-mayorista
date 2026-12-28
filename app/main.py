@@ -455,7 +455,7 @@ def _migrate_new_columns():
                 sa.text(
                     "SELECT c.id, c.proveedor_id, c.total, c.numero, c.fecha "
                     "FROM compras c "
-                    "WHERE c.estado != 'anulada' "
+                    "WHERE c.estado IN ('recibida', 'parcial') AND c.total > 0 "
                     "AND NOT EXISTS (SELECT 1 FROM deudas_proveedor d WHERE d.compra_id = c.id)"
                 )
             ).fetchall()
@@ -517,7 +517,8 @@ def _migrate_new_columns():
                     "  SELECT COALESCE((SELECT SUM(d.saldo) FROM deudas_proveedor d"
                     "                   WHERE d.proveedor_id = proveedores.id), 0.0)"
                     "  - COALESCE((SELECT SUM(pp.monto) FROM pagos_proveedor pp"
-                    "               WHERE pp.proveedor_id = proveedores.id AND pp.anulado = 0), 0.0)"
+                    "               WHERE pp.proveedor_id = proveedores.id AND pp.anulado = 0"
+                    "                 AND pp.deuda_id IS NULL), 0.0)"
                     ")"
                 )
             )

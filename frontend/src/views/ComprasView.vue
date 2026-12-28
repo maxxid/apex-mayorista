@@ -9,7 +9,7 @@
           <i :class="syncing ? 'fa-solid fa-circle-notch animate-spin' : 'fa-solid fa-arrows-rotate'"></i>
           {{ syncing ? 'Sincronizando...' : 'Sincronizar' }}
         </BaseButton>
-        <BaseButton variant="primary" size="sm" @click="abrirModalNuevaCompra">
+        <BaseButton v-if="auth.isEncargado" variant="primary" size="sm" @click="abrirModalNuevaCompra">
           <i class="fa-solid fa-plus"></i> Cargar Mercadería
           <span v-if="borradorInfo" class="ml-1 px-1.5 py-0.5 rounded-full bg-amber-400 text-amber-950 text-[9px] font-bold uppercase tracking-wide">Borrador</span>
         </BaseButton>
@@ -35,16 +35,16 @@
         empty-icon="fa-inbox"
       >
         <template #numero_orden="{ row }">
-          <span class="text-xs font-bold text-slate-700">{{ row.numero_orden }}</span>
+          <span class="text-xs font-bold text-slate-700 dark:text-slate-200">{{ row.numero_orden }}</span>
         </template>
         <template #proveedor="{ row }">
-          <span class="text-xs text-slate-600">{{ row.proveedor }}</span>
+          <span class="text-xs text-slate-600 dark:text-slate-300">{{ row.proveedor }}</span>
         </template>
         <template #total="{ row }">
-          <span class="text-xs font-mono-data font-bold text-brand-600">{{ fc(row.total) }}</span>
+          <span class="text-xs font-mono-data font-bold text-brand-600 dark:text-brand-300">{{ fc(row.total) }}</span>
         </template>
         <template #cantidad="{ row }">
-          <span class="text-xs font-mono-data text-slate-700">{{ row.total_cantidad || 0 }}</span>
+          <span class="text-xs font-mono-data text-slate-700 dark:text-slate-200">{{ row.total_cantidad || 0 }}</span>
         </template>
         <template #pendiente="{ row }">
           <span class="text-xs font-mono-data font-bold" :class="row.total_pendiente > 0 ? 'text-amber-600' : 'text-slate-400'">
@@ -55,7 +55,7 @@
           <BaseBadge :variant="estadoBadgeVariant(row.estado)" size="xs">{{ row.estado }}</BaseBadge>
         </template>
         <template #fecha="{ row }">
-          <span class="text-xs text-slate-600">{{ row.fecha_hora }}</span>
+          <span class="text-xs text-slate-600 dark:text-slate-300">{{ row.fecha_hora }}</span>
         </template>
         <template #comentarios="{ row }">
           <button
@@ -87,7 +87,7 @@
               <i class="fa-brands fa-whatsapp text-sm"></i>
             </a>
             <BaseButton
-              v-if="row.estado === 'pendiente' || row.estado === 'parcial'"
+              v-if="auth.isEncargado && (row.estado === 'pendiente' || row.estado === 'parcial')"
               variant="primary"
               size="xs"
               :disabled="receiving"
@@ -103,7 +103,7 @@
             >
               <i class="fa-solid fa-ban"></i>
             </BaseButton>
-            <span v-else class="text-[10px] text-emerald-600 font-medium">Recibida</span>
+            <span v-else-if="row.estado === 'recibida'" class="text-[10px] text-emerald-600 font-medium">Recibida</span>
           </div>
         </template>
       </BaseTable>
@@ -395,7 +395,10 @@
                       :title="`Fuente: ${item._fuente}`"
                     >{{ item._fuente }}</span>
                   </p>
-                  <p class="text-[10px] text-slate-400 font-mono-data truncate">{{ item.codigo_barras || '—' }}</p>
+                  <p class="text-[10px] text-slate-400 font-mono-data truncate">
+                    <template v-if="item.bulto">{{ unidadesDe(item) }} u · {{ fc(costoUnidad(item)) }} c/u</template>
+                    <template v-else>{{ item.codigo_barras || '—' }}</template>
+                  </p>
                 </div>
 
                 <!-- Stepper cantidad -->
@@ -418,6 +421,17 @@
                     class="w-7 h-7 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 transition-colors"
                     @click="cambiarCantidad(item, 1)"
                   >+</button>
+                  <button
+                    v-if="item.upb > 1"
+                    type="button"
+                    tabindex="-1"
+                    class="w-[74px] h-7 rounded-lg border text-[10px] font-bold leading-tight transition-colors"
+                    :class="item.bulto
+                      ? 'bg-brand-50 border-brand-300 text-brand-700 dark:bg-brand-900/30 dark:border-brand-700 dark:text-brand-300'
+                      : 'bg-white border-slate-200 text-slate-600 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-300'"
+                    :title="`Bulto de ${item.upb} unidades. Clic para cambiar entre bultos y unidades.`"
+                    @click="alternarBulto(item)"
+                  >{{ item.bulto ? `Bulto x${item.upb}` : 'Unidades' }}</button>
                 </div>
 
                 <!-- Precio -->
@@ -427,8 +441,8 @@
                     type="number"
                     min="0"
                     step="0.01"
-                    placeholder="P. unit."
-                    title="Precio unitario"
+                    :placeholder="item.bulto ? '$ x bulto' : '$ x unid.'"
+                    :title="item.bulto ? `Costo de cada bulto (${fc(costoUnidad(item))} por unidad)` : 'Costo de cada unidad'"
                     @input="item._modo = 'unitario'"
                     class="w-full text-right text-sm font-mono-data bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1.5 outline-none focus:border-brand-500 transition"
                   >
@@ -500,7 +514,7 @@
 
                   <!-- P. Venta editable (todos) -->
                   <div class="flex items-center gap-1.5">
-                    <label class="text-[9px] uppercase font-bold" :class="esNuevoProducto(item) ? 'text-amber-500' : 'text-slate-400'">P. Venta</label>
+                    <label class="text-[9px] uppercase font-bold" :class="esNuevoProducto(item) ? 'text-amber-500' : 'text-slate-400'">Venta x unid.</label>
                     <input
                       v-model.number="item.precio_venta"
                       type="number"
@@ -518,7 +532,7 @@
                       :class="margenItem(item).ok
                         ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300'
                         : 'bg-rose-50 text-rose-600 dark:bg-rose-900/30 dark:text-rose-300'"
-                      :title="`Costo ${fc(item.precio)} · Venta ${fc(item.precio_venta)} · Ganancia por unidad ${fc(margenItem(item).importe)} · Total ${item.cantidad} u: ${fc(margenItem(item).importe * (Number(item.cantidad) || 0))}`"
+                      :title="`Costo ${fc(costoUnidad(item))} · Venta ${fc(item.precio_venta)} · Ganancia por unidad ${fc(margenItem(item).importe)} · Total ${unidadesDe(item)} u: ${fc(margenItem(item).importe * unidadesDe(item))}`"
                     >
                       <i :class="['fa-solid text-[8px]', margenItem(item).ok ? 'fa-arrow-trend-up' : 'fa-arrow-trend-down']"></i>
                       {{ margenItem(item).pct }}%
@@ -552,6 +566,18 @@
                   <!-- Producto nuevo: marca + categoría -->
                   <template v-if="esNuevoProducto(item)">
                     <div class="flex items-center gap-1.5">
+                      <label class="text-[9px] uppercase font-bold text-amber-500">U. x bulto</label>
+                      <input
+                        :value="item.upb"
+                        type="number"
+                        min="1"
+                        step="1"
+                        tabindex="-1"
+                        class="w-14 px-2 py-1 text-[11px] font-mono-data bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 rounded-lg outline-none focus:border-amber-500 transition"
+                        @change="cambiarUpb(item, $event)"
+                      >
+                    </div>
+                    <div class="flex items-center gap-1.5">
                       <label class="text-[9px] uppercase font-bold text-amber-500">Marca</label>
                       <input
                         v-model="item.marca"
@@ -582,7 +608,7 @@
                     <span v-if="item._productoId && ultimoCompraCache[item._productoId] !== undefined" class="text-[10px] text-slate-400">
                       <template v-if="ultimoCompraCache[item._productoId]">
                         <i class="fa-solid fa-truck-field mr-0.5"></i>
-                        Últ. compra: <span class="font-mono-data font-semibold">{{ fc(ultimoCompraCache[item._productoId].precio_unitario) }}</span>
+                        Últ. compra: <span class="font-mono-data font-semibold">{{ fc(ultimoCompraCache[item._productoId].precio_unitario) }}</span> c/u
                         <span v-if="ultimoCompraCache[item._productoId].proveedor"> · {{ ultimoCompraCache[item._productoId].proveedor }}</span>
                       </template>
                       <span v-else class="text-slate-400/60">Sin compras registradas</span>
@@ -642,7 +668,7 @@
       </BaseModal>
 
       <template #footer>
-        <div class="flex gap-2">
+        <div class="grid grid-cols-2 sm:flex gap-2">
           <BaseButton variant="secondary" class="flex-1" @click="showModalCompra = false">
             Cancelar
           </BaseButton>
@@ -655,10 +681,19 @@
             <i class="fa-solid fa-floppy-disk"></i> Guardar borrador
           </BaseButton>
           <BaseButton
+            variant="secondary"
+            class="flex-1"
+            :disabled="saving || !nuevaCompra.items.length"
+            title="Deja anotado el pedido al proveedor. El stock y la deuda entran cuando lo recibas."
+            @click="guardarCompra(false)"
+          >
+            <i class="fa-solid fa-clock"></i> Recibir después
+          </BaseButton>
+          <BaseButton
             variant="primary"
             class="flex-1"
             :disabled="saving || !nuevaCompra.items.length"
-            @click="guardarCompra"
+            @click="guardarCompra(true)"
           >
             <i :class="saving ? 'fa-solid fa-circle-notch animate-spin' : 'fa-solid fa-boxes-packing'"></i>
             {{ saving ? 'Guardando...' : 'Guardar y Recibir' }}
@@ -680,23 +715,24 @@
             { key: 'cantidad', label: 'Pedido', align: 'center', width: 'w-20' },
             { key: 'cantidad_recibida', label: 'Recibido', align: 'center', width: 'w-20' },
             { key: 'pendiente', label: 'Pendiente', align: 'center', width: 'w-20' },
-            { key: 'recibir', label: 'Recibir ahora', align: 'center', width: 'w-28' },
+            { key: 'recibir', label: 'Recibir (unid.)', align: 'center', width: 'w-28' },
             { key: 'vencimiento', label: 'Vencimiento', align: 'center', width: 'w-44' }
           ]"
           :rows="receiveTarget?.items || []"
           compact
         >
           <template #producto="{ row }">
-            <span class="text-xs text-slate-700 font-medium">{{ row.producto }}</span>
+            <span class="text-xs text-slate-700 dark:text-slate-200 font-medium">{{ row.producto }}</span>
+            <span v-if="row.upb > 1" class="block text-[10px] text-slate-400">Bulto x{{ row.upb }} · recibís {{ enBultos(receiveCantidades[row.id], row.upb) }}</span>
           </template>
           <template #cantidad="{ row }">
-            <span class="text-xs font-mono-data text-slate-700">{{ row.cantidad }}</span>
+            <span class="text-xs font-mono-data text-slate-700 dark:text-slate-200">{{ row.cantidad }}</span>
           </template>
           <template #cantidad_recibida="{ row }">
-            <span class="text-xs font-mono-data text-slate-700">{{ row.cantidad_recibida || 0 }}</span>
+            <span class="text-xs font-mono-data text-slate-700 dark:text-slate-200">{{ row.cantidad_recibida || 0 }}</span>
           </template>
           <template #pendiente="{ row }">
-            <span class="text-xs font-mono-data font-bold text-slate-700">{{ row.cantidad - (row.cantidad_recibida || 0) }}</span>
+            <span class="text-xs font-mono-data font-bold text-slate-700 dark:text-slate-200">{{ row.cantidad - (row.cantidad_recibida || 0) }}</span>
           </template>
           <template #recibir="{ row }">
             <BaseInput
@@ -839,6 +875,20 @@
         <div v-if="detailCompra.notas" class="bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/40 rounded-xl p-3">
           <div class="text-[10px] uppercase tracking-wider text-amber-600 dark:text-amber-400 font-semibold mb-1">Notas</div>
           <div class="text-xs text-amber-800 dark:text-amber-300 whitespace-pre-wrap">{{ detailCompra.notas }}</div>
+        </div>
+
+        <!-- Deshacer -->
+        <div v-if="auth.isEncargado && detailCompra.estado !== 'anulada'" class="border-t border-slate-200 dark:border-slate-700 pt-4">
+          <BaseButton v-if="!confirmarAnular" variant="ghost" size="sm" @click="confirmarAnular = true">
+            <i class="fa-solid fa-rotate-left"></i> {{ textoAnular.boton }}
+          </BaseButton>
+          <div v-else class="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-900/20 p-3 space-y-3">
+            <p class="text-xs text-rose-800 dark:text-rose-200">{{ textoAnular.aviso }}</p>
+            <div class="flex gap-2">
+              <BaseButton variant="danger" size="sm" :loading="anulando" @click="anularCompra">{{ textoAnular.boton }}</BaseButton>
+              <BaseButton variant="secondary" size="sm" :disabled="anulando" @click="confirmarAnular = false">Volver</BaseButton>
+            </div>
+          </div>
         </div>
       </div>
     </BaseModal>
@@ -1046,8 +1096,40 @@ function recalcularPrecioDesdeSubtotal(item) {
   item.precio = cant > 0 ? sub / cant : 0
 }
 
+// La carga puede ser por bulto o por unidad; el servidor siempre trabaja en unidades.
+function factorDe(item) {
+  return item.bulto ? (Number(item.upb) || 1) : 1
+}
+
+function unidadesDe(item) {
+  return redondear2((Number(item.cantidad) || 0) * factorDe(item))
+}
+
+function costoUnidad(item) {
+  return (Number(item.precio) || 0) / factorDe(item)
+}
+
+function alternarBulto(item) {
+  const costo = costoUnidad(item)
+  item.bulto = !item.bulto
+  if (item._modo !== 'subtotal') item.precio = redondear2(costo * factorDe(item))
+}
+
+function cambiarUpb(item, e) {
+  item.upb = Math.max(1, Math.floor(Number(e.target.value) || 1))
+  e.target.value = item.upb
+  if (item.upb === 1) item.bulto = false
+}
+
+function enBultos(cantidad, upb) {
+  const n = Number(cantidad) || 0
+  const bultos = Math.floor(n / upb)
+  const sueltas = redondear2(n - bultos * upb)
+  return `${bultos} bulto${bultos === 1 ? '' : 's'}${sueltas ? ` + ${sueltas} u` : ''}`
+}
+
 function margenItem(item) {
-  const costo = Number(item.precio) || 0
+  const costo = costoUnidad(item)
   const venta = Number(item.precio_venta) || 0
   if (costo <= 0 || venta <= 0) return null
   const importe = redondear2(venta - costo)
@@ -1068,7 +1150,7 @@ const totalMargen = computed(() => {
   for (const i of nuevaCompra.items) {
     const m = margenItem(i)
     if (!m) continue
-    const cant = Number(i.cantidad) || 0
+    const cant = unidadesDe(i)
     importe += m.importe * cant
     venta += (Number(i.precio_venta) || 0) * cant
   }
@@ -1113,6 +1195,8 @@ async function parsearTicket() {
         (x) => it.codigo_barras && x.codigo_barras === it.codigo_barras
       )
       if (existente) {
+        existente.bulto = false
+        existente._modo = 'unitario'
         existente.cantidad = it.cantidad || existente.cantidad
         existente.precio = it.precio_unitario || existente.precio
       } else {
@@ -1123,6 +1207,7 @@ async function parsearTicket() {
           agregarItemDesdeProducto(prod)
           const ultimo = nuevaCompra.items[nuevaCompra.items.length - 1]
           if (ultimo) {
+            if (ultimo.bulto) alternarBulto(ultimo)
             ultimo.cantidad = it.cantidad || ultimo.cantidad
             ultimo.precio = it.precio_unitario || ultimo.precio
           }
@@ -1183,6 +1268,8 @@ function _nuevoItem(producto = '', codigo_barras = '', cantidad = 1, precio = 0)
     precio,
     _modo: 'unitario',
     _subtotal: '',
+    bulto: false,
+    upb: 1,
     marca: '',
     precio_venta: 0,
     vencimiento: '',
@@ -1255,12 +1342,13 @@ onUnmounted(() => {
 
 async function fetchCompras() {
   try {
-    const data = await api.get('/api/compras')
-    if (data && data.length) {
+    const data = await api.get('/api/compras?page_size=200')
+    if (Array.isArray(data)) {
       compras.value = data.map(c => {
         const items = (c.items || []).map(i => ({
           id: i.id,
           producto: i.producto_nombre || '',
+          upb: i.unidades_por_bulto || 1,
           cantidad: i.cantidad || 0,
           cantidad_recibida: i.cantidad_recibida || 0,
           precio: i.precio_unitario || 0,
@@ -1381,7 +1469,42 @@ function formatFecha(fechaStr) {
   return formatDateShort(fechaStr)
 }
 
+const confirmarAnular = ref(false)
+const anulando = ref(false)
+
+const textoAnular = computed(() => {
+  const estado = detailCompra.value?.estado
+  if (estado === 'parcial') {
+    return {
+      boton: 'Cancelar lo que falta',
+      aviso: 'Lo que ya entró queda en stock y se le debe al proveedor. Lo que falta deja de esperarse.',
+    }
+  }
+  if (estado === 'recibida') {
+    return {
+      boton: 'Anular compra',
+      aviso: 'La mercadería sale del stock y deja de deberse. Solo se puede si no se vendió nada de esta compra y no tiene pagos.',
+    }
+  }
+  return { boton: 'Anular pedido', aviso: 'El pedido queda anulado. No había entrado mercadería.' }
+})
+
+async function anularCompra() {
+  anulando.value = true
+  try {
+    const resp = await api.putFull(`/api/compras/${detailCompra.value.id}/anular`)
+    toast.success(resp?.message || 'Listo')
+    showDetailModal.value = false
+    await Promise.all([fetchCompras(), fetchProductosCatalogo()])
+  } catch (e) {
+    toast.error(e?.data?.detail || e?.message || 'No se pudo anular')
+  } finally {
+    anulando.value = false
+  }
+}
+
 async function openDetailModal(compra) {
+  confirmarAnular.value = false
   loadingDetail.value = true
   detailCompra.value = null
   showDetailModal.value = true
@@ -1529,8 +1652,11 @@ function agregarItemDesdeProducto(prod) {
   }
   const item = _nuevoItem(prod.nombre, prod.codigo_barras || '')
   item._productoId = prod.id || null
-  item.precio = prod.precio_costo || prod.precio_referencia || 0
-  item.precio_venta = prod.precio_venta || 0
+  item.upb = Number(prod.unidades_por_bulto) || 1
+  item.bulto = item.upb > 1
+  item.precio = redondear2((prod.precio_costo || prod.precio_referencia || 0) * factorDe(item))
+  item.precio_venta = prod.precio_unidad ?? prod.precio_venta ?? 0
+  item._ventaOriginal = item.precio_venta
   item.marca = prod.marca || ''
   item.sector_id = prod.sector_id || null
   nuevaCompra.items.push(item)
@@ -1621,7 +1747,7 @@ function quitarItem(item) {
   if (i !== -1) nuevaCompra.items.splice(i, 1)
 }
 
-async function guardarCompra() {
+async function guardarCompra(recibir) {
   errorProveedor.value = ''
   if (!nuevaCompra.proveedor_id) {
     errorProveedor.value = 'Seleccioná un proveedor'
@@ -1629,6 +1755,11 @@ async function guardarCompra() {
   }
   if (!nuevaCompra.items.length) {
     toast.warning('Agregá al menos un ítem')
+    return
+  }
+  const sinCantidad = nuevaCompra.items.filter(i => !(Number(i.cantidad) > 0))
+  if (sinCantidad.length) {
+    toast.warning(`Falta la cantidad de: ${sinCantidad.map(i => i.producto).join(', ')}`)
     return
   }
   const sinPrecio = nuevaCompra.items.filter(i => !i.precio)
@@ -1640,27 +1771,28 @@ async function guardarCompra() {
     const payload = {
       proveedor_id: nuevaCompra.proveedor_id,
       notas: nuevaCompra.notas,
-      recibir_directo: true,
+      recibir_directo: recibir,
       pagar_con_caja: !!nuevaCompra.pagar_con_caja && cajaAbierta.value,
       medio_pago_caja: nuevaCompra.medio_pago_caja || 'efectivo',
       items: nuevaCompra.items.map(i => ({
+        producto_id: i._productoId || null,
         producto: i.producto,
         codigo_barras: i.codigo_barras || '',
-        cantidad: i.cantidad || 1,
-        precio: i.precio || 0,
+        cantidad: unidadesDe(i),
+        precio: costoUnidad(i),
+        unidades_por_bulto: i.upb || 1,
         marca: i.marca || '',
         precio_venta: i.precio_venta || 0,
+        // Solo si se tocó en esta carga: un borrador viejo no pisa un precio nuevo.
+        cambiar_precio_venta: !!i._productoId && Number(i.precio_venta) > 0
+          && i._ventaOriginal !== undefined && Number(i.precio_venta) !== Number(i._ventaOriginal),
         categoria_id: i.categoria_id || null,
         sector_id: i.sector_id || null,
         vencimiento: i.vencimiento || null,
       })),
     }
-    const resp = await api.post('/api/compras', payload)
-    if (resp && resp.id) {
-      toast.success(resp.message || `Compra ${resp.numero || ''} recibida`)
-    } else {
-      toast.success('Mercadería cargada y recibida')
-    }
+    const resp = await api.postFull('/api/compras', payload)
+    toast.success(resp?.message || (recibir ? 'Mercadería cargada y recibida' : 'Pedido guardado'))
     borrarBorrador()
     showModalCompra.value = false
     await fetchCompras()
@@ -1697,31 +1829,12 @@ async function confirmarRecepcion() {
       cantidades: { ...receiveCantidades },
       vencimientos: { ...receiveVencimientos },
     }
-    await api.put(`/api/compras/${receiveTarget.value.id}/recibir`, payload)
-
-    const totalRecibido = Object.values(payload.cantidades).reduce((sum, v) => sum + (Number(v) || 0), 0)
-    const totalPedido = receiveTarget.value.items.reduce((sum, i) => sum + i.cantidad, 0)
-    let totalPrevio = 0
-    receiveTarget.value.items.forEach(item => {
-      const recibidoAhora = Number(receiveCantidades[item.id]) || 0
-      const recibidoPrevio = item.cantidad_recibida || 0
-      totalPrevio += recibidoPrevio
-      item.cantidad_recibida = (recibidoPrevio + recibidoAhora)
-    })
-    const totalAcumulado = totalPrevio + totalRecibido
-
-    if (totalAcumulado >= totalPedido) {
-      receiveTarget.value.estado = 'recibida'
-      toast.success(`${receiveTarget.value.numero_orden} recibida completamente`)
-    } else {
-      receiveTarget.value.estado = 'parcial'
-      toast.success(`Recepción parcial de ${receiveTarget.value.numero_orden} registrada`)
-    }
-
+    const resp = await api.putFull(`/api/compras/${receiveTarget.value.id}/recibir`, payload)
+    toast.success(resp?.message || 'Recepción registrada')
     showReceiveModal.value = false
     await fetchCompras()
-  } catch {
-    toast.error('Error al confirmar recepción')
+  } catch (e) {
+    toast.error(e?.data?.detail || e?.message || 'Error al confirmar recepción')
   } finally {
     receiving.value = false
   }

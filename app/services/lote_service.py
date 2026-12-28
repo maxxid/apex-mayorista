@@ -22,6 +22,9 @@ def _now_naive() -> datetime:
 
 def _recalcular_stock_producto(db: Session, producto_id: int) -> float:
     """Recalcula y persiste producto.stock_actual como suma de lotes activos."""
+    # La sesión de la app no baja sola los cambios (autoflush=False): sin esto la
+    # suma no veía lo que se acaba de descontar del lote.
+    db.flush()
     total = (
         db.query(func.coalesce(func.sum(Lote.cantidad_actual), 0.0))
         .filter(Lote.producto_id == producto_id, Lote.activo == True)

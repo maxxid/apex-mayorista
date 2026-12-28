@@ -532,7 +532,7 @@ def borrar_pago_proveedor(
 ):
     """Da de baja un pago a proveedor mal cargado."""
     try:
-        caja_service.eliminar_pago_proveedor(db, pago_id)
+        caja_service.eliminar_pago_proveedor(db, pago_id, usuario_id=user.id)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     auditoria_service.registrar(db, user.id, "borrar_pago_proveedor_caja", None, None, {"pago_id": pago_id})

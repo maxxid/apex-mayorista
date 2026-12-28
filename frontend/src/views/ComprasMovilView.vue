@@ -75,7 +75,13 @@
             <button class="text-red-500 p-1" @click="quitarItem(idx)" aria-label="Quitar"><i class="fa-solid fa-xmark"></i></button>
             <div class="flex-1 min-w-0">
               <div class="text-sm truncate">{{ item.nombre }}</div>
-              <div class="text-xs text-slate-500">{{ fc(item.precio) }} c/u</div>
+              <button
+                v-if="item.upb > 1"
+                class="mt-0.5 px-2 py-1 rounded-md text-[11px] font-semibold"
+                :class="item.bulto ? 'bg-brand-100 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300' : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200'"
+                @click="alternarBulto(item)"
+              >{{ item.bulto ? `Bulto x${item.upb}` : 'Unidades' }} <i class="fa-solid fa-right-left ml-1 text-[9px]"></i></button>
+              <div v-else class="text-xs text-slate-500">{{ fc(precioDe(item)) }} c/u</div>
             </div>
             <div class="flex items-center gap-1">
               <button class="w-8 h-8 rounded-lg bg-slate-200 dark:bg-slate-700" @click="cambiarCantidad(idx, -1)">−</button>
@@ -86,7 +92,7 @@
               v-model="item.precio"
               type="text"
               inputmode="decimal"
-              title="Precio de compra"
+:title="item.bulto ? 'Costo de cada bulto' : 'Costo de cada unidad'"
               class="w-16 text-center text-sm rounded-md bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600"
             />
           </div>
@@ -264,6 +270,8 @@ async function procesarCodigo() {
         marca: resp.marca || '',
         precio_venta: resp.precio_venta || 0,
         stock_actual: resp.stock_actual || 0,
+        precio_costo: resp.precio_costo || 0,
+        unidades_por_bulto: resp.unidades_por_bulto || 1,
       }
       agregarItem(newP)
       productosStore.productos.push(newP)
@@ -279,7 +287,18 @@ async function procesarCodigo() {
     toast.error('Error buscando producto')
   }
 }
+const redondear2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100
+const precioDe = it => Number(String(it.precio ?? '').replace(',', '.')) || 0
+const factorDe = it => (it.bulto ? it.upb : 1)
+
+function alternarBulto(item) {
+  const costo = precioDe(item) / factorDe(item)
+  item.bulto = !item.bulto
+  item.precio = redondear2(costo * factorDe(item))
+}
+
 function agregarItem(product) {
+  const upb = Number(product.unidades_por_bulto) || 1
   const existing = items.value.find(i => i.producto_id === product.id)
   if (existing) {
     existing.cantidad += 1
@@ -288,8 +307,10 @@ function agregarItem(product) {
       producto_id: product.id,
       nombre: product.nombre,
       codigo_barras: product.codigo_barras,
-      precio: product.precio_costo || product.precio_venta || 0,
-      precio_venta: product.precio_venta || 0,
+      upb,
+      bulto: upb > 1,
+      // Sin costo cargado va en 0: tomar el precio de venta dejaba el costo mal.
+      precio: redondear2((product.precio_costo || 0) * upb),
       categoria_id: product.categoria_id || null,
       cantidad: 1,
     })
@@ -306,8 +327,8 @@ function cambiarCantidad(idx, delta) {
   it.cantidad = nueva
 }
 function vaciar() { items.value = [] }
-const totalCantidad = computed(() => items.value.reduce((s, x) => s + (Number(x.cantidad) || 0), 0))
-const totalImporte = computed(() => items.value.reduce((s, x) => s + (Number(x.cantidad) || 0) * (Number(x.precio) || 0), 0))
+const totalCantidad = computed(() => items.value.reduce((s, x) => s + (Number(x.cantidad) || 0) * factorDe(x), 0))
+const totalImporte = computed(() => items.value.reduce((s, x) => s + (Number(x.cantidad) || 0) * precioDe(x), 0))
 async function guardar() {
   if (!proveedorId.value) {
     toast.warning('Seleccioná un proveedor')
@@ -325,15 +346,15 @@ async function guardar() {
       pagar_con_caja: !!pagarConCaja.value && cajaAbierta.value,
       medio_pago_caja: medioPagoCaja.value || 'efectivo',
       items: items.value.map(i => ({
+        producto_id: i.producto_id,
         producto: i.nombre,
         codigo_barras: i.codigo_barras || '',
-        cantidad: Number(i.cantidad) || 1,
-        precio: Number(i.precio) || 0,
-        precio_venta: i.precio_venta || null,
+        cantidad: (Number(i.cantidad) || 1) * factorDe(i),
+        precio: precioDe(i) / factorDe(i),
         categoria_id: i.categoria_id || null,
       })),
     }
-    const resp = await api.post('/api/compras', payload)
+    const resp = await api.postFull('/api/compras', payload)
     toast.success(resp?.message || 'Mercadería cargada y recibida')
     items.value = []
     scannerInput.value = ''

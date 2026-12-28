@@ -111,6 +111,13 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Compras, stock y proveedores — 28/12/2026
+- **Stock duplicado al recibir:** el lote ya recalcula `stock_actual` y además se sumaba aparte. Ahora sale solo de los lotes (`compra_service._ingresar_mercaderia`). También faltaba `flush` al bajar stock (`SessionLocal` usa `autoflush=False`: las pruebas nuevas usan lo mismo)
+- **Recepción parcial** se puede completar; **anular** según estado: pedido, faltante o compra recibida (solo con lotes intactos y sin pagos)
+- **Pago con la caja** salda la deuda de la compra; el saldo del proveedor ya no resta dos veces los pagos; un pago cargado desde Caja también baja la deuda
+- **Pantallas:** carga por bulto o unidad, "Recibir después", precio de venta que sí se guarda, cuenta del proveedor (deuda, pagos, anular). Repositor ve Compras en solo lectura
+- Pruebas: `tests/test_flujo_compras.py`
+
 ### Carga inicial: roles, dirección y lista de clientes — 28/12/2026
 
 - **Usuarios:** no se podían crear preventistas, repartidores ni administrativos (los rechazaba la pantalla y el servidor). Los roles válidos salen ahora de `ROLES` en `app/auth/permisos.py`; la matriz suma Repartos y Autoventa.
