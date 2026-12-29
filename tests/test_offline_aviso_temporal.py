@@ -27,7 +27,7 @@ def test_aviso_superior_se_oculta_a_los_tres_segundos():
 
 def test_solo_se_oculta_solo_lo_informativo_y_no_lo_que_tiene_acciones():
     t = _texto()
-    assert "isOffline.value || (!pendingSalesCount.value && !pendingCajaCount.value && !ventaRechazada.value)" in t
+    assert "isOffline.value || (!pendingSalesCount.value && !pendingCajaCount.value && !ventaRechazada.value && !pedidosStore.pendientesCount)" in t
     assert "avisoVisible.value = true" in t
     # Mientras siga sin conexión y cambie el contador, no se vuelve a mostrar.
     assert "if (!mostrarAntes || autoAntes === false) mostrarAvisoTemporal()" in t

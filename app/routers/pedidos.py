@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.auth.dependencies import get_current_user, require_role
@@ -132,6 +133,30 @@ class PedidoCreate(BaseModel):
     lat: Optional[float] = None
     lng: Optional[float] = None
     items: List[PedidoItemIn] = []
+
+
+class PedidoOfflineItem(BaseModel):
+    producto_id: int
+    cantidad: float = Field(..., gt=0)
+    unidad_pedido: str = "unidad"
+    # Precio congelado en el teléfono sin señal; el servidor lo respeta.
+    precio_unitario: Optional[float] = Field(None, ge=0)
+
+
+class PedidoOfflineCreate(BaseModel):
+    idempotency_key: str = Field(..., min_length=8, max_length=64)
+    cliente_id: int
+    items: List[PedidoOfflineItem] = []
+    condicion_pago: Optional[str] = None
+    observaciones: Optional[str] = None
+    fecha_entrega: Optional[datetime] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    # Hora real de la confirmación tomada en el teléfono (se conserva hasta 7 días).
+    fecha_visita: Optional[datetime] = None
+    preventista_id: Optional[int] = None
+    # Si el preventista ya había creado el borrador online antes de cortarse la señal.
+    pedido_id: Optional[int] = None
 
 
 class PedidoUpdate(BaseModel):
@@ -409,6 +434,135 @@ def crear(
         "pedido_id": pedido.id, "cliente_id": cliente.id, "estado": pedido.estado,
     })
     return RespuestaData(data=_pedido_to_dict(pedido), message=f"Pedido {pedido.numero} creado")
+
+
+def _fecha_visita_offline(valor: Optional[datetime]) -> Optional[datetime]:
+    """Hora real de la visita capturada en el teléfono, si es razonable."""
+    if valor is None:
+        return None
+    try:
+        fecha = pedido_service.normalizar_fecha_visita(valor)
+    except ValueError:
+        return None
+    ahora = datetime.now(timezone.utc)
+    if ahora - timedelta(days=7) <= fecha <= ahora:
+        return fecha
+    return None
+
+
+@router.post("/offline", response_model=RespuestaData)
+def crear_offline(
+    data: PedidoOfflineCreate,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_PEDIDO)),
+):
+    """Crea (o retoma) y confirma un pedido de preventa tomado sin señal.
+
+    Todo o nada: si falla un ítem no queda ningún borrador suelto. Es
+    idempotente por ``idempotency_key``: el reintento devuelve el mismo pedido
+    sin duplicarlo ni crear otra visita. Respeta los precios congelados que
+    trae el teléfono (``precio_unitario``) y la hora real de la visita.
+    """
+    clave = (data.idempotency_key or "").strip()
+    if not clave:
+        raise HTTPException(status_code=400, detail="Falta la clave de sincronización del pedido")
+
+    existente = db.query(Pedido).filter(Pedido.idempotency_key == clave).first()
+    if existente is not None:
+        _autorizar_pedido(user, existente)
+        return RespuestaData(
+            data={"pedido": _pedido_to_dict(existente), "warnings": [], "idempotente": True},
+            message=f"Pedido {existente.numero} ya registrado",
+        )
+
+    if not data.items:
+        raise HTTPException(status_code=400, detail="El pedido no tiene ítems")
+
+    cliente = _cliente_o_404(db, data.cliente_id)
+    productos = [_producto_o_404(db, item.producto_id) for item in data.items]
+    if data.condicion_pago is not None and data.condicion_pago not in pedido_service.CONDICIONES_PAGO:
+        raise HTTPException(status_code=400, detail="Condición de pago inválida")
+    preventista_id = user.id if _es_preventista(user) else (data.preventista_id or user.id)
+    preventista = db.query(Usuario).filter(Usuario.id == preventista_id).first()
+    fecha_visita = _fecha_visita_offline(data.fecha_visita)
+    pedido = None
+    warnings: List[str] = []
+
+    try:
+        if data.pedido_id is not None:
+            pedido = db.query(Pedido).filter(Pedido.id == data.pedido_id).first()
+            if not pedido:
+                raise HTTPException(status_code=404, detail="Pedido no encontrado")
+            _autorizar_pedido(user, pedido)
+            if pedido.estado != "BORRADOR":
+                raise ValueError(f"El pedido {pedido.numero} ya no se puede modificar")
+            if pedido.idempotency_key not in (None, "", clave):
+                raise ValueError("El pedido ya tiene otra clave de sincronización")
+            for item in list(pedido.items):
+                db.delete(item)
+            db.flush()
+            db.expire(pedido, ["items"])
+            pedido.idempotency_key = clave
+            pedido.cliente_id = cliente.id
+            pedido.lista_precio_id = cliente.lista_precio_id if cliente else None
+            pedido.preventista_id = preventista.id if preventista else pedido.preventista_id
+            pedido.condicion_pago = data.condicion_pago
+            pedido.observaciones = data.observaciones
+        else:
+            pedido = pedido_service.crear_borrador(
+                db, cliente, preventista,
+                origen="PREVENTA",
+                condicion_pago=data.condicion_pago,
+                observaciones=data.observaciones,
+                idempotency_key=clave,
+                commit=False,
+                permitir_inactivos=True,
+            )
+        if fecha_visita is not None:
+            pedido.fecha_pedido = fecha_visita
+        if data.fecha_entrega is not None:
+            pedido.fecha_entrega = data.fecha_entrega
+        if data.lat is not None:
+            pedido.lat_captura = data.lat
+        if data.lng is not None:
+            pedido.lng_captura = data.lng
+        db.flush()
+        for producto, item in zip(productos, data.items):
+            pedido_service.agregar_item(
+                db, pedido, producto, item.cantidad, item.unidad_pedido,
+                precio_unitario=item.precio_unitario,
+                commit=False,
+                permitir_inactivos=True,
+            )
+        pedido, warnings = pedido_service.confirmar(
+            db, pedido, lat=data.lat, lng=data.lng, fecha_visita=fecha_visita
+        )
+    except HTTPException:
+        db.rollback()
+        raise
+    except (ValueError, IntegrityError) as e:
+        db.rollback()
+        existente = db.query(Pedido).filter(Pedido.idempotency_key == clave).first()
+        if existente is not None:
+            _autorizar_pedido(user, existente)
+            return RespuestaData(
+                data={"pedido": _pedido_to_dict(existente), "warnings": [], "idempotente": True},
+                message=f"Pedido {existente.numero} ya registrado",
+            )
+        if isinstance(e, IntegrityError):
+            raise HTTPException(status_code=409, detail="No se pudo guardar el pedido; reintentá")
+        raise HTTPException(status_code=400, detail=str(e))
+
+    auditoria_service.registrar(db, user.id, "pedido_creado", None, pedido.numero, {
+        "pedido_id": pedido.id, "cliente_id": cliente.id, "estado": "BORRADOR", "offline": True,
+    })
+    auditoria_service.registrar(db, user.id, "pedido_confirmado", None, pedido.numero, {
+        "pedido_id": pedido.id, "total": pedido.total, "warnings": warnings, "offline": True,
+    })
+    return RespuestaData(
+        data={"pedido": _pedido_to_dict(pedido), "warnings": warnings, "idempotente": False},
+        message=f"Pedido {pedido.numero} confirmado",
+    )
 
 
 @router.get("", response_model=RespuestaLista)

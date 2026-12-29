@@ -62,7 +62,7 @@ Leyenda: ✅ completo · 🟡 parcial · ⏳ pendiente
 | M3 — Pedidos de preventa | ✅ | Pedido + ítems, estados, ATP (`comprometido`/`disponible`), promociones, visita cliente, pedidos colgados, UI de toma de pedido |
 | M4 — Reparto y consolidado de carga | ✅ | Armado por zona/día o manual, consolidado por producto/lote/rubro, aviso de faltantes |
 | M5 — Documentos y entrega | ✅ | Consolidado, boleta y remito PDF; entrega total/parcial/rechazo; caja de reparto y rendición; devoluciones/canje |
-| M6 — Mapa y offline | 🟡 | Offline de **Autoventa** hecho; faltan mapa de cartera, navegación de hoja de ruta y cola offline de pedidos de preventa |
+| M6 — Mapa y offline | 🟡 | Offline de **Autoventa** y de **Nuevo Pedido** (preventa) hecho; faltan mapa de cartera, navegación de hoja de ruta y definir entrega offline de Hoja de Ruta |
 | M7 — Portal del cliente | ⏳ | No iniciado |
 | M8 — Multi-depósito y traspasos | ⏳ | Futuro (fuera del MVP) |
 | M9 — Optimización de recorrido | ⏳ | Futuro (fuera del MVP) |
@@ -130,9 +130,10 @@ Leyenda: ✅ completo · 🟡 parcial · ⏳ pendiente
 ### P1 — Cerrar el producto mayorista / Autoventa (MVP completo)
 
 1. **M6 — Mapa y offline de pedidos**
-   - Mapa de cartera del preventista y hoja de ruta numerada del repartidor; botón “ir” a Google Maps/Waze.
-   - Cola offline de pedidos de preventa reutilizando el patrón de Autoventa/`useOfflineSync`, con idempotencia y numeración en servidor.
-   - *DoD:* mapa usable en 360 px y pedido tomado sin señal se sincroniza sin duplicarse.
+   - ✅ (29/12/2026, Tramo B) Cola offline de pedidos de preventa en **Nuevo Pedido**: cartera/catálogos en IndexedDB, carrito local, `POST /api/pedidos/offline` idempotente con precios congelados y visita real, visitas sin compra encoladas, indicador global. Ver `PENDIENTES.md` → Tramo B.
+   - ⏳ Mapa de cartera del preventista y hoja de ruta numerada del repartidor; botón “ir” a Google Maps/Waze.
+   - ⏳ Decidir si la entrega offline de Hoja de Ruta entra en la próxima etapa.
+   - *DoD pendiente:* mapa usable en 360 px y definir alcance de Hoja de Ruta offline.
 2. **Grupos de bulto y precios por bulto en POS y PedidoNuevo**
    - Reutilizar `bulto_service`, campos de catálogo y lógica de descuento ya probada en Autoventa.
    - Adaptar carrito/ticket de POS y PedidoNuevo para mostrar progreso de grupo y descuento.

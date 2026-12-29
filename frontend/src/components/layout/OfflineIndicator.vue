@@ -5,11 +5,13 @@ import { useOfflineSync } from '@/composables/useOfflineSync'
 import { useOfflineCaja } from '@/composables/useOfflineCaja'
 import { useAuthStore } from '@/stores/auth'
 import { useProductosStore } from '@/stores/productos'
+import { usePedidoNuevoStore } from '@/stores/pedidoNuevo'
 import { useToastStore } from '@/stores/toasts'
 import { formatCurrency as fc } from '@/composables/useUtils'
 
 const auth = useAuthStore()
 const productosStore = useProductosStore()
+const pedidosStore = usePedidoNuevoStore()
 const toast = useToastStore()
 const hayRed = ref(navigator.onLine)
 const pendingSalesCount = ref(0)
@@ -35,7 +37,13 @@ async function sincronizarAhora() {
   if (sincronizando.value) return
   sincronizando.value = true
   try {
-    const { subidas, fallidas, errores } = await sincronizarPendientes({ forzar: true })
+    const ventasRes = await sincronizarPendientes({ forzar: true })
+    const pedidosRes = await pedidosStore.sincronizarCola({ forzar: true })
+    const subidas = Number(ventasRes?.subidas || 0) + Number(pedidosRes?.subidas || 0)
+    const fallidas = Number(ventasRes?.fallidas || 0) + Number(pedidosRes?.fallidas || 0)
+    const errores = [...(ventasRes?.errores || []), ...(pedidosRes?.errores || [])]
+    const avisos = Array.isArray(pedidosRes?.avisos) ? pedidosRes.avisos : []
+    if (avisos.length) toast.warning(avisos[0])
     if (errores.length) {
       const detalle = errores.length > 1
         ? `${errores[0].mensaje} (+${errores.length - 1} más)`
@@ -107,28 +115,32 @@ function loadPendingCount() {
 }
 
 onMounted(() => {
+  pedidosStore.init(auth.currentUser?.id)
   window.addEventListener('online', onOnline)
   window.addEventListener('offline', onOffline)
   window.addEventListener('apex-pending-sales-updated', loadPendingCount)
   window.addEventListener('apex-pending-caja-updated', loadPendingCount)
+  window.addEventListener('apex-pedido-nuevo-updated', loadPendingCount)
   loadPendingCount()
 })
+watch(() => auth.currentUser?.id, (id) => pedidosStore.init(id))
 
 onUnmounted(() => {
   window.removeEventListener('online', onOnline)
   window.removeEventListener('offline', onOffline)
   window.removeEventListener('apex-pending-sales-updated', loadPendingCount)
   window.removeEventListener('apex-pending-caja-updated', loadPendingCount)
+  window.removeEventListener('apex-pedido-nuevo-updated', loadPendingCount)
   clearTimeout(ocultarTimer)
 })
 
 // `navigator.onLine` solo sabe si hay una tarjeta de red conectada: hay
 // locales con el wifi levantado y sin internet. Por eso el aviso también
 // mira `auth.offline`, que se pone cuando el servidor dejó de contestar.
-const isOffline = computed(() => !hayRed.value || auth.offline)
+const isOffline = computed(() => !hayRed.value || auth.offline || !pedidosStore.online)
 const showIndicator = computed(() =>
   isOffline.value || productosStore.sinRed || pendingSalesCount.value > 0
-    || pendingCajaCount.value > 0
+    || pendingCajaCount.value > 0 || pedidosStore.pendientesCount > 0
 )
 const indicatorClass = computed(() => isOffline.value ? 'bg-red-600' : 'bg-amber-500')
 
@@ -142,7 +154,7 @@ const avisoVisible = ref(false)
 let ocultarTimer = null
 
 const autoOcultar = computed(() =>
-  isOffline.value || (!pendingSalesCount.value && !pendingCajaCount.value && !ventaRechazada.value)
+  isOffline.value || (!pendingSalesCount.value && !pendingCajaCount.value && !ventaRechazada.value && !pedidosStore.pendientesCount)
 )
 
 function ocultarAviso() {
@@ -215,6 +227,9 @@ const antiguedadCatalogo = computed(() => haceCuanto(productosStore.datosDe))
         <span v-if="pendingCajaCount > 0" class="ml-1">
           {{ pendingCajaCount }} movimiento(s) de caja sin subir.
         </span>
+        <span v-if="pedidosStore.pendientesCount > 0" class="ml-1">
+          {{ pedidosStore.pendientesCount }} pedido(s) de preventa sin subir.
+        </span>
       </template>
       <template v-else-if="productosStore.sinRed">
         <i class="fa-solid fa-triangle-exclamation mr-1.5"></i>
@@ -226,6 +241,12 @@ const antiguedadCatalogo = computed(() => haceCuanto(productosStore.datosDe))
         <span v-if="pendingCajaCount > 0" class="ml-1">
           {{ pendingCajaCount }} movimiento(s) de caja sin subir.
         </span>
+        <span v-if="pedidosStore.pendientesCount > 0" class="ml-1">
+          {{ pedidosStore.pendientesCount }} pedido(s) de preventa sin subir.
+        </span>
+        <span v-if="pedidosStore.primerError" class="ml-1" :title="pedidosStore.primerError.error">
+          Pedido rechazado: {{ recortar(pedidosStore.primerError.error) }}
+        </span>
         <span v-if="errorSinSubir" class="ml-1" :title="errorSinSubir">
           El servidor rechazó una: {{ recortar(errorSinSubir) }}
           <template v-if="confirmandoDescarte">
@@ -236,7 +257,7 @@ const antiguedadCatalogo = computed(() => haceCuanto(productosStore.datosDe))
           <button v-else type="button" class="ml-1 underline disabled:opacity-50" :disabled="sincronizando" @click="pedirDescarte">Descartar</button>
         </span>
         <button
-          v-if="pendingSalesCount > 0 || pendingCajaCount > 0"
+          v-if="pendingSalesCount > 0 || pendingCajaCount > 0 || pedidosStore.pendientesCount > 0"
           type="button"
           class="ml-1.5 underline underline-offset-2 font-semibold hover:opacity-80 disabled:opacity-50"
           :disabled="sincronizando"
@@ -245,13 +266,19 @@ const antiguedadCatalogo = computed(() => haceCuanto(productosStore.datosDe))
           {{ sincronizando ? 'Sincronizando…' : 'Sincronizar ahora' }}
         </button>
       </template>
-      <template v-else-if="pendingSalesCount > 0 || pendingCajaCount > 0">
+      <template v-else-if="pendingSalesCount > 0 || pendingCajaCount > 0 || pedidosStore.pendientesCount > 0">
         <i class="fa-solid fa-clock-rotate-left mr-1.5"></i>
         <span v-if="pendingSalesCount > 0">
           {{ pendingSalesCount }} venta(s) sin subir — {{ fc(montoSinSubir) }}.
         </span>
-        <span v-else>
+        <span v-else-if="pendingCajaCount > 0">
           {{ pendingCajaCount }} movimiento(s) de caja sin subir.
+        </span>
+        <span v-else>
+          {{ pedidosStore.pendientesCount }} pedido(s) de preventa sin subir.
+        </span>
+        <span v-if="pedidosStore.primerError" class="ml-1" :title="pedidosStore.primerError.error">
+          Rechazado: {{ recortar(pedidosStore.primerError.error) }}
         </span>
         <span v-if="errorSinSubir" class="ml-1" :title="errorSinSubir">
           El servidor rechazó una: {{ recortar(errorSinSubir) }}

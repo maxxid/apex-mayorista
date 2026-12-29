@@ -8,6 +8,59 @@
       <span v-if="pedido" class="ml-auto text-[11px] text-slate-400 font-mono-data">{{ pedido.numero }}</span>
     </div>
 
+    <!-- Estado offline / preparación de cartera -->
+    <div class="mb-2 space-y-1.5">
+      <div v-if="!offline.online" role="status" class="flex items-start gap-2 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+        <i class="fa-solid fa-plug-circle-xmark mt-0.5"></i>
+        <span class="flex-1">Sin conexión: usás la cartera y los catálogos descargados. Los pedidos se guardan en el teléfono y se envían al volver la señal.</span>
+      </div>
+      <div class="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2">
+        <i class="fa-solid fa-cloud-arrow-down text-brand-600 dark:text-brand-400 text-xs"></i>
+        <span class="min-w-0 flex-1 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+          <template v-if="offline.preparandoOffline">{{ offline.offlineProgress || 'Preparando offline…' }}</template>
+          <template v-else-if="offline.offlineMeta?.preparedAt">Offline listo: {{ offlinePreparadoTexto }}</template>
+          <template v-else>Prepará la cartera y los catálogos para salir sin señal</template>
+        </span>
+        <button
+          type="button"
+          class="shrink-0 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 disabled:opacity-50"
+          :disabled="!offline.online || offline.preparandoOffline"
+          @click="prepararOffline"
+        >
+          <i :class="offline.preparandoOffline ? 'fa-solid fa-circle-notch animate-spin' : 'fa-solid fa-download'"></i>
+          {{ offline.preparandoOffline ? 'Preparando…' : (offline.offlineMeta?.preparedAt ? 'Actualizar' : 'Preparar offline') }}
+        </button>
+      </div>
+      <div v-if="offline.pendientesCount" class="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-900/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-100 space-y-1">
+        <div class="flex items-center gap-2">
+          <i class="fa-solid fa-clock-rotate-left text-amber-500"></i>
+          <span class="min-w-0 flex-1 font-semibold">{{ offline.pendientesCount }} pendiente(s) de enviar</span>
+          <button
+            type="button"
+            class="shrink-0 underline font-bold disabled:opacity-50"
+            :disabled="!offline.online || offline.sincronizando"
+            @click="sincronizarPendientes"
+          >{{ offline.sincronizando ? 'Sincronizando…' : 'Sincronizar' }}</button>
+        </div>
+        <div v-for="op in offline.cola" :key="op.id" class="rounded-lg bg-white/60 dark:bg-slate-900/40 px-2 py-1.5">
+          <div class="flex items-center gap-2">
+            <span class="min-w-0 flex-1 truncate">
+              {{ op.tipo === 'visita' ? 'Visita sin compra' : `Pedido ${op.numero_local}` }} · {{ op.cliente_nombre || 'Cliente' }}
+            </span>
+            <span v-if="op.tipo === 'pedido'" class="font-mono-data font-semibold">{{ fc(op.total) }}</span>
+            <template v-if="op.estado === 'error'">
+              <template v-if="confirmarDescarteId === op.id">
+                <button type="button" class="text-rose-600 dark:text-rose-300 font-bold underline" @click="descartarPendiente(op.id)">Sí, descartar</button>
+                <button type="button" class="underline" @click="confirmarDescarteId = null">No</button>
+              </template>
+              <button v-else type="button" class="text-rose-600 dark:text-rose-300 underline" @click="confirmarDescarteId = op.id">Descartar</button>
+            </template>
+          </div>
+          <p v-if="op.estado === 'error' && op.error" class="text-[10px] text-rose-600 dark:text-rose-300 mt-0.5">{{ op.error }}</p>
+        </div>
+      </div>
+    </div>
+
     <!-- Selector de cliente -->
     <div v-if="!cliente" class="space-y-2">
       <input
@@ -187,8 +240,8 @@
             :disabled="!itemsCarrito.length || confirmando || guardando"
             @click="confirmarFlow"
           >
-            <i :class="confirmando ? 'fa-solid fa-circle-notch animate-spin' : 'fa-solid fa-arrow-right'"></i>
-            Confirmar
+            <i :class="confirmando ? 'fa-solid fa-circle-notch animate-spin' : (!offline.online ? 'fa-solid fa-cloud-arrow-down' : 'fa-solid fa-arrow-right')"></i>
+            {{ !offline.online ? 'Guardar sin conexión' : 'Confirmar' }}
           </button>
         </div>
       </div>
@@ -345,9 +398,12 @@
     <!-- Éxito -->
     <div v-if="pedidoConfirmado" class="fixed inset-0 z-40 bg-black/50 flex items-center justify-center p-4">
       <div class="w-full max-w-sm bg-white dark:bg-slate-900 rounded-2xl p-6 text-center space-y-3">
-        <i class="fa-solid fa-circle-check text-4xl text-emerald-500"></i>
-        <p class="font-bold text-slate-800 dark:text-slate-100">Pedido {{ pedido?.numero }} confirmado</p>
+        <i class="fa-solid text-4xl" :class="pedidoOffline ? 'fa-cloud-arrow-down text-amber-500' : 'fa-circle-check text-emerald-500'"></i>
+        <p class="font-bold text-slate-800 dark:text-slate-100">{{ pedidoOffline ? 'Pedido guardado sin conexión' : `Pedido ${pedido?.numero} confirmado` }}</p>
         <p class="text-sm text-slate-500 dark:text-slate-400">{{ cliente?.nombre }} · {{ fc(pedido?.total) }}</p>
+        <p v-if="pedidoOffline" class="text-xs text-amber-700 dark:text-amber-300">
+          Número provisional {{ pedido?.numero }}. Se envía solo cuando vuelva la señal.
+        </p>
         <button type="button" class="px-4 py-2 rounded-lg bg-brand-600 text-white text-sm font-semibold" @click="nuevoPedido">Tomar otro pedido</button>
       </div>
     </div>
@@ -357,15 +413,17 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import api from '@/services/api'
+import api, { esErrorDeRed } from '@/services/api'
 import { useToastStore } from '@/stores/toasts'
 import { useAuthStore } from '@/stores/auth'
+import { usePedidoNuevoStore, lineaDesdeProducto, recalcularPedidoLocal, claveListaCliente, codigoOffline, nuevaKey } from '@/stores/pedidoNuevo'
 import { formatCurrency as fc } from '@/composables/useUtils'
 
 const route = useRoute()
 const router = useRouter()
 const toast = useToastStore()
 const auth = useAuthStore()
+const offline = usePedidoNuevoStore()
 
 const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
 const chips = [
@@ -411,6 +469,20 @@ const fechaEntrega = ref('')
 const nota = ref('')
 const pendientes = ref(0)
 const guardando = computed(() => pendientes.value > 0)
+const modoLocal = ref(false)
+const pedidoOffline = ref(false)
+const numeroLocal = ref('')
+const confirmarDescarteId = ref(null)
+
+const offlinePreparadoTexto = computed(() => {
+  const ts = offline.offlineMeta?.preparedAt
+  if (!ts) return ''
+  try {
+    return new Date(ts).toLocaleString('es-AR', {
+      day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+    })
+  } catch { return '' }
+})
 
 const itemsCarrito = computed(() => pedido.value?.items || [])
 const diaVisita = computed(() => cliente.value?.dia_visita != null ? DIAS[cliente.value.dia_visita] : '')
@@ -506,14 +578,29 @@ function enFila(tarea, mensajeError) {
 async function cargarClientes() {
   cargandoClientes.value = true
   try {
-    const params = { order_by: 'codigo', page_size: 1000 }
-    let lista = []
-    for (let page = 1; page <= 20; page++) {
-      const resp = await api.getFull('/api/clientes', { ...params, page })
-      lista = lista.concat(resp?.data || [])
-      if (!resp?.data?.length || lista.length >= (resp?.total || 0)) break
+    if (offline.online) {
+      try {
+        const params = { order_by: 'codigo', page_size: 1000 }
+        let lista = []
+        for (let page = 1; page <= 20; page++) {
+          const resp = await api.getFull('/api/clientes', { ...params, page })
+          lista = lista.concat(resp?.data || [])
+          if (!resp?.data?.length || lista.length >= (resp?.total || 0)) break
+        }
+        clientes.value = lista
+        await offline.cachearClientes(lista)
+      } catch (e) {
+        if (!esErrorDeRed(e)) throw e
+        offline.marcarSinRed()
+        const cache = await offline.leerClientesCache()
+        clientes.value = cache
+        if (!cache.length) toast.warning('Sin conexión y sin cartera descargada. Conectate y tocá "Preparar offline".')
+      }
+    } else {
+      const cache = await offline.leerClientesCache()
+      clientes.value = cache
+      if (!cache.length) toast.warning('Sin conexión y sin cartera descargada. Conectate y tocá "Preparar offline".')
     }
-    clientes.value = lista
   } catch (e) {
     toast.error(e?.message || 'No se pudieron cargar los clientes')
   } finally { cargandoClientes.value = false }
@@ -522,14 +609,39 @@ async function cargarClientes() {
 
 function esMio(p) { return p.preventista_id === auth.currentUser?.id }
 
+function borradoresLocalesMapa() {
+  const mapa = {}
+  for (const [clienteId, draft] of Object.entries(offline.borradores || {})) {
+    const p = draft?.pedido
+    if (p && Array.isArray(p.items) && p.items.some(i => !i.es_bonificacion) && (Number(p.total) || 0) > 0) {
+      mapa[clienteId] = { ...p, id: p.id || null, cliente_id: Number(clienteId) }
+    }
+  }
+  return mapa
+}
+
 async function cargarSinTerminar() {
+  if (!offline.online) {
+    sinTerminar.value = borradoresLocalesMapa()
+    return
+  }
   try {
     const mapa = {}
     for (const p of _lista(await api.get('/api/pedidos', { estado: 'BORRADOR', page_size: 200 }))) {
       if (esMio(p) && p.total > 0 && !mapa[p.cliente_id]) mapa[p.cliente_id] = p
     }
+    for (const [clienteId, p] of Object.entries(borradoresLocalesMapa())) {
+      if (!mapa[clienteId]) mapa[clienteId] = p
+    }
     sinTerminar.value = mapa
-  } catch { sinTerminar.value = {} }
+  } catch (e) {
+    if (esErrorDeRed(e)) offline.marcarSinRed()
+    sinTerminar.value = borradoresLocalesMapa()
+  }
+}
+
+function r2(valor) {
+  return Math.round(((Number(valor) || 0) + Number.EPSILON) * 100) / 100
 }
 
 function tomarPedido(p) {
@@ -548,6 +660,162 @@ function limpiarPedido() {
   habitual.value = []
   catalogo.value = []
   searchProducto.value = ''
+  modoLocal.value = false
+  numeroLocal.value = ''
+  pedidoOffline.value = false
+}
+
+function claveCatalogoDe(c) {
+  return claveListaCliente(c)
+}
+
+function guardarBorradorLocal() {
+  if (cliente.value?.id == null || !pedido.value || !modoLocal.value) return
+  offline.guardarBorrador(cliente.value.id, {
+    cliente_id: cliente.value.id,
+    numero_local: pedido.value.numero_local || numeroLocal.value,
+    pedido: JSON.parse(JSON.stringify(pedido.value)),
+    savedAt: Date.now(),
+  })
+}
+
+function borrarBorradorLocal() {
+  if (cliente.value?.id != null) offline.borrarBorrador(cliente.value.id)
+}
+
+function crearPedidoLocalVacio() {
+  const num = numeroLocal.value || codigoOffline()
+  numeroLocal.value = num
+  pedido.value = {
+    id: null,
+    server_id: null,
+    numero_local: num,
+    numero: num,
+    es_local: true,
+    cliente_id: cliente.value?.id,
+    condicion_pago: condicionPago.value,
+    fecha_entrega: fechaEntrega.value || null,
+    observaciones: nota.value || null,
+    items: [],
+    subtotal: 0,
+    descuento: 0,
+    total: 0,
+    descuento_detalle: [],
+  }
+}
+
+function pasarALocal() {
+  if (modoLocal.value) return
+  modoLocal.value = true
+  const base = pedido.value
+  const num = numeroLocal.value || codigoOffline()
+  numeroLocal.value = num
+  if (!base) return
+  const lineas = []
+  for (const it of base.items || []) {
+    if (it.es_bonificacion) continue
+    const prod = catalogo.value.find(p => p.id === it.producto_id) || {}
+    const linea = lineaDesdeProducto(
+      { ...prod, id: it.producto_id, nombre: it.producto_nombre || prod.nombre || 'Producto' },
+      it.unidad_pedido || 'unidad',
+      Number(it.cantidad) || 0,
+      { precio_unitario: it.precio_unitario, id: it.id },
+    )
+    if (linea) lineas.push(linea)
+  }
+  pedido.value = {
+    ...base,
+    id: null,
+    server_id: base.id || null,
+    numero_local: num,
+    numero: num,
+    es_local: true,
+    items: lineas,
+  }
+  recalcularPedidoLocal(pedido.value)
+  guardarBorradorLocal()
+}
+
+function asegurarPedidoLocal() {
+  if (modoLocal.value && pedido.value?.es_local) return pedido.value
+  if (pedido.value && !pedido.value.es_local) {
+    pasarALocal()
+    return pedido.value
+  }
+  modoLocal.value = true
+  crearPedidoLocalVacio()
+  return pedido.value
+}
+
+function agregarLocal(productoId, unidad, cantidad) {
+  const prod = catalogo.value.find(p => p.id === productoId)
+  if (!prod) {
+    toast.warning('Producto no disponible sin conexión')
+    return false
+  }
+  const nueva = lineaDesdeProducto(prod, unidad, cantidad)
+  if (!nueva) return false
+  if (!(Number(nueva.precio_unitario) > 0)) {
+    toast.warning(`${prod.nombre} no tiene precio cargado`)
+    return false
+  }
+  const p = asegurarPedidoLocal()
+  const existente = p.items.find(i => !i.es_bonificacion && i.producto_id === productoId && i.unidad === nueva.unidad)
+  if (existente) existente.cantidad = r2(Number(existente.cantidad) + Number(nueva.cantidad))
+  else p.items.push(nueva)
+  recalcularPedidoLocal(p)
+  guardarBorradorLocal()
+  return true
+}
+
+function fijarCantidadLocal(itemId, calcular) {
+  const p = pedido.value
+  if (!p || !modoLocal.value) return false
+  const idx = p.items.findIndex(i => i.id === itemId && !i.es_bonificacion)
+  if (idx === -1) return false
+  const actual = p.items[idx]
+  const cantidad = calcular(Number(actual.cantidad))
+  if (cantidad > 0) actual.cantidad = r2(cantidad)
+  else p.items.splice(idx, 1)
+  recalcularPedidoLocal(p)
+  guardarBorradorLocal()
+  return true
+}
+
+function guardarDatosLocal(datos) {
+  if (!pedido.value) return
+  if ('condicion_pago' in datos) {
+    pedido.value.condicion_pago = datos.condicion_pago
+    if (datos.condicion_pago) condicionPago.value = datos.condicion_pago
+  }
+  if ('fecha_entrega' in datos) {
+    pedido.value.fecha_entrega = datos.fecha_entrega || null
+    fechaEntrega.value = datos.fecha_entrega ? String(datos.fecha_entrega).slice(0, 10) : ''
+  }
+  if ('observaciones' in datos) {
+    pedido.value.observaciones = datos.observaciones || null
+    nota.value = datos.observaciones || ''
+  }
+  guardarBorradorLocal()
+}
+
+function retomarPedidoLocal(c, draft = null) {
+  modoLocal.value = true
+  const p = draft?.pedido
+  if (!p) return
+  const num = draft?.numero_local || p.numero_local || codigoOffline()
+  numeroLocal.value = num
+  pedido.value = recalcularPedidoLocal({
+    ...p,
+    id: null,
+    numero_local: num,
+    numero: num,
+    es_local: true,
+  })
+  if (pedido.value.condicion_pago) condicionPago.value = pedido.value.condicion_pago
+  fechaEntrega.value = String(pedido.value.fecha_entrega || '').slice(0, 10)
+  nota.value = pedido.value.observaciones || ''
+  avisoRetomado.value = 'Seguís un pedido guardado en el teléfono. Se envía al confirmar y recuperar la señal.'
 }
 
 // El pedido no se crea al elegir el cliente sino con el primer producto: así
@@ -562,6 +830,17 @@ async function elegirCliente(c, abierto = null) {
 }
 
 async function retomarPedido(c, abierto) {
+  if (!abierto) {
+    const draft = offline.leerBorrador(c.id)
+    if (draft?.pedido?.items?.length) {
+      retomarPedidoLocal(c, draft)
+      return
+    }
+  }
+  if (!offline.online) {
+    retomarPedidoLocal(c, offline.leerBorrador(c.id))
+    return
+  }
   try {
     const previos = _lista(await api.get('/api/pedidos', { cliente_id: c.id, page_size: 50 }))
     if (cliente.value?.id !== c.id) return
@@ -579,6 +858,11 @@ async function retomarPedido(c, abierto) {
         + (deHoy ? '' : ` Es del ${dia.toLocaleDateString('es-AR')}: mantiene los precios de ese día.`)
     }
   } catch (e) {
+    if (esErrorDeRed(e)) {
+      offline.marcarSinRed()
+      retomarPedidoLocal(c, offline.leerBorrador(c.id))
+      return
+    }
     toast.error(e?.message || 'No se pudieron revisar los pedidos de este cliente')
   }
 }
@@ -587,16 +871,24 @@ async function modificarPendiente() {
   const p = pendienteEntrega.value
   if (!p) return
   await enFila(async () => {
-    const abierto = _obj(await api.post(`/api/pedidos/${p.id}/reabrir`))
-    tomarPedido(abierto)
-    pendienteEntrega.value = null
-    avisoRetomado.value = `Estás modificando el pedido ${abierto.numero}. Confirmalo de nuevo al terminar.`
+    try {
+      const abierto = _obj(await api.post(`/api/pedidos/${p.id}/reabrir`))
+      tomarPedido(abierto)
+      pendienteEntrega.value = null
+      avisoRetomado.value = `Estás modificando el pedido ${abierto.numero}. Confirmalo de nuevo al terminar.`
+    } catch (e) {
+      if (esErrorDeRed(e)) offline.marcarSinRed()
+      throw e
+    }
   }, 'No se pudo abrir el pedido')
 }
 
 async function cambiarCliente() {
   await cola
-  if (itemsCarrito.value.length) toast.info(`El pedido ${pedido.value.numero} quedó guardado sin confirmar`)
+  if (itemsCarrito.value.length) {
+    if (modoLocal.value) toast.info('El pedido quedó guardado en el teléfono sin confirmar')
+    else toast.info(`El pedido ${pedido.value.numero} quedó guardado sin confirmar`)
+  }
   cliente.value = null
   limpiarPedido()
   busquedaCliente.value = ''
@@ -605,36 +897,82 @@ async function cambiarCliente() {
 }
 
 async function cargarHabitual() {
-  if (!cliente.value) return
+  const c = cliente.value
+  if (!c) return
   cargandoHabitual.value = true
   try {
-    habitual.value = _lista(await api.get(`/api/clientes/${cliente.value.id}/habitual`, { dias: 90 }))
-  } catch { habitual.value = [] }
-  finally { cargandoHabitual.value = false }
+    if (!offline.online) {
+      habitual.value = await offline.leerHabitualCache(c.id)
+      return
+    }
+    try {
+      const filas = _lista(await api.get(`/api/clientes/${c.id}/habitual`, { dias: 90 }))
+      if (cliente.value?.id !== c.id) return
+      habitual.value = filas
+      await offline.cachearHabitual(c.id, filas)
+    } catch (e) {
+      if (!esErrorDeRed(e)) { habitual.value = []; return }
+      offline.marcarSinRed()
+      habitual.value = await offline.leerHabitualCache(c.id)
+    }
+  } finally { cargandoHabitual.value = false }
 }
 
 async function cargarCatalogo() {
   const c = cliente.value
   if (!c) return
   cargandoCatalogo.value = true
+  const clave = claveCatalogoDe(c)
   try {
-    // El servidor entrega hasta 200 por vez; se busca sobre el catálogo entero.
-    let lista = []
-    for (let page = 1; page <= 50; page++) {
-      const resp = await api.getFull('/api/pedidos/catalogo', { cliente_id: c.id, page, page_size: 200 })
-      lista = lista.concat(resp?.data || [])
+    if (!offline.online) {
+      const cache = await offline.leerCatalogoCache(clave)
       if (cliente.value?.id !== c.id) return
-      if (!resp?.data?.length || lista.length >= (resp?.total || 0)) break
+      catalogo.value = cache?.rows || []
+      if (!catalogo.value.length) toast.warning('Sin catálogo descargado para este cliente. Conectate y prepará offline.')
+      return
     }
-    catalogo.value = lista
-  } catch (e) {
-    toast.error(e?.message || 'No se pudo cargar el catálogo')
+    try {
+      // El servidor entrega hasta 200 por vez; se busca sobre el catálogo entero.
+      let lista = []
+      for (let page = 1; page <= 50; page++) {
+        const resp = await api.getFull('/api/pedidos/catalogo', { cliente_id: c.id, page, page_size: 200 })
+        lista = lista.concat(resp?.data || [])
+        if (cliente.value?.id !== c.id) return
+        if (!resp?.data?.length || lista.length >= (resp?.total || 0)) break
+      }
+      catalogo.value = lista
+      await offline.cachearCatalogo(clave, lista)
+    } catch (e) {
+      if (!esErrorDeRed(e)) {
+        toast.error(e?.message || 'No se pudo cargar el catálogo')
+        return
+      }
+      offline.marcarSinRed()
+      const cache = await offline.leerCatalogoCache(clave)
+      if (cliente.value?.id !== c.id) return
+      catalogo.value = cache?.rows || []
+      if (!catalogo.value.length) toast.warning('Sin catálogo descargado para este cliente. Conectate y prepará offline.')
+    }
   } finally { cargandoCatalogo.value = false }
 }
 
 async function cargarOfertas() {
-  try { ofertas.value = _lista(await api.get('/api/ofertas/activas')) }
-  catch { ofertas.value = [] }
+  if (!offline.online) {
+    ofertas.value = await offline.leerOfertasCache()
+    return
+  }
+  try {
+    const filas = _lista(await api.get('/api/ofertas/activas'))
+    ofertas.value = filas
+    await offline.cachearOfertas(filas)
+  } catch (e) {
+    if (esErrorDeRed(e)) {
+      offline.marcarSinRed()
+      ofertas.value = await offline.leerOfertasCache()
+    } else {
+      ofertas.value = []
+    }
+  }
 }
 
 function cambiarChip(key) {
@@ -645,27 +983,50 @@ function cambiarChip(key) {
 
 function agregar(productoId, unidad = 'unidad', cantidad = 1) {
   const c = cliente.value
+  if (!c) return Promise.resolve()
+  if (modoLocal.value || !offline.online) {
+    agregarLocal(productoId, unidad, cantidad)
+    return Promise.resolve()
+  }
   return enFila(async () => {
-    if (!pedido.value) {
-      tomarPedido(_obj(await api.post('/api/pedidos', { cliente_id: c.id, condicion_pago: condicionPago.value })))
+    try {
+      if (!pedido.value) {
+        tomarPedido(_obj(await api.post('/api/pedidos', { cliente_id: c.id, condicion_pago: condicionPago.value })))
+      }
+      pedido.value = _obj(await api.post(`/api/pedidos/${pedido.value.id}/items`, {
+        producto_id: productoId,
+        cantidad,
+        unidad_pedido: unidad,
+      }))
+    } catch (e) {
+      if (!esErrorDeRed(e)) throw e
+      offline.marcarSinRed()
+      pasarALocal()
+      agregarLocal(productoId, unidad, cantidad)
     }
-    pedido.value = _obj(await api.post(`/api/pedidos/${pedido.value.id}/items`, {
-      producto_id: productoId,
-      cantidad,
-      unidad_pedido: unidad,
-    }))
   }, 'No se pudo agregar')
 }
 
 function _fijarCantidad(itemId, calcular) {
+  if (modoLocal.value || !offline.online) {
+    fijarCantidadLocal(itemId, calcular)
+    return Promise.resolve(true)
+  }
   return enFila(async () => {
-    // Se calcula al llegar el turno, sobre la última cantidad guardada.
-    const actual = itemsCarrito.value.find(i => i.id === itemId)
-    if (!actual) return
-    const cantidad = calcular(Number(actual.cantidad))
-    pedido.value = _obj(cantidad > 0
-      ? await api.put(`/api/pedidos/items/${itemId}`, { cantidad })
-      : await api.delete(`/api/pedidos/items/${itemId}`))
+    try {
+      // Se calcula al llegar el turno, sobre la última cantidad guardada.
+      const actual = itemsCarrito.value.find(i => i.id === itemId)
+      if (!actual) return
+      const cantidad = calcular(Number(actual.cantidad))
+      pedido.value = _obj(cantidad > 0
+        ? await api.put(`/api/pedidos/items/${itemId}`, { cantidad })
+        : await api.delete(`/api/pedidos/items/${itemId}`))
+    } catch (e) {
+      if (!esErrorDeRed(e)) throw e
+      offline.marcarSinRed()
+      pasarALocal()
+      fijarCantidadLocal(itemId, calcular)
+    }
   }, 'No se pudo actualizar')
 }
 
@@ -681,8 +1042,19 @@ async function escribirCantidad(item, evento) {
 }
 
 function guardarDatos(datos) {
+  if (modoLocal.value || !offline.online) {
+    guardarDatosLocal(datos)
+    return Promise.resolve()
+  }
   return enFila(async () => {
-    if (pedido.value) pedido.value = _obj(await api.put(`/api/pedidos/${pedido.value.id}`, datos))
+    try {
+      if (pedido.value) pedido.value = _obj(await api.put(`/api/pedidos/${pedido.value.id}`, datos))
+    } catch (e) {
+      if (!esErrorDeRed(e)) throw e
+      offline.marcarSinRed()
+      pasarALocal()
+      guardarDatosLocal(datos)
+    }
   }, 'No se pudo guardar')
 }
 
@@ -745,9 +1117,87 @@ function _ubicacion() {
   })
 }
 
+function armarPayloadOffline(key, coords = {}) {
+  const p = pedido.value
+  const items = (p.items || [])
+    .filter(i => !i.es_bonificacion)
+    .map(i => ({
+      producto_id: Number(i.producto_id),
+      cantidad: Number(i.cantidad),
+      unidad_pedido: i.unidad_pedido || i.unidad || 'unidad',
+      precio_unitario: Number(i.precio_unitario) || 0,
+    }))
+  const payload = {
+    idempotency_key: key,
+    cliente_id: cliente.value.id,
+    items,
+    condicion_pago: condicionPago.value || p.condicion_pago || null,
+    observaciones: String(p.observaciones || nota.value || '').trim() || null,
+    fecha_entrega: fechaEntrega.value || null,
+    lat: coords.lat ?? null,
+    lng: coords.lng ?? null,
+    fecha_visita: new Date().toISOString(),
+  }
+  if (p.server_id) payload.pedido_id = p.server_id
+  return payload
+}
+
+async function doConfirmarLocal() {
+  if (!pedido.value || !cliente.value) return
+  const key = nuevaKey()
+  const coords = await _ubicacion()
+  const payload = armarPayloadOffline(key, coords)
+  const numero = pedido.value.numero_local || numeroLocal.value || codigoOffline()
+  numeroLocal.value = numero
+  if (offline.online) {
+    try {
+      const resp = _obj(await api.post('/api/pedidos/offline', payload))
+      const ped = resp?.pedido
+      if (!ped?.id) throw new Error('El servidor no devolvió el pedido')
+      pedido.value = ped
+      borrarBorradorLocal()
+      modoLocal.value = false
+      showWarnings.value = false
+      showCarrito.value = false
+      pedidoOffline.value = false
+      pedidoConfirmado.value = true
+      if (Array.isArray(resp.warnings) && resp.warnings.length) toast.warning(resp.warnings[0])
+      toast.success(`Pedido ${ped.numero} confirmado`)
+      return
+    } catch (e) {
+      if (!esErrorDeRed(e)) {
+        toast.error(e?.message || 'No se pudo confirmar el pedido')
+        return
+      }
+      offline.marcarSinRed()
+    }
+  }
+  offline.encolarPedido({
+    idempotency_key: key,
+    numero_local: numero,
+    payload,
+    cliente_nombre: cliente.value?.nombre || '',
+    total: pedido.value.total,
+    creado: new Date().toISOString(),
+  })
+  borrarBorradorLocal()
+  pedido.value = { ...pedido.value, numero, numero_local: numero, es_local: true }
+  modoLocal.value = false
+  showWarnings.value = false
+  showCarrito.value = false
+  pedidoOffline.value = true
+  pedidoConfirmado.value = true
+  toast.success('Pedido guardado sin conexión: se envía al volver la señal')
+}
+
 async function confirmarFlow() {
   await cola
   if (!pedido.value || confirmando.value) return
+  if (modoLocal.value || !offline.online) {
+    confirmando.value = true
+    try { await doConfirmarLocal() } finally { confirmando.value = false }
+    return
+  }
   confirmando.value = true
   try {
     const resp = await api.get(`/api/pedidos/${pedido.value.id}/previsualizar`)
@@ -755,7 +1205,13 @@ async function confirmarFlow() {
     if (warnings.value.length) showWarnings.value = true
     else await doConfirmar()
   } catch (e) {
-    toast.error(e?.message || 'No se pudo previsualizar')
+    if (esErrorDeRed(e)) {
+      offline.marcarSinRed()
+      pasarALocal()
+      await doConfirmarLocal()
+    } else {
+      toast.error(e?.message || 'No se pudo previsualizar')
+    }
   } finally { confirmando.value = false }
 }
 
@@ -767,6 +1223,7 @@ async function doConfirmar() {
     pedido.value = resp?.pedido || pedido.value
     showWarnings.value = false
     showCarrito.value = false
+    pedidoOffline.value = false
     pedidoConfirmado.value = true
     toast.success(`Pedido ${pedido.value.numero} confirmado`)
   } catch (e) {
@@ -776,18 +1233,39 @@ async function doConfirmar() {
 
 async function registrarNoCompro() {
   await cola
-  if (confirmando.value) return
+  if (confirmando.value || !cliente.value) return
   confirmando.value = true
   try {
     const coords = await _ubicacion()
-    await api.post('/api/pedidos/visitas', {
+    const payload = {
       cliente_id: cliente.value.id,
       resultado: { cerrado: 'CERRADO', ausente: 'AUSENTE' }[motivoNoCompra.value] || 'NO_COMPRO',
       motivo_no_compra: [motivoNoCompra.value, motivoTexto.value].filter(Boolean).join(': '),
       ...coords,
-    })
-    if (pedido.value) { try { await api.post(`/api/pedidos/${pedido.value.id}/anular`, { motivo: 'no compró' }) } catch { /* noop */ } }
-    toast.success('Visita registrada')
+      fecha: new Date().toISOString(),
+      idempotency_key: nuevaKey(),
+    }
+    const pedidoServerId = pedido.value?.server_id || (!modoLocal.value && pedido.value?.id) || null
+    const mensajeOffline = 'Visita guardada sin conexión: se envía al volver la señal'
+    if (modoLocal.value || !offline.online) {
+      offline.encolarVisita(payload, { cliente_nombre: cliente.value.nombre, anular_pedido_id: pedidoServerId })
+      if (modoLocal.value || pedido.value?.es_local) borrarBorradorLocal()
+      if (offline.online) offline.sincronizarCola()
+      toast.success(offline.online ? 'Visita registrada' : mensajeOffline)
+    } else {
+      try {
+        await api.post('/api/pedidos/visitas', payload)
+        if (pedido.value?.id) {
+          try { await api.post(`/api/pedidos/${pedido.value.id}/anular`, { motivo: 'no compró' }) } catch { /* noop */ }
+        }
+        toast.success('Visita registrada')
+      } catch (e) {
+        if (!esErrorDeRed(e)) throw e
+        offline.marcarSinRed()
+        offline.encolarVisita(payload, { cliente_nombre: cliente.value.nombre, anular_pedido_id: pedidoServerId })
+        toast.success(mensajeOffline)
+      }
+    }
     showNoCompro.value = false
     motivoNoCompra.value = 'sin_plata'
     motivoTexto.value = ''
@@ -797,8 +1275,36 @@ async function registrarNoCompro() {
   } finally { confirmando.value = false }
 }
 
+async function prepararOffline() {
+  if (!offline.online || offline.preparandoOffline) return
+  try {
+    const meta = await offline.prepararOffline()
+    if (meta) toast.success(`Modo offline listo: ${meta.clientes} cliente(s), ${meta.listas} catálogo(s)`)
+    await cargarSinTerminar()
+  } catch (e) {
+    toast.error(e?.message || 'No se pudo preparar el modo offline')
+  }
+}
+
+async function sincronizarPendientes() {
+  if (!offline.online || offline.sincronizando) return
+  const res = await offline.sincronizarCola({ forzar: true })
+  if (res.subidas) toast.success(`${res.subidas} operación(es) sincronizada(s)`)
+  else if (res.errores?.length) toast.error(`No se pudo sincronizar: ${res.errores[0].mensaje}`)
+  else if (res.fallidas) toast.warning('Quedaron operaciones sin enviar.')
+  if (res.avisos?.length) toast.warning(res.avisos[0])
+  await cargarSinTerminar()
+}
+
+function descartarPendiente(opId) {
+  offline.descartar(opId)
+  confirmarDescarteId.value = null
+  toast.info('Pendiente descartado')
+}
+
 function nuevoPedido() {
   pedidoConfirmado.value = false
+  pedidoOffline.value = false
   cliente.value = null
   limpiarPedido()
   busquedaCliente.value = ''
@@ -808,14 +1314,29 @@ function nuevoPedido() {
 function volver() { router.back() }
 
 onMounted(async () => {
+  offline.init(auth.currentUser?.id)
   const { cliente_id: clienteId, pedido_id: pedidoId } = route.query
   if (clienteId || pedidoId) {
     try {
-      const abierto = pedidoId ? _obj(await api.get(`/api/pedidos/${pedidoId}`)) : null
-      if (abierto && abierto.estado !== 'BORRADOR') throw new Error(`El pedido ${abierto.numero} ya no se puede modificar`)
-      const c = _obj(await api.get(`/api/clientes/${abierto?.cliente_id || clienteId}`))
-      await elegirCliente(c, abierto)
-      return
+      if (pedidoId || offline.online) {
+        try {
+          const abierto = pedidoId ? _obj(await api.get(`/api/pedidos/${pedidoId}`)) : null
+          if (abierto && abierto.estado !== 'BORRADOR') throw new Error(`El pedido ${abierto.numero} ya no se puede modificar`)
+          const c = _obj(await api.get(`/api/clientes/${abierto?.cliente_id || clienteId}`))
+          await elegirCliente(c, abierto)
+          return
+        } catch (e) {
+          if (!esErrorDeRed(e) || !clienteId) throw e
+          offline.marcarSinRed()
+        }
+      }
+      if (clienteId && !offline.online) {
+        const todos = await offline.leerClientesCache()
+        const c = todos.find(x => String(x.id) === String(clienteId))
+        if (!c) throw new Error('El cliente no está descargado para trabajar sin conexión')
+        await elegirCliente(c, null)
+        return
+      }
     } catch (e) { toast.warning(e?.message || 'No se pudo cargar el cliente indicado') }
   }
   await cargarClientes()

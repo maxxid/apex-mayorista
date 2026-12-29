@@ -111,6 +111,16 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Tramo B — pedidos de preventa offline (29/12/2026)
+
+- **Nuevo Pedido sin señal:** `frontend/src/stores/pedidoNuevo.js` cachea en IndexedDB cartera, catálogos por lista de precios, habituales y ofertas; los borradores locales y la cola de envío se guardan por usuario en `localStorage` (sobreviven recargas). “Preparar offline” descarga toda la cartera y un catálogo por lista de precios.
+- **Carrito local:** si no hay red (o se corta a mitad de un pedido online) el carrito sigue funcionando en el teléfono con las mismas reglas de bulto combinado/ofertas (`recalcularPedidoLocal` reutiliza `utils/promos.js`); al pasar a local se conserva el borrador online (`server_id`) para retomarlo al sincronizar. El botón cambia a **Guardar sin conexión** y el éxito muestra número provisional `OFF-XXXXX` y “se envía al volver la señal”.
+- **Backend `POST /api/pedidos/offline`:** crea —o retoma un borrador propio por `pedido_id`— y confirma todo o nada, idempotente por `Pedido.idempotency_key` (reintento devuelve el mismo pedido sin duplicar visita). Respeta precios congelados del teléfono (`precio_unitario`), `fecha_entrega`, nota, coordenadas y `fecha_visita` real (hasta 7 días, igual que Autoventa); acepta cliente/producto dados de baja después de tomarlo; audita `pedido_creado`/`pedido_confirmado` con `offline: true`. `crear_borrador`/`agregar_item` aceptan `commit=False`/`idempotency_key`/`permitir_inactivos`/`precio_unitario`, y `confirmar` acepta `fecha_visita`.
+- **Visitas sin compra offline:** “El cliente no compró hoy” también se encola (con hora real, motivo y GPS si hay) y al sincronizar anula el borrador asociado si existía.
+- **Indicador global:** `OfflineIndicator` cuenta pedidos de preventa pendientes, muestra el rechazo si lo hay y los sincroniza con **Sincronizar ahora**; en Nuevo Pedido hay además panel de pendientes con **Sincronizar**, **Descartar** inline por error y **Preparar/Actualizar offline**.
+- **Decisión de alcance:** Hoja de Ruta offline (entregas sin señal) **no** entra en este Tramo B; queda pendiente de decisión junto con el formato de impresión (A4 doble A5 vs térmica 80 mm).
+- **Pruebas:** `tests/test_pedidos_offline.py` (crea/confirma con precio congelado y visita real, idempotencia, retoma borrador online, acepta bajas, validaciones, dueño), `tests/test_pedido_nuevo_offline.py` (contrato store/vista/indicador); E2E local con Chrome offline real: preparar offline → cliente/catálogo cacheados → 2 unidades → guardar `OFF-…` → reconectar y sincronizar `P-1` `CONFIRMADO` total $2.000 con ítem/precio → visita sin compra encolada y sincronizada; sin errores de consola.
+
 ### Tramo C — seguridad y datos (29/12/2026)
 
 - **Clave privada AFIP fuera de la base:** `generar_csr()` devuelve `clave_pem` una sola vez para que el frontend descargue el `.key`; no se guarda en `configuraciones`. Al arrancar se limpia cualquier fila vieja `afip_key` (`_limpiar_clave_afip_en_db`). Se eliminaron `POST /api/facturacion/afip/subir-key` y `GET /api/facturacion/afip/descargar-clave`; `subir-pem` rechaza claves privadas. Se quitó la clave de cifrado hardcodeada `erp-afip-key-encryption-v1`; `get_afip_config()` y `afip_service` leen la clave solo del archivo apuntado por `AFIP_KEY` en el servidor (secrets manager / archivo 600). Ajustes descarga el `.key` al generar el CSR, lo mantiene solo en memoria para reintentar la descarga y actualiza la guía (AFIP directo requiere `AFIP_KEY`; Sistemas360 no).
@@ -195,7 +205,7 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 - Fecha de entrega y nota por pedido; la nota sale en el remito y en Hoja de Ruta. Al entregar, `fecha_entrega` pasa a ser la real.
 - Se ven todos los clientes y productos (antes, los primeros 200). Filtro "Visita de hoy".
 - Pruebas: `tests/test_flujo_pedidos.py`
-- **Falta:** Nuevo Pedido necesita señal (el modo sin conexión es la fase M6).
+- **Modo sin conexión:** resuelto en Tramo B (29/12/2026): Nuevo Pedido funciona offline con cola idempotente; ver “Tramo B — pedidos de preventa offline”.
 
 ### Flujo 3 — precios y promociones (28/12/2026)
 

@@ -95,11 +95,21 @@ def crear_borrador(
     condicion_pago: Optional[str] = None,
     observaciones: Optional[str] = None,
     sucursal_id: int = 1,
+    idempotency_key: Optional[str] = None,
+    commit: bool = True,
+    permitir_inactivos: bool = False,
 ) -> Pedido:
-    """Crea un pedido vacío en BORRADOR, con numeración propia (P-...)."""
+    """Crea un pedido vacío en BORRADOR, con numeración propia (P-...).
+
+    ``commit=False`` deja el alta en la transacción actual para que un pedido
+    offline se cree, llene y confirme todo o nada. ``idempotency_key`` permite
+    reconocer reintentos sin duplicar; ``permitir_inactivos`` deja registrar un
+    pedido tomado sin señal aunque el cliente o el producto se hayan dado de
+    baja antes de sincronizar.
+    """
     if origen not in ORIGENES:
         raise ValueError(f"Origen inválido: {origen}")
-    if cliente is not None and cliente.activo is False:
+    if cliente is not None and cliente.activo is False and not permitir_inactivos:
         raise ValueError(f"{cliente.nombre} está dado de baja")
     if condicion_pago is not None and condicion_pago not in CONDICIONES_PAGO:
         raise ValueError(f"Condición de pago inválida: {condicion_pago}")
@@ -108,6 +118,7 @@ def crear_borrador(
     for _ in range(5):
         pedido = Pedido(
             numero=_siguiente_numero(db),
+            idempotency_key=(idempotency_key or "").strip() or None,
             cliente_id=cliente.id if cliente else None,
             sucursal_id=sucursal_id,
             preventista_id=preventista.id if preventista else None,
@@ -123,14 +134,23 @@ def crear_borrador(
         )
         db.add(pedido)
         try:
-            db.commit()
+            if commit:
+                db.commit()
+                db.refresh(pedido)
+            else:
+                db.flush()
             break
         except IntegrityError:
             db.rollback()
             pedido = None
+            # Si la clave de idempotencia ya existía, no tiene sentido probar
+            # otra numeración: el reintento se resuelve en el router.
+            if idempotency_key:
+                break
     if pedido is None:
         raise ValueError("No se pudo crear el pedido (numeración en conflicto)")
-    db.refresh(pedido)
+    if not commit:
+        db.refresh(pedido)
     return pedido
 
 
@@ -157,10 +177,17 @@ def agregar_item(
     es_bonificacion: bool = False,
     oferta_info: Optional[str] = None,
     commit: bool = True,
+    precio_unitario: Optional[float] = None,
+    permitir_inactivos: bool = False,
 ) -> PedidoItem:
-    """Agrega un ítem al borrador, congela el precio y recalcula promos."""
+    """Agrega un ítem al borrador, congela el precio y recalcula promos.
+
+    ``precio_unitario`` congela un precio tomado sin señal (pedido offline);
+    si no viene, se usa la lista vigente. ``permitir_inactivos`` acepta un
+    producto dado de baja después de haber sido cargado en el teléfono.
+    """
     _tomar_borrador(db, pedido)
-    if producto.activo is False:
+    if producto.activo is False and not permitir_inactivos:
         raise ValueError(f"{producto.nombre} está dado de baja")
     cantidad = float(cantidad)
     if cantidad <= 0:
@@ -175,6 +202,10 @@ def agregar_item(
             unidad = "unidad"
     if es_bonificacion:
         precio = 0.0
+    elif precio_unitario is not None:
+        precio = float(precio_unitario)
+        if not (precio >= 0) or precio != precio or precio == float("inf"):
+            raise ValueError("El precio del ítem no es válido")
     else:
         precio = _precio_item(db, pedido, producto, unidad)
         # Tocar "+1" varias veces suma en el mismo renglón.
@@ -450,11 +481,18 @@ def previsualizar_confirmacion(db: Session, pedido: Pedido) -> List[str]:
     return warnings
 
 
-def confirmar(db: Session, pedido: Pedido, lat=None, lng=None) -> Tuple[Pedido, List[str]]:
+def confirmar(
+    db: Session,
+    pedido: Pedido,
+    lat=None,
+    lng=None,
+    fecha_visita=None,
+) -> Tuple[Pedido, List[str]]:
     """Confirma el pedido: reserva ATP, controla crédito y crea la visita.
 
     Idempotente: si ya está CONFIRMADO devuelve el pedido sin volver a transicionar.
-    Nunca toca stock ni caja.
+    Nunca toca stock ni caja. ``fecha_visita`` conserva la hora real de un
+    pedido confirmado sin señal al sincronizarlo.
     """
     _tomar_pedido(db, pedido)
     if pedido.estado == "CONFIRMADO":
@@ -485,7 +523,7 @@ def confirmar(db: Session, pedido: Pedido, lat=None, lng=None) -> Tuple[Pedido, 
         db.add(VisitaCliente(
             cliente_id=cliente.id,
             usuario_id=pedido.preventista_id,
-            fecha=datetime.now(timezone.utc),
+            fecha=normalizar_fecha_visita(fecha_visita),
             resultado="COMPRO",
             pedido_id=pedido.id,
             lat=pedido.lat_captura,
