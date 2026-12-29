@@ -363,7 +363,10 @@ function _data(resp) {
   return resp && Array.isArray(resp.columnas) ? resp : (resp?.data || resp)
 }
 
-async function cargar(silencioso = false) {
+let cargaActual = 0
+
+async function cargar(silencioso = false, sinAvisar = false) {
+  const carga = ++cargaActual
   if (silencioso) actualizando.value = true
   else cargando.value = true
   try {
@@ -371,15 +374,30 @@ async function cargar(silencioso = false) {
     if (zonaId.value) params.zona_id = zonaId.value
     if (search.value.trim()) params.search = search.value.trim()
     const resp = await api.get('/api/pedidos/pipeline', params)
+    if (carga !== cargaActual) return // ya se pidió otra más nueva
     const data = _data(resp)
     columnas.value = data?.columnas || []
     resumen.value = { ...resumen.value, ...(data?.resumen || {}) }
   } catch (e) {
-    toast.error(e?.data?.detail || e?.message || 'No se pudo cargar el pipeline')
+    if (carga === cargaActual && !sinAvisar) {
+      toast.error(e?.data?.detail || e?.message || 'No se pudo cargar el pipeline')
+    }
   } finally {
-    cargando.value = false
-    actualizando.value = false
+    if (carga === cargaActual) {
+      cargando.value = false
+      actualizando.value = false
+    }
   }
+}
+
+// Los pedidos entran desde la calle: el tablero se actualiza solo mientras
+// nadie lo está usando.
+let refresco = null
+function refrescarSolo() {
+  if (document.hidden || cargando.value || actualizando.value) return
+  if (ejecutando.value || ejecutandoLote.value || generandoPdf.value) return
+  if (overlayAbierto.value || menuId.value || menuColumna.value || arrastrando.value || swipe.value) return
+  cargar(true, true)
 }
 
 async function cargarZonas() {
@@ -569,7 +587,9 @@ function _descargarPdf(blob, nombre) {
   setTimeout(() => window.URL.revokeObjectURL(url), 1000)
 }
 
-async function generarPdfConfirmados(col, incluirResumen = false) {
+// Con `reimprimir` son los ya preparados: se vuelve a bajar el papel y no
+// cambian de estado (por si falló la descarga o se perdió el remito).
+async function generarPdfConfirmados(col, incluirResumen = false, reimprimir = false) {
   if (generandoPdf.value || ejecutando.value || ejecutandoLote.value) return
   cerrarMenu()
   const ids = (col?.pedidos || []).map(p => p.id)
@@ -580,24 +600,30 @@ async function generarPdfConfirmados(col, incluirResumen = false) {
     const blob = await api.request(
       'POST',
       '/api/pedidos/pipeline/pdf',
-      { pedido_ids: ids, incluir_resumen: !!incluirResumen },
+      { pedido_ids: ids, incluir_resumen: !!incluirResumen, reimprimir },
       null,
       { responseType: 'blob' },
     )
     const ahora = new Date()
     const dos = (n) => String(n).padStart(2, '0')
     const marca = `${ahora.getFullYear()}${dos(ahora.getMonth() + 1)}${dos(ahora.getDate())}_${dos(ahora.getHours())}${dos(ahora.getMinutes())}`
-    const nombre = `${incluirResumen ? 'pedidos_confirmados_resumen' : 'pedidos_confirmados'}_${marca}.pdf`
+    const base = reimprimir ? 'pedidos_preparados' : 'pedidos_confirmados'
+    const nombre = `${incluirResumen ? `${base}_resumen` : base}_${marca}.pdf`
     _descargarPdf(blob, nombre)
+    const incluidos = Number(blob.cabeceras?.get('X-Pedidos-Incluidos') || ids.length)
+    const omitidos = Number(blob.cabeceras?.get('X-Pedidos-Omitidos') || 0)
     await cargar(true)
     if (showDetalle.value && detalle.value?.id) {
       await abrirDetalle({ id: detalle.value.id }, true)
     }
     toast.success(
-      `${incluirResumen ? 'PDF con resumen generado' : 'PDF generado'} · ${ids.length} pedido(s) pasaron a Preparado`
+      `${incluirResumen ? 'PDF con resumen generado' : 'PDF generado'} · ${incluidos} pedido(s) ${reimprimir ? 'impresos de nuevo' : 'pasaron a Preparado'}`
     )
+    if (omitidos) toast.info(`${omitidos} pedido(s) cambiaron mientras tanto y no están en el PDF`)
   } catch (e) {
-    toast.error(_errorPdf(e))
+    // El pedido puede haber quedado preparado aunque el archivo no haya llegado.
+    toast.error(`${_errorPdf(e)}. Si los pedidos ya figuran en Preparado, volvé a imprimirlos desde ahí.`)
+    cargar(true, true)
   } finally {
     generandoPdf.value = false
     pdfColumna.value = null
@@ -844,10 +870,14 @@ onMounted(() => {
   mqAngosto.addEventListener('change', onMqAngosto)
   cargarZonas()
   cargar()
+  refresco = setInterval(refrescarSolo, 60000)
+  document.addEventListener('visibilitychange', refrescarSolo)
 })
 
 onUnmounted(() => {
   clearTimeout(searchTimer)
+  clearInterval(refresco)
+  document.removeEventListener('visibilitychange', refrescarSolo)
   document.removeEventListener('click', cerrarMenu)
   window.removeEventListener('popstate', onPopStatePipeline)
   pilaOverlays.length = 0
@@ -1058,6 +1088,17 @@ onUnmounted(() => {
             >
               <i class="fa-solid text-xs" :class="generandoPdf && pdfColumna === col.estado ? 'fa-circle-notch animate-spin' : 'fa-ellipsis-vertical'"></i>
             </button>
+            <button
+              v-else-if="col.estado === 'PREPARADO' && col.pedidos.length"
+              type="button"
+              class="-mr-1 w-7 h-7 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors disabled:opacity-40 outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+              :disabled="ejecutando || ejecutandoLote || generandoPdf"
+              aria-label="Opciones de pedidos preparados"
+              title="Volver a imprimir los pedidos preparados"
+              @click="toggleMenuColumna($event, col.estado)"
+            >
+              <i class="fa-solid text-xs" :class="generandoPdf && pdfColumna === col.estado ? 'fa-circle-notch animate-spin' : 'fa-ellipsis-vertical'"></i>
+            </button>
           </header>
 
           <!-- Menú de acciones de la columna (Nuevos / Confirmado) -->
@@ -1111,10 +1152,27 @@ onUnmounted(() => {
                 <i class="fa-solid fa-file-pdf w-3.5 text-center text-rose-600 dark:text-rose-400"></i> PDF pedidos + resumen
               </button>
             </template>
+            <template v-else-if="col.estado === 'PREPARADO'">
+              <button
+                v-for="conResumen in [false, true]"
+                :key="String(conResumen)"
+                type="button"
+                class="w-full flex items-center gap-2 px-3 py-2 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-40"
+                :disabled="ejecutando || ejecutandoLote || generandoPdf"
+                @click="generarPdfConfirmados(col, conResumen, true)"
+              >
+                <i class="fa-solid fa-print w-3.5 text-center text-rose-600 dark:text-rose-400"></i>
+                Volver a imprimir{{ conResumen ? ' + resumen' : '' }}
+              </button>
+            </template>
           </div>
 
           <p v-if="col.total > 0" class="px-1 -mt-1 mb-2 text-[10px] font-mono-data text-slate-400">
             {{ fc(col.total) }}
+          </p>
+
+          <p v-if="col.cantidad > col.pedidos.length" class="px-1 mb-2 text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+            Se ven los últimos {{ col.pedidos.length }}. Usá el buscador para encontrar otro.
           </p>
 
           <!-- Cards -->
@@ -1407,6 +1465,16 @@ onUnmounted(() => {
                   <i class="fa-solid" :class="m.icon"></i>{{ m.label }}
                 </button>
               </div>
+              <button
+                v-if="['CONFIRMADO', 'PREPARADO', 'EN_RUTA'].includes(detalle.estado)"
+                type="button"
+                class="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-50"
+                :disabled="ejecutando || generandoPdf"
+                @click="generarPdfConfirmados({ estado: detalle.estado, pedidos: [detalle] }, false, detalle.estado !== 'CONFIRMADO')"
+              >
+                <i class="fa-solid" :class="generandoPdf ? 'fa-circle-notch animate-spin' : 'fa-print'"></i>
+                {{ detalle.estado === 'CONFIRMADO' ? 'Imprimir y pasar a Preparado' : 'Volver a imprimir el remito' }}
+              </button>
               <button
                 v-if="detalle.estado === 'BORRADOR' || detalle.estado === 'CONFIRMADO'"
                 type="button"

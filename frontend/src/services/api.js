@@ -117,6 +117,7 @@ async function request(method, path, body = null, params = null, fetchOptions = 
       throw error
     }
     touchSync()
+    blob.cabeceras = response.headers
     return blob
   }
 

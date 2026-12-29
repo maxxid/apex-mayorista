@@ -24,13 +24,13 @@ def test_pipeline_confirmado_tiene_menu_pdf_y_pasa_a_preparado():
     assert "PDF pedidos" in t
     assert "PDF pedidos + resumen" in t
     assert "fa-file-pdf" in t
-    assert "async function generarPdfConfirmados(col, incluirResumen = false)" in t
+    assert "async function generarPdfConfirmados(col, incluirResumen = false, reimprimir = false)" in t
     assert "'/api/pedidos/pipeline/pdf'" in t
     assert "incluir_resumen: !!incluirResumen" in t
     assert "responseType: 'blob'" in t
     assert "window.URL.createObjectURL(blob)" in t
     assert "link.download = nombre" in t
-    assert "pedidos_confirmados_resumen" in t
+    assert "'pedidos_confirmados'" in t and "_resumen" in t
     assert "pasaron a Preparado" in t
     assert "const generandoPdf = ref(false)" in t
     # Se mantiene el menú de Nuevos y su contrato.

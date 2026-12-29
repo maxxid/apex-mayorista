@@ -76,7 +76,7 @@ Lo que queda solo pedido entra al Pipeline como Confirmado y sigue el camino nor
 
 1. Resolver la columna *Nuevos*: confirmar, corregir o descartar. "Confirmar solo stock disponible" ayuda cuando son muchos.
 2. En *Confirmados*, generar **PDF pedidos + resumen**. El resumen dice qué juntar en el depósito.
-3. Verificar que el PDF se descargó: al generarlo, los pedidos pasan solos a *Preparado*.
+3. Verificar que el PDF se descargó: al generarlo, los pedidos pasan solos a *Preparado*. Si falló o se perdió un papel, usar **Volver a imprimir** desde la columna *Preparado* o desde el detalle del pedido.
 
 **No saltear el PDF.** Un pedido Preparado aparece en Repartos cualquier día. Uno Confirmado aparece solo si la fecha del reparto cae en el día de visita del cliente, así que al entregar al día siguiente quedaría afuera.
 

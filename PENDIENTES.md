@@ -111,6 +111,18 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Flujo 6 — revisar e imprimir (29/12/2026)
+
+- **Volver a imprimir:** desde Preparado (todos, con o sin resumen) o desde el detalle de un pedido preparado o en ruta. No cambia el estado (`reimprimir` en `/api/pedidos/pipeline/pdf`). Antes, si fallaba la descarga, el remito no se podía volver a sacar.
+- **Hora argentina en los PDF:** el servidor trabaja en UTC; salían con 3 horas de más y, después de las 21, con la fecha de mañana.
+- **PDF legible:** los nombres largos bajan de renglón y el bulto dice cuántas unidades trae (`bulto x12`).
+- **Stock justo:** "Confirmar solo stock disponible" atiende primero al pedido más viejo (antes, al más nuevo).
+- **Pantalla vieja:** mover, anular, confirmar o descartar en lote usan el estado real del pedido. Antes "Descartar todo" podía anular uno recién confirmado por otra persona, y se podía mover uno que ya estaba en ruta.
+- **Mientras se imprime** nadie modifica esos pedidos: el papel coincide con lo cargado.
+- **Tablero:** se actualiza solo cada minuto si nadie lo usa. De entregados, rechazados y anulados manda los últimos 50, con la cantidad y el importe de todos.
+- Pruebas: `tests/test_flujo_revisar_imprimir.py`
+- **Para decidir:** el PDF de Confirmados incluye también pedidos con fecha de entrega futura.
+
 ### Flujo 5 — Autoventa (29/12/2026)
 
 - **Todo o nada:** pedido, venta, stock y cobro se guardan juntos. Antes un corte a mitad dejaba el pedido sin venta ni cobro, y el reintento contestaba "registrado". `crear_venta`, `agregar_item`, `confirmar_venta`, `registrar_ingreso` y `registrar_cobro` aceptan `commit=False`.

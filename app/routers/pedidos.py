@@ -10,7 +10,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.auth.dependencies import get_current_user, require_role
@@ -24,6 +24,8 @@ from app.schemas.common import RespuestaData, RespuestaLista
 from app.services import auditoria_service, autoventa_service, documentos_pdf, pedido_service
 
 router = APIRouter(prefix="/api/pedidos", tags=["Pedidos"])
+
+MAX_CERRADOS_PIPELINE = 50
 
 ROLES_PEDIDO = ("admin", "encargado", "preventista", "administrativo")
 
@@ -147,6 +149,8 @@ class LotePipelineRequest(BaseModel):
 class PipelinePdfRequest(BaseModel):
     pedido_ids: List[int] = []
     incluir_resumen: bool = False
+    # Vuelve a imprimir pedidos ya preparados, sin cambiarles el estado.
+    reimprimir: bool = False
 
 
 class RemitoImpresoRequest(BaseModel):
@@ -476,11 +480,7 @@ def pipeline(
     """
     filtro = (filtro or "all").strip().lower()
     termino = (search or "").strip()
-    query = db.query(Pedido).options(
-        joinedload(Pedido.cliente).joinedload(Cliente.zona),
-        joinedload(Pedido.preventista),
-        selectinload(Pedido.items),
-    )
+    query = db.query(Pedido)
     if _es_preventista(user):
         query = query.filter(Pedido.preventista_id == user.id)
     elif filtro == "mine":
@@ -499,7 +499,25 @@ def pipeline(
             Pedido.observaciones.ilike(like),
         ))
 
-    pedidos = query.order_by(Pedido.fecha_pedido.desc(), Pedido.id.desc()).all()
+    con_datos = query.options(
+        joinedload(Pedido.cliente).joinedload(Cliente.zona),
+        joinedload(Pedido.preventista),
+        selectinload(Pedido.items),
+    ).order_by(Pedido.fecha_pedido.desc(), Pedido.id.desc())
+    pedidos = con_datos.filter(Pedido.estado.in_(pedido_service.ESTADOS_ABIERTOS)).all()
+    # Los terminados se acumulan para siempre: van los últimos de cada estado,
+    # con la cantidad y el importe de todos.
+    cerrados = {}
+    if filtro not in ("atrasados", "colgados"):
+        cerrados = {
+            estado: (cantidad, round(float(total or 0), 2))
+            for estado, cantidad, total in query.filter(
+                Pedido.estado.notin_(pedido_service.ESTADOS_ABIERTOS)
+            ).with_entities(Pedido.estado, func.count(Pedido.id), func.sum(Pedido.total))
+            .group_by(Pedido.estado).all()
+        }
+        for estado in cerrados:
+            pedidos += con_datos.filter(Pedido.estado == estado).limit(MAX_CERRADOS_PIPELINE).all()
     hoy_ar = _hoy_ar()
     cards = [_pipeline_card(p, hoy_ar) for p in pedidos]
 
@@ -524,32 +542,35 @@ def pipeline(
             lista.sort(key=lambda c: (
                 0, c["fecha_entrega_dia"] or "9999-12-31"
             ) if c["fecha_entrega_dia"] else (1, ""))
-        total = round(sum(float(c["total"] or 0) for c in lista), 2)
+        cantidad, total = cerrados.get(
+            estado, (len(lista), round(sum(float(c["total"] or 0) for c in lista), 2))
+        )
         columnas.append({
             "estado": estado,
             "label": label,
             "pedidos": lista,
-            "cantidad": len(lista),
+            "cantidad": cantidad,
             "total": total,
         })
 
     abiertos = [c for c in cards if c["abierto"]]
     en_ruta = [c for c in cards if c["estado"] == "EN_RUTA"]
-    entregados = [c for c in cards if c["estado"] == "ENTREGADO"]
+    entregados, monto_entregado = cerrados.get("ENTREGADO", (0, 0))
+    total_pedidos = sum(c["cantidad"] for c in columnas)
     resumen = {
-        "total": len(cards),
+        "total": total_pedidos,
         "abiertos": len(abiertos),
         "monto_abierto": round(sum(float(c["total"] or 0) for c in abiertos), 2),
         "atrasados": len([c for c in abiertos if c["vencido"]]),
         "en_ruta": len(en_ruta),
         "monto_en_ruta": round(sum(float(c["total"] or 0) for c in en_ruta), 2),
-        "entregados": len(entregados),
-        "monto_entregado": round(sum(float(c["total"] or 0) for c in entregados), 2),
-        "anulados": len([c for c in cards if c["estado"] == "ANULADO"]),
+        "entregados": entregados,
+        "monto_entregado": monto_entregado,
+        "anulados": cerrados.get("ANULADO", (0, 0))[0],
     }
     return RespuestaData(
         data={"columnas": columnas, "resumen": resumen, "filtro": filtro},
-        message=f"{len(cards)} pedido(s)",
+        message=f"{total_pedidos} pedido(s)",
     )
 
 
@@ -657,14 +678,25 @@ def pipeline_pdf(
     Al generarlo, esos pedidos pasan automáticamente de CONFIRMADO a PREPARADO
     y quedan marcados con el remito impreso. Con ``incluir_resumen`` el PDF
     arranca con una página de resumen (listado + totales + productos a preparar).
+    Con ``reimprimir`` toma los que ya están preparados o en ruta y no los mueve.
     """
+    estados = ("PREPARADO", "EN_RUTA") if data.reimprimir else ("CONFIRMADO",)
+    sin_pedidos = (
+        "No hay pedidos preparados para volver a imprimir"
+        if data.reimprimir else "No hay pedidos confirmados para generar el PDF"
+    )
     ids: List[int] = []
     for pid in data.pedido_ids or []:
         if pid not in ids:
             ids.append(pid)
     if not ids:
-        raise HTTPException(status_code=400, detail="No hay pedidos confirmados para generar el PDF")
+        raise HTTPException(status_code=400, detail=sin_pedidos)
 
+    if not data.reimprimir:
+        # Nadie los modifica mientras se imprimen: el papel sale igual al pedido.
+        db.query(Pedido).filter(Pedido.id.in_(ids)).update(
+            {"updated_at": datetime.now(timezone.utc)}, synchronize_session=False
+        )
     pedidos_bd = (
         db.query(Pedido)
         .options(
@@ -673,6 +705,7 @@ def pipeline_pdf(
             selectinload(Pedido.items).joinedload(PedidoItem.producto),
         )
         .filter(Pedido.id.in_(ids))
+        .populate_existing()
         .all()
     )
     por_id = {p.id: p for p in pedidos_bd}
@@ -684,12 +717,12 @@ def pipeline_pdf(
             omitidos += 1
             continue
         _autorizar_pedido(user, pedido)
-        if pedido.estado != "CONFIRMADO":
+        if pedido.estado not in estados:
             omitidos += 1
             continue
         pedidos.append(pedido)
     if not pedidos:
-        raise HTTPException(status_code=400, detail="No hay pedidos confirmados para generar el PDF")
+        raise HTTPException(status_code=400, detail=sin_pedidos)
 
     try:
         pdf = documentos_pdf.pedidos_confirmados_pdf(
@@ -702,10 +735,18 @@ def pipeline_pdf(
 
     # El PDF se generó bien: pasan a Preparado con el remito marcado impreso.
     for pedido in pedidos:
-        pedido.estado = "PREPARADO"
+        if not data.reimprimir:
+            pedido.estado = "PREPARADO"
         pedido.remito_impreso = True
     db.commit()
     for pedido in pedidos:
+        if data.reimprimir:
+            auditoria_service.registrar(db, user.id, "pedido_remito_impreso", None, pedido.numero, {
+                "pedido_id": pedido.id,
+                "impreso": True,
+                "reimpresion": True,
+            })
+            continue
         auditoria_service.registrar(db, user.id, "pedido_estado_pipeline", None, pedido.numero, {
             "pedido_id": pedido.id,
             "desde": "CONFIRMADO",

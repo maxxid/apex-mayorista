@@ -6,7 +6,9 @@ solo cuando se pide (mismo criterio que `analisis_precios_pdf`).
 
 import textwrap
 from io import BytesIO
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from xml.sax.saxutils import escape
 
 try:
     from reportlab.lib.pagesizes import A4
@@ -32,6 +34,23 @@ def _asegurar_reportlab():
         )
 
 
+def _ahora() -> datetime:
+    """Hora argentina: el servidor trabaja en UTC."""
+    return datetime.now(timezone.utc) - timedelta(hours=3)
+
+
+def _celda(texto) -> "Paragraph":
+    """Texto largo de una tabla: baja de renglón en vez de pisar la columna de al lado."""
+    return Paragraph(escape(str(texto or "—")), _estilos()["celda"])
+
+
+def _unidad_label(item) -> str:
+    if (item.unidad_pedido or "unidad") != "bulto":
+        return "u."
+    unidades = int(getattr(getattr(item, "producto", None), "unidades_por_bulto", 1) or 1)
+    return f"bulto x{unidades}" if unidades > 1 else "bulto"
+
+
 def _money(valor) -> str:
     return "${:,.2f}".format(float(valor or 0)).replace(",", "X").replace(".", ",").replace("X", ".")
 
@@ -41,11 +60,13 @@ def _cantidad(valor) -> str:
     return f"{numero:g}"
 
 
+@lru_cache(maxsize=1)
 def _estilos():
     base = getSampleStyleSheet()
     return {
         "titulo": ParagraphStyle("titulo", parent=base["Title"], fontSize=16, leading=20),
         "normal": base["Normal"],
+        "celda": ParagraphStyle("celda", parent=base["Normal"], fontSize=8.5, leading=10),
         "chico": ParagraphStyle("chico", parent=base["Normal"], fontSize=8, leading=10),
         "subtitulo": ParagraphStyle("subtitulo", parent=base["Heading2"], fontSize=11, leading=14),
     }
@@ -62,7 +83,7 @@ def _items_boleta(pedido):
         cantidad = entregada if hay_entregas else float(item.cantidad or 0)
         filas.append({
             "producto": item.producto.nombre if item.producto else f"Producto {item.producto_id}",
-            "unidad": "bulto" if (item.unidad_pedido or "unidad") == "bulto" else "u.",
+            "unidad": _unidad_label(item),
             "cantidad": cantidad,
             "precio": float(item.precio_unitario or 0),
             "subtotal": round(cantidad * float(item.precio_unitario or 0), 2),
@@ -81,9 +102,9 @@ def _story_documento(titulo_doc, linea_numero, entidad, filas, total, firma=True
 
     cliente = getattr(entidad, "cliente", None)
     datos = [
-        ["Cliente", (cliente.nombre if cliente else "—")],
+        ["Cliente", _celda(cliente.nombre if cliente else None)],
         ["Documento", (cliente.numero_documento if cliente else "—") or "—"],
-        ["Dirección", (cliente.direccion if cliente else "—") or "—"],
+        ["Dirección", _celda(cliente.direccion if cliente else None)],
         ["Teléfono", (cliente.telefono if cliente else "—") or "—"],
     ]
     if extra:
@@ -102,7 +123,7 @@ def _story_documento(titulo_doc, linea_numero, entidad, filas, total, firma=True
     for f in filas:
         nombre = f["producto"] + (" (bonificación)" if f.get("bonificacion") else "")
         cuerpo.append([
-            _cantidad(f["cantidad"]), f["unidad"], nombre,
+            _cantidad(f["cantidad"]), f["unidad"], _celda(nombre),
             _money(f["precio"]), _money(f["subtotal"]),
         ])
     tabla = Table(cuerpo, colWidths=[18 * mm, 18 * mm, 89 * mm, 25 * mm, 25 * mm], repeatRows=1)
@@ -157,7 +178,7 @@ def _documento(titulo_doc, numero, entidad, filas, total, firma=True, extra=None
     _asegurar_reportlab()
     elementos = _story_documento(
         titulo_doc,
-        f"N° {numero:06d} · {datetime.now().strftime('%d/%m/%Y %H:%M')}",
+        f"N° {numero:06d} · {_ahora().strftime('%d/%m/%Y %H:%M')}",
         entidad, filas, total, firma=firma, extra=extra, descuento=descuento,
     )
     buffer = BytesIO()
@@ -227,7 +248,7 @@ def _story_pedido_entrega(pedido):
         extra.append(["Observaciones", textwrap.fill(pedido.observaciones.strip(), 85)])
     linea = (
         f"Pedido {pedido.numero or '—'} · "
-        f"{datetime.now().strftime('%d/%m/%Y %H:%M')}"
+        f"{_ahora().strftime('%d/%m/%Y %H:%M')}"
     )
     return _story_documento(
         "REMITO / BOLETA DE ENTREGA", linea, pedido, filas, total,
@@ -243,7 +264,7 @@ def _story_resumen_pedidos(pedidos):
         Paragraph("RESUMEN DE PEDIDOS CONFIRMADOS", estilos["titulo"]),
         Paragraph(
             f"{len(pedidos)} pedido(s) · Total {_money(total_general)} · "
-            f"{datetime.now().strftime('%d/%m/%Y %H:%M')}",
+            f"{_ahora().strftime('%d/%m/%Y %H:%M')}",
             estilos["normal"],
         ),
         Spacer(1, 4 * mm),
@@ -255,8 +276,8 @@ def _story_resumen_pedidos(pedidos):
         zona = getattr(getattr(cliente, "zona", None), "nombre", None) or "—"
         cuerpo.append([
             pedido.numero or "—",
-            (cliente.nombre if cliente else "—") or "—",
-            zona,
+            _celda(cliente.nombre if cliente else None),
+            _celda(zona),
             _pago_label(getattr(pedido, "condicion_pago", None)),
             str(len(pedido.items or [])),
             _money(getattr(pedido, "total", 0)),
@@ -282,16 +303,15 @@ def _story_resumen_pedidos(pedidos):
             nombre = producto.nombre if producto else f"Producto {item.producto_id}"
             if item.es_bonificacion:
                 nombre += " (bonificación)"
-            unidad = "bulto" if (item.unidad_pedido or "unidad") == "bulto" else "u."
-            clave = (nombre, unidad)
+            clave = (nombre, item.producto_id, _unidad_label(item))
             totales[clave] = totales.get(clave, 0.0) + float(item.cantidad or 0)
     if totales:
         elementos.append(Spacer(1, 6 * mm))
         elementos.append(Paragraph("Productos a preparar", estilos["subtitulo"]))
         elementos.append(Spacer(1, 2 * mm))
         cuerpo_prod = [["Producto", "Cantidad", "Unidad"]]
-        for (nombre, unidad) in sorted(totales, key=lambda k: k[0].casefold()):
-            cuerpo_prod.append([nombre, _cantidad(totales[(nombre, unidad)]), unidad])
+        for clave in sorted(totales, key=lambda k: (k[0].casefold(), k[1], k[2])):
+            cuerpo_prod.append([_celda(clave[0]), _cantidad(totales[clave]), clave[2]])
         tabla_prod = Table(cuerpo_prod, colWidths=[112 * mm, 28 * mm, 30 * mm], repeatRows=1)
         tabla_prod.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EEEEEE")),
@@ -364,8 +384,8 @@ def consolidado_carga_pdf(reparto, filas) -> bytes:
         for f in filas:
             bultos = f"{f.get('cantidad_bultos', 0)} b + {f.get('unidades_sueltas', 0)} u"
             cuerpo.append([
-                f.get("producto_nombre") or "—",
-                f.get("rubro") or "—",
+                _celda(f.get("producto_nombre")),
+                _celda(f.get("rubro")),
                 _cantidad(f.get("cantidad_unidades")),
                 bultos,
                 _cantidad(f.get("stock_actual")),

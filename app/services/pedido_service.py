@@ -535,7 +535,9 @@ def _validar_sin_reparto_activo(db: Session, pedido: Pedido, accion: str) -> Non
 
 
 def anular(db: Session, pedido: Pedido, motivo: Optional[str] = None) -> Pedido:
+    _tomar_pedido(db, pedido)
     if pedido.estado == "ANULADO":
+        db.commit()
         return pedido
     _validar_sin_reparto_activo(db, pedido, "anularlo")
     validar_transicion(pedido.estado, "ANULADO")
@@ -584,10 +586,13 @@ def mover_en_pipeline(
     - El resto se gestiona desde Repartos/Hoja de Ruta.
     """
     nuevo = (nuevo or "").strip().upper()
-    actual = pedido.estado
     if not nuevo:
         raise ValueError("Indicá el estado destino")
+    # La pantalla puede estar vieja: se decide con el estado real.
+    _tomar_pedido(db, pedido)
+    actual = pedido.estado
     if nuevo == actual:
+        db.commit()
         return pedido, []
     if nuevo not in TRANSICIONES_PIPELINE.get(actual, set()):
         raise ValueError(mensaje_transicion_pipeline(actual, nuevo))
@@ -633,8 +638,11 @@ def aplicar_lote_pipeline(
         "con_warnings": [],
         "cambios": [],
     }
-    for pedido in pedidos:
+    # El que entró primero tiene prioridad cuando el stock no alcanza para todos.
+    for pedido in sorted(pedidos, key=lambda p: (p.fecha_pedido or datetime.min, p.id)):
+        _tomar_pedido(db, pedido)
         if pedido.estado != "BORRADOR":
+            db.commit()
             resumen["omitidos"].append({
                 "pedido_id": pedido.id,
                 "numero": pedido.numero,
