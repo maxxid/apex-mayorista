@@ -111,6 +111,18 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Flujo 8 — entregar y cobrar (29/12/2026)
+
+- **Todo o nada:** venta, stock, cobro, deuda y devoluciones se guardan juntos. Dos toques o un reintento por mala señal no duplican la entrega; si se perdió la respuesta, la pantalla se da cuenta y avisa.
+- **Pago anticipado:** `Pedido.anticipo` y `POST /api/pedidos/{id}/pago` (botón *Registrar pago* en el detalle de Pipeline; admin y encargado). Entra a la caja central y se descuenta de lo que cobra el repartidor. Sirve también para una seña. Un pedido Anticipado sin pago registrado se cobra en la puerta o queda como deuda.
+- Si el pedido se rechaza o anula, lo pagado queda a favor en la cuenta del cliente (saldo negativo).
+- **Hoja de Ruta:** muestra lo de hoy (día argentino) y lo que sigue en la calle o cargado de otros días. Permite cobrar con dos medios y recibir un pago de un cliente de cuenta corriente.
+- El repartidor entra directo a su Hoja de Ruta.
+- La foto se achica antes de subirla; no se guarda una firma en blanco.
+- Pruebas: `tests/test_flujo_entregas.py`
+- **Falta:** entregar sin señal (M6). Hoy lo cargado queda en pantalla para reintentar.
+- **Versión de prueba local:** `data/prueba/abrir.bat` (no está en git), puerto 8090.
+
 ### Remitos en media hoja (29/12/2026)
 
 - Remitos y resumen salen en A4 apaisada con **dos A5 por hoja** y línea para cortar al medio. Si un pedido no entra, sigue en otra media hoja ("hoja 1 de 2"). El total y la firma van siempre juntos.

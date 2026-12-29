@@ -49,7 +49,7 @@ Un usuario por persona, sin compartir: así se sabe quién vendió, quién entre
 
 1. Elegir el cliente y mirar cuánto debe.
 2. Cargar los productos por unidad o por bulto.
-3. Elegir la condición: contra entrega, cuenta corriente o anticipado.
+3. Elegir la condición: contra entrega, cuenta corriente o anticipado. Si paga antes, el encargado lo anota en *Pipeline → pedido → Registrar pago*.
 4. Repasar el total con el cliente y **confirmar**. Se le puede mandar por WhatsApp.
 5. Si no compró, registrar la visita con el motivo (ausente, cerrado, sin plata, precio alto).
 
@@ -116,10 +116,11 @@ El sistema aprende el recorrido de la zona del orden en que se confirman las ent
 |---|---|
 | Recibió todo y pagó | *Confirmar entrega* |
 | Recibió una parte | Ajustar cantidades, *Confirmar entrega*. El resto queda reprogramado |
-| Es cuenta corriente | *Confirmar entrega*. No se cobra y suma a su saldo |
+| Es cuenta corriente | *Confirmar entrega*. Suma a su saldo. Si paga algo en el momento, anotarlo en *Cobrado* |
+| Paga con dos medios | *Paga con dos medios* y repartir el monto |
 | No quiso el pedido | *Rechazado* |
 | Estaba cerrado o ausente | *Reprogramar*. No se vende ni se cobra nada y el pedido queda para otro reparto |
-| Ya había pagado (anticipado) | *Confirmar entrega*. La app no pide cobro |
+| Ya había pagado o dejó una seña | La app lo descuenta y muestra solo lo que falta cobrar. Si dice que no hay pago registrado, cobrar o consultar a la oficina |
 | No pagó, o pagó menos | Consultar al supervisor si se deja la mercadería. Si autoriza, poner lo que pagó de verdad (o 0): la diferencia queda como deuda en su cuenta |
 
 **Al volver:** ninguna parada pendiente. Entregar la mercadería que volvió, el efectivo, los cheques y los comprobantes. **No tocar "Cerrar reparto y rendir"**: conviene que lo haga quien cuenta la plata.
@@ -166,7 +167,7 @@ El sistema aprende el recorrido de la zona del orden en que se confirman las ent
 ## A tener en cuenta
 
 - Dejar mercadería sin cobrar suma deuda aunque el cliente supere su límite de crédito: la app no lo impide. Por eso lo decide el supervisor.
-- Hoja de Ruta muestra solo los repartos de hoy, y después de las 21 h ya cuenta como el día siguiente. Terminar antes de esa hora.
+- Un pedido anticipado sin el pago registrado aparece para cobrar en la puerta.
 - Al rendir no se puede cargar una diferencia entre lo contado y lo esperado.
 
 ## A definir con la distribuidora

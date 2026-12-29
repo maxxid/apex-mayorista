@@ -68,6 +68,9 @@ def _rp_to_dict(rp: RepartoPedido, origen_recorrido: Optional[str] = None) -> di
         "lng": cliente.lng if cliente else None,
         "total": pedido.total if pedido else 0,
         "condicion_pago": pedido.condicion_pago if pedido else None,
+        "anticipo": round(float(pedido.anticipo or 0), 2) if pedido else 0,
+        # De lo que falta entregar, lo que todavía no pagó.
+        "a_cobrar": entrega_service.por_cobrar(pedido) if pedido else 0,
         "observaciones": rp.observaciones,
         "nota_pedido": pedido.observaciones if pedido else None,
         "cobrado": rp.cobrado or 0,

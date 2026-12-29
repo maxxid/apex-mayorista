@@ -52,6 +52,10 @@ class Pedido(Base):
     # Se marca desde Pipeline / Comprobantes cuando se genera o imprime el remito.
     remito_impreso = Column(Boolean, nullable=False, default=False)
 
+    # Plata ya cobrada en caja a cuenta de este pedido y todavía sin usar: se
+    # descuenta de lo que cobra el repartidor al entregar.
+    anticipo = Column(Float, nullable=False, default=0.0, server_default="0")
+
     lat_captura = Column(Float, nullable=True)
     lng_captura = Column(Float, nullable=True)
 

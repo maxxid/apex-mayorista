@@ -139,6 +139,7 @@ def ajustar_stock_por_lote(
     referencia_tipo: str = "ajuste_manual",
     referencia_id: Optional[int] = None,
     notas: Optional[str] = None,
+    commit: bool = True,
 ) -> Tuple[MovimientoStock, List[Tuple[int, float]]]:
     """Ajusta stock usando el sistema de lotes (FEFO para salidas).
 
@@ -157,7 +158,7 @@ def ajustar_stock_por_lote(
 
     if cantidad_delta > 0:
         consumos = lote_service.ajustar_lote(
-            db, producto_id, cantidad_delta, notas=notas
+            db, producto_id, cantidad_delta, notas=notas, commit=commit
         )
         cantidad_real = cantidad_delta
     else:
@@ -182,7 +183,7 @@ def ajustar_stock_por_lote(
         notas=notas,
     )
     db.add(movimiento)
-    db.commit()
+    db.commit() if commit else db.flush()
     db.refresh(movimiento)
     return movimiento, consumos
 

@@ -107,7 +107,9 @@ def test_lo_no_pagado_queda_como_deuda_y_no_como_plata_en_caja(db, caso, cobrado
 
 
 def test_anticipado_no_cobra_de_nuevo_ni_deja_deuda(db, caso):
-    cliente, _, _, reparto, rp = caso("ANTICIPADO")
+    cliente, _, pedido, reparto, rp = caso("ANTICIPADO")
+    pedido.anticipo = 500  # pago registrado en caja (POST /api/pedidos/{id}/pago)
+    db.commit()
     entrega_service.entregar(db, rp, "ENTREGADO", cobros=[])
     db.refresh(cliente)
     assert _caja(db, reparto) == 0 and cliente.saldo_cta_corriente == 0

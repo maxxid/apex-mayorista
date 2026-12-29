@@ -593,6 +593,9 @@ def _migrate_new_columns():
                 "ALTER TABLE pedidos ADD COLUMN remito_impreso BOOLEAN NOT NULL DEFAULT 0"
             ))
             conn.commit()
+        if "anticipo" not in existentes_ped:
+            conn.execute(sa.text("ALTER TABLE pedidos ADD COLUMN anticipo FLOAT NOT NULL DEFAULT 0"))
+            conn.commit()
         existentes_cli_idem = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(clientes)"))]
         if "idempotency_key" not in existentes_cli_idem:
             conn.execute(sa.text("ALTER TABLE clientes ADD COLUMN idempotency_key VARCHAR(64)"))

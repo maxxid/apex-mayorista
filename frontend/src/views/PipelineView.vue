@@ -5,6 +5,7 @@ import api from '@/services/api'
 import { useToastStore } from '@/stores/toasts'
 import { formatCurrency as fc, formatDateShort as fd } from '@/composables/useUtils'
 import { useScrollLock } from '@/composables/useScrollLock'
+import { useAuthStore } from '@/stores/auth'
 
 const toast = useToastStore()
 const router = useRouter()
@@ -793,6 +794,33 @@ async function abrirDetalle(pedido, silencioso = false) {
   }
 }
 
+// ── Pago antes de la entrega ─────────────────────────────────────────────
+const authStore = useAuthStore()
+const pago = ref(null)
+const guardandoPago = ref(false)
+const puedeRegistrarPago = computed(() =>
+  ['admin', 'encargado'].includes(authStore.currentUser?.rol)
+  && ['CONFIRMADO', 'PREPARADO', 'EN_RUTA', 'REPROGRAMADO'].includes(detalle.value?.estado)
+  && Number(detalle.value?.a_cobrar) > 0
+)
+watch(() => detalle.value?.id, () => { pago.value = null })
+
+async function registrarPago() {
+  if (guardandoPago.value) return
+  guardandoPago.value = true
+  const id = detalle.value.id
+  try {
+    const resp = await api.post(`/api/pedidos/${id}/pago`, { monto: Number(pago.value.monto), medio_pago: pago.value.medio })
+    if (detalle.value?.id === id) detalle.value = { ...detalle.value, anticipo: resp.anticipo, a_cobrar: resp.a_cobrar }
+    pago.value = null
+    toast.success('Pago registrado en caja')
+  } catch (e) {
+    toast.error(e?.message || 'No se pudo registrar el pago')
+  } finally {
+    guardandoPago.value = false
+  }
+}
+
 function cerrarDetalle() {
   showDetalle.value = false
   detalle.value = null
@@ -1386,6 +1414,37 @@ onUnmounted(() => {
                   <p class="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">Pago</p>
                   <p class="mt-0.5 font-semibold text-slate-700 dark:text-slate-200">{{ pagosLabel(detalle.condicion_pago) }}</p>
                 </div>
+              </div>
+
+              <div v-if="Number(detalle.anticipo) > 0 || puedeRegistrarPago" class="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2 text-xs">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-slate-600 dark:text-slate-300">
+                    <strong v-if="Number(detalle.anticipo) > 0" class="block text-emerald-700 dark:text-emerald-300">Ya pagó {{ fc(detalle.anticipo) }}</strong>
+                    {{ Number(detalle.a_cobrar) > 0 ? `Falta cobrar ${fc(detalle.a_cobrar)}` : 'No hay nada que cobrar al entregar' }}
+                  </span>
+                  <button v-if="puedeRegistrarPago && !pago" type="button" class="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200" @click="pago = { monto: detalle.a_cobrar, medio: 'transferencia' }">
+                    Registrar pago
+                  </button>
+                </div>
+                <form v-if="pago" class="space-y-2" @submit.prevent="registrarPago">
+                  <div class="grid grid-cols-2 gap-2">
+                    <label class="text-slate-500 dark:text-slate-400">Monto
+                      <input v-model.number="pago.monto" type="number" inputmode="decimal" min="0.01" step="0.01" required class="mt-1 w-full h-10 px-2 text-sm text-right rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100" />
+                    </label>
+                    <label class="text-slate-500 dark:text-slate-400">Medio
+                      <select v-model="pago.medio" class="mt-1 w-full h-10 px-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100">
+                        <option value="transferencia">Transferencia</option>
+                        <option value="efectivo">Efectivo</option>
+                        <option value="debito">Débito</option>
+                        <option value="credito">Crédito</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="flex gap-2">
+                    <button type="submit" class="flex-1 py-2.5 rounded-lg bg-emerald-600 text-white font-bold disabled:opacity-50" :disabled="guardandoPago">{{ guardandoPago ? 'Guardando…' : 'Guardar en caja' }}</button>
+                    <button type="button" class="px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300" @click="pago = null">Cancelar</button>
+                  </div>
+                </form>
               </div>
 
               <!-- Estado del remito (se marca al imprimirlo, individual o en lote) -->

@@ -79,6 +79,7 @@ def crear_lote(
     notas: Optional[str] = None,
     compra_id: Optional[int] = None,
     compra_item_id: Optional[int] = None,
+    commit: bool = True,
 ) -> Lote:
     """Crea un lote manualmente (casos edge: mermas, ajustes, productos sin compra)."""
     lote = Lote(
@@ -97,7 +98,7 @@ def crear_lote(
     db.add(lote)
     db.flush()
     _recalcular_stock_producto(db, producto_id)
-    db.commit()
+    db.commit() if commit else db.flush()
     db.refresh(lote)
     return lote
 
@@ -376,6 +377,7 @@ def ajustar_lote(
     producto_id: int,
     cantidad_delta: float,
     notas: Optional[str] = None,
+    commit: bool = True,
 ) -> List[Tuple[int, float]]:
     """Ajusta stock manualmente: positivo=entrada, negativo=salida (FEFO)."""
     if cantidad_delta > 0:
@@ -385,6 +387,7 @@ def ajustar_lote(
             codigo_lote="AJUSTE",
             cantidad=cantidad_delta,
             notas=notas or "Entrada por ajuste manual",
+            commit=commit,
         )
         return [(lote.id, cantidad_delta)]
     elif cantidad_delta < 0:

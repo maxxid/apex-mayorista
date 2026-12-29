@@ -3,6 +3,7 @@
 - Usa los `precio_unitario` congelados del pedido (no recalcula).
 - Descuenta stock vía `venta_service.confirmar_venta` (FEFO por lote).
 - Cobra en la caja de reparto, no en la caja central.
+- Lo pagado por adelantado (`Pedido.anticipo`) se descuenta de lo que se cobra.
 - Entrega parcial deja el pedido en REPROGRAMADO sin duplicar venta.
 - REPROGRAMADO y RECHAZADO no entregan nada: ni venta, ni stock, ni cobro.
 - Lo entregado y no cobrado (contra entrega) queda como deuda del cliente.
@@ -24,7 +25,9 @@ from app.models.producto import Producto
 from app.models.reparto import RepartoPedido
 from app.services import (
     caja_reparto_service,
+    caja_service,
     comprobante_service,
+    pedido_service,
     precio_service,
     stock_service,
     venta_service,
@@ -36,6 +39,9 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 ESTADOS_ENTREGA = ("ENTREGADO", "PARCIAL", "RECHAZADO", "REPROGRAMADO")
 # Diferencia de redondeo que no se considera deuda ni cobro de más.
 TOLERANCIA = 0.02
+MEDIOS_COBRO = set(caja_service.MEDIOS_INGRESO) | {"cheque"}
+# En estos estados el total ya está firme y todavía falta entregar.
+ESTADOS_CON_PAGO_PREVIO = ("CONFIRMADO", "PREPARADO", "EN_RUTA", "REPROGRAMADO")
 
 DESTINO_POR_MOTIVO = {
     "vencido": "MERMA",
@@ -50,8 +56,8 @@ def guardar_data_url(data_url: Optional[str], carpeta: str, prefijo: str) -> Opt
     """Guarda una imagen data:URL en data/<carpeta> y devuelve la ruta."""
     if not data_url:
         return None
-    if not str(data_url).startswith("data:"):
-        return data_url
+    if not str(data_url).startswith("data:image/"):
+        return None
     try:
         header, contenido = data_url.split(",", 1)
         extension = "png" if "png" in header else "jpg"
@@ -130,25 +136,78 @@ def _importes(pedido: Pedido, entregas: dict) -> tuple:
     return descuento, round(bruto - descuento, 2)
 
 
-def _resolver_cobros(pedido: Pedido, cobros, total: float) -> List[tuple]:
-    """Cobros válidos como [(medio, monto)].
+def total_por_entregar(pedido: Pedido) -> float:
+    """Valor de lo que todavía falta entregar, con sus descuentos."""
+    return _importes(pedido, {i.id: _restante(i) for i in pedido.items})[1]
 
-    `None` significa "no informado": se asume que pagó todo en efectivo, salvo
-    que el pedido ya estuviera pagado. Una lista vacía significa que no pagó.
+
+def por_cobrar(pedido: Pedido) -> float:
+    """Lo que falta entregar menos lo que el cliente ya pagó por adelantado."""
+    return round(max(0.0, total_por_entregar(pedido) - float(pedido.anticipo or 0)), 2)
+
+
+def registrar_anticipo(
+    db: Session, pedido: Pedido, monto: float, medio_pago: str, usuario_id: int
+) -> Pedido:
+    """Registra en la caja central un pago del cliente antes de la entrega."""
+    try:
+        pedido_service._tomar_pedido(db, pedido)
+        monto = round(float(monto or 0), 2)
+        medio = (medio_pago or "").strip().lower()
+        if monto <= 0:
+            raise ValueError("El monto debe ser mayor a 0")
+        if medio not in caja_service.MEDIOS_INGRESO:
+            raise ValueError(f"Medio de pago inválido: {medio_pago}")
+        if pedido.estado == "BORRADOR":
+            raise ValueError("Confirmá el pedido antes de registrar el pago")
+        if pedido.estado not in ESTADOS_CON_PAGO_PREVIO:
+            raise ValueError("Este pedido ya no espera un pago")
+        if pedido.cliente_id is None:
+            raise ValueError("El pedido no tiene cliente")
+        falta = por_cobrar(pedido)
+        if monto > falta + TOLERANCIA:
+            raise ValueError(f"El pago supera lo que falta cobrar del pedido (${falta:,.2f})")
+        if not caja_service.caja_abierta(db, pedido.sucursal_id):
+            raise ValueError("La caja central está cerrada: abrila para registrar el pago")
+        caja_service.registrar_ingreso(
+            db, monto=monto,
+            descripcion=f"Pago anticipado pedido {pedido.numero}",
+            usuario_id=usuario_id,
+            referencia_tipo="anticipo_pedido", referencia_id=pedido.id,
+            sucursal_id=pedido.sucursal_id, medio_pago=medio, commit=False,
+        )
+        pedido.anticipo = round(float(pedido.anticipo or 0) + monto, 2)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(pedido)
+    return pedido
+
+
+def _resolver_cobros(pedido: Pedido, cobros, total: float) -> List[tuple]:
+    """Cobros válidos como [(medio, monto)]; `total` es lo que falta cobrar.
+
+    `None` significa "no informado": en contra entrega se asume que pagó todo en
+    efectivo. Una lista vacía significa que no pagó.
     """
-    if pedido.condicion_pago == "CUENTA_CORRIENTE" or total <= 0:
-        return []
     if cobros is None:
-        return [] if pedido.condicion_pago == "ANTICIPADO" else [("efectivo", total)]
+        if pedido.condicion_pago in ("ANTICIPADO", "CUENTA_CORRIENTE") or total <= 0:
+            return []
+        return [("efectivo", total)]
     validos = []
     for cobro in cobros:
         monto = round(float(cobro.get("monto") or 0), 2)
-        if monto > 0:
-            validos.append(((cobro.get("medio_pago") or "efectivo").lower(), monto))
+        if monto <= 0:
+            continue
+        medio = (cobro.get("medio_pago") or "efectivo").strip().lower()
+        if medio not in MEDIOS_COBRO:
+            raise ValueError(f"Medio de pago inválido: {medio}")
+        validos.append((medio, monto))
     cobrado = round(sum(monto for _, monto in validos), 2)
     if cobrado > total + TOLERANCIA:
         raise ValueError(
-            f"Lo cobrado (${cobrado:,.2f}) supera el total de lo entregado (${total:,.2f})"
+            f"Lo cobrado (${cobrado:,.2f}) supera lo que hay que cobrar (${total:,.2f})"
         )
     return validos
 
@@ -184,6 +243,7 @@ def _crear_venta(db: Session, pedido: Pedido, entregas: dict, usuario_id: int, m
         cliente_id=pedido.cliente_id,
         sucursal_id=pedido.sucursal_id,
         notas=f"Pedido {pedido.numero}",
+        commit=False,
     )
     for item in pedido.items:
         cantidad = entregas.get(item.id, 0)
@@ -198,17 +258,50 @@ def _crear_venta(db: Session, pedido: Pedido, entregas: dict, usuario_id: int, m
                 else "oferta" if item.oferta_info else None
             ),
             oferta_info=item.oferta_info,
+            commit=False,
         )
 
     venta = venta_service.confirmar_venta(
         db, venta, medio_pago=medio, usuario_id=usuario_id, descuento=descuento,
         verificar_caja=False, registrar_caja=False, emitir_afip=False,
-        verificar_credito=False,
+        verificar_credito=False, commit=False,
     )
     return venta
 
 
-def entregar(
+def _validar_parada(reparto_pedido: RepartoPedido) -> None:
+    reparto = reparto_pedido.reparto
+    if reparto is None or reparto.estado != "EN_RUTA":
+        raise ValueError("Solo se puede entregar durante un reparto EN_RUTA")
+    if (reparto_pedido.estado_entrega or "PENDIENTE") != "PENDIENTE":
+        raise ValueError("Esta parada ya tiene una entrega registrada")
+
+
+def entregar(db: Session, *args, **kwargs):
+    """Confirma la entrega de una parada. Devuelve (venta, warnings).
+
+    Venta, stock, cobro, deuda y devoluciones se guardan juntos: si algo falla
+    la parada sigue pendiente y se puede volver a confirmar.
+    """
+    try:
+        venta, warnings, pedido = _entregar(db, *args, **kwargs)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    if venta is not None:
+        try:
+            comprobante_service.generar_boleta(db, pedido)
+            comprobante_service.generar_remito(db, pedido)
+        except Exception as e:  # los documentos no deben romper la entrega
+            db.rollback()
+            logger.warning(f"No se pudieron generar los comprobantes del pedido {pedido.numero}: {e}")
+
+    return venta, warnings
+
+
+def _entregar(
     db: Session,
     reparto_pedido: RepartoPedido,
     estado_entrega: str,
@@ -221,16 +314,15 @@ def entregar(
     lng=None,
     usuario_id: Optional[int] = None,
 ):
-    """Confirma la entrega de una parada. Devuelve (venta, warnings)."""
     estado = (estado_entrega or "").upper()
     if estado not in ESTADOS_ENTREGA:
         raise ValueError(f"Estado de entrega inválido: {estado_entrega}")
 
+    _validar_parada(reparto_pedido)
+    # Dos toques seguidos: el segundo espera acá y ve la entrega ya registrada.
+    caja_reparto_service.tomar(db, reparto_pedido.reparto)
+    _validar_parada(reparto_pedido)
     reparto = reparto_pedido.reparto
-    if reparto is None or reparto.estado != "EN_RUTA":
-        raise ValueError("Solo se puede entregar durante un reparto EN_RUTA")
-    if (reparto_pedido.estado_entrega or "PENDIENTE") != "PENDIENTE":
-        raise ValueError("Esta parada ya tiene una entrega registrada")
 
     pedido = reparto_pedido.pedido
     if pedido is None:
@@ -244,19 +336,18 @@ def entregar(
         raise ValueError("Una entrega parcial tiene que tener al menos un ítem entregado")
 
     descuento, total = _importes(pedido, entregas)
-    cobros_validos = _resolver_cobros(pedido, cobros, total)
+    anticipo = min(float(pedido.anticipo or 0), total)
+    cobros_validos = _resolver_cobros(pedido, cobros, round(total - anticipo, 2)) if total > 0 else []
     cobrado = round(sum(monto for _, monto in cobros_validos), 2)
     # Se llevó la mercadería y no pagó todo: la diferencia es deuda. Se registra
     # como venta en cuenta corriente con un pago a cuenta por lo cobrado.
-    deuda = 0.0
-    if pedido.condicion_pago not in ("CUENTA_CORRIENTE", "ANTICIPADO"):
-        deuda = round(total - cobrado, 2)
-        if deuda <= TOLERANCIA:
-            deuda = 0.0
+    deuda = round(total - anticipo - cobrado, 2)
+    if deuda <= TOLERANCIA:
+        deuda = 0.0
     a_cuenta = pedido.condicion_pago == "CUENTA_CORRIENTE" or deuda > 0
 
     warnings = _advertencias_precio(db, pedido, entregas)
-    if deuda > 0:
+    if deuda > 0 and pedido.condicion_pago != "CUENTA_CORRIENTE":
         warnings.append(f"Quedaron ${deuda:,.2f} como deuda en la cuenta corriente del cliente.")
 
     for item in items:
@@ -276,21 +367,25 @@ def entregar(
     reparto_pedido.lng_entrega = lng
     reparto_pedido.entregado_en = datetime.now(timezone.utc)
 
-    if pedido.condicion_pago == "CUENTA_CORRIENTE":
-        reparto_pedido.cobrado = 0.0
-        reparto_pedido.medio_cobro = "CUENTA_CORRIENTE"
-    elif venta is not None:
-        if deuda > 0 and cobrado > 0:
+    if venta is not None:
+        pagado = round(cobrado + anticipo, 2)
+        if a_cuenta and pagado > 0:
             cliente = db.query(Cliente).filter(Cliente.id == pedido.cliente_id).first()
             if cliente is not None:
                 cliente.saldo_cta_corriente = round(
-                    float(cliente.saldo_cta_corriente or 0) - cobrado, 2
+                    float(cliente.saldo_cta_corriente or 0) - pagado, 2
                 )
         for medio, monto in cobros_validos:
-            caja_reparto_service.registrar_cobro(db, reparto, medio, monto)
+            caja_reparto_service.registrar_cobro(db, reparto, medio, monto, commit=False)
         medios = {medio for medio, _ in cobros_validos}
         reparto_pedido.cobrado = cobrado
-        reparto_pedido.medio_cobro = next(iter(medios)) if len(medios) == 1 else ("MIXTO" if medios else ("CUENTA_CORRIENTE" if deuda > 0 else None))
+        if medios:
+            reparto_pedido.medio_cobro = medios.pop() if len(medios) == 1 else "MIXTO"
+        else:
+            reparto_pedido.medio_cobro = (
+                "CUENTA_CORRIENTE" if a_cuenta else "ANTICIPADO" if anticipo > 0 else None
+            )
+        pedido.anticipo = round(float(pedido.anticipo or 0) - anticipo, 2)
 
     if venta is not None:
         pedido.venta_id = venta.id
@@ -308,8 +403,10 @@ def entregar(
     else:
         pedido.estado = "REPROGRAMADO"
 
-    db.commit()
-    db.refresh(reparto_pedido)
+    if pedido.estado in ("ENTREGADO", "RECHAZADO"):
+        a_favor = pedido_service.liberar_anticipo(db, pedido)
+        if a_favor > 0:
+            warnings.append(f"Quedan ${a_favor:,.2f} a favor del cliente en su cuenta corriente.")
 
     for dev in (devoluciones or []):
         registrar_devolucion(
@@ -320,16 +417,10 @@ def entregar(
             destino=dev.get("destino"),
             lote_id=dev.get("lote_id"),
             usuario_id=usuario_id,
+            commit=False,
         )
 
-    if venta is not None:
-        try:
-            comprobante_service.generar_boleta(db, pedido)
-            comprobante_service.generar_remito(db, pedido)
-        except Exception as e:  # los documentos no deben romper la entrega
-            logger.warning(f"No se pudieron generar los comprobantes del pedido {pedido.numero}: {e}")
-
-    return venta, warnings
+    return venta, warnings, pedido
 
 
 def registrar_devolucion(
@@ -342,6 +433,7 @@ def registrar_devolucion(
     lote_id: Optional[int] = None,
     usuario_id: Optional[int] = None,
     cliente_id: Optional[int] = None,
+    commit: bool = True,
 ) -> Devolucion:
     cantidad = float(cantidad or 0)
     if cantidad <= 0:
@@ -368,8 +460,7 @@ def registrar_devolucion(
         usuario_id=usuario_id,
     )
     db.add(devolucion)
-    db.commit()
-    db.refresh(devolucion)
+    db.flush()
 
     if destino == "STOCK":
         stock_service.ajustar_stock_por_lote(
@@ -378,6 +469,10 @@ def registrar_devolucion(
             referencia_tipo="devolucion",
             referencia_id=devolucion.id,
             notas=f"Devolución {motivo} reparto #{reparto_pedido.reparto_id if reparto_pedido else '-'}",
+            commit=False,
         )
+    if commit:
+        db.commit()
+        db.refresh(devolucion)
 
     return devolucion

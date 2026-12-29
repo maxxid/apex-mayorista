@@ -63,6 +63,10 @@ router.beforeEach((to, from) => {
       return '/dashboard'
     }
   }
+  // Al entrar, el repartidor va directo a lo suyo.
+  if (to.path === '/dashboard' && auth.currentUser?.rol === 'repartidor' && (!from.name || from.name === 'login')) {
+    return '/hoja-ruta'
+  }
   // POS desactivado en el MVP mayorista (ver config/features.js).
   if (to.path === '/pos' && !POS_HABILITADO) {
     return '/dashboard'

@@ -21,7 +21,7 @@ from app.models.producto import Producto
 from app.models.usuario import Usuario
 from app.models.visita_cliente import VisitaCliente
 from app.schemas.common import RespuestaData, RespuestaLista
-from app.services import auditoria_service, autoventa_service, documentos_pdf, pedido_service
+from app.services import auditoria_service, autoventa_service, documentos_pdf, entrega_service, pedido_service
 
 router = APIRouter(prefix="/api/pedidos", tags=["Pedidos"])
 
@@ -83,6 +83,8 @@ def _pedido_to_dict(p: Pedido, incluir_items: bool = True) -> dict:
         "observaciones": p.observaciones,
         "venta_id": p.venta_id,
         "remito_impreso": bool(p.remito_impreso),
+        "anticipo": round(float(p.anticipo or 0), 2),
+        "a_cobrar": entrega_service.por_cobrar(p) if incluir_items else None,
         "lat_captura": p.lat_captura,
         "lng_captura": p.lng_captura,
         "items": [_item_to_dict(i) for i in p.items] if incluir_items else [],
@@ -937,6 +939,33 @@ def confirmar(
         data={"pedido": _pedido_to_dict(pedido), "warnings": warnings},
         message=f"Pedido {pedido.numero} confirmado",
     )
+
+
+class PagoPedidoRequest(BaseModel):
+    monto: float = Field(..., gt=0)
+    medio_pago: str = "transferencia"
+
+
+@router.post("/{pedido_id}/pago", response_model=RespuestaData)
+def registrar_pago(
+    pedido_id: int,
+    data: PagoPedidoRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role("admin", "encargado", "cajero")),
+):
+    """Pago del cliente antes de la entrega: entra a la caja central."""
+    pedido = db.query(Pedido).filter(Pedido.id == pedido_id).first()
+    if not pedido:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
+    try:
+        pedido = entrega_service.registrar_anticipo(db, pedido, data.monto, data.medio_pago, user.id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    auditoria_service.registrar(db, user.id, "pedido_pago_anticipado", None, pedido.numero, {
+        "pedido_id": pedido.id,
+        "monto": data.monto, "medio_pago": data.medio_pago,
+    })
+    return RespuestaData(data=_pedido_to_dict(pedido), message="Pago registrado en caja")
 
 
 @router.post("/{pedido_id}/anular", response_model=RespuestaData)

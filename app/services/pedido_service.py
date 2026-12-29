@@ -534,6 +534,18 @@ def _validar_sin_reparto_activo(db: Session, pedido: Pedido, accion: str) -> Non
     )
 
 
+def liberar_anticipo(db: Session, pedido: Pedido) -> float:
+    """Lo pagado por adelantado que el pedido no usó queda a favor del cliente."""
+    sobra = round(float(pedido.anticipo or 0), 2)
+    pedido.anticipo = 0.0
+    if sobra <= 0:
+        return 0.0
+    cliente = db.query(Cliente).filter(Cliente.id == pedido.cliente_id).first()
+    if cliente is not None:
+        cliente.saldo_cta_corriente = round(float(cliente.saldo_cta_corriente or 0) - sobra, 2)
+    return sobra
+
+
 def anular(db: Session, pedido: Pedido, motivo: Optional[str] = None) -> Pedido:
     _tomar_pedido(db, pedido)
     if pedido.estado == "ANULADO":
@@ -542,6 +554,7 @@ def anular(db: Session, pedido: Pedido, motivo: Optional[str] = None) -> Pedido:
     _validar_sin_reparto_activo(db, pedido, "anularlo")
     validar_transicion(pedido.estado, "ANULADO")
     pedido.estado = "ANULADO"
+    liberar_anticipo(db, pedido)
     if motivo:
         previo = (pedido.observaciones or "").strip()
         pedido.observaciones = (previo + f"\nAnulado: {motivo}").strip()
