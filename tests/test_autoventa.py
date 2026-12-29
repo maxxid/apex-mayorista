@@ -385,24 +385,6 @@ def test_ticket_usa_datos_del_negocio_y_fecha_local(db):
     assert ticket["fecha"].startswith(fecha_local.date().isoformat())
 
 
-def test_ruta_de_ayer_no_esta_activa(db):
-    admin = _admin(db)
-    viejo = Reparto(
-        fecha=datetime.now(timezone.utc) - timedelta(days=1),
-        sucursal_id=1,
-        repartidor_id=admin.id,
-        origen="AUTOVENTA",
-        estado="EN_RUTA",
-    )
-    db.add(viejo)
-    db.commit()
-
-    assert autoventa_service.obtener_ruta_activa(db, admin.id) is None
-
-    hoy = autoventa_service.iniciar_ruta(db, admin.id)
-    assert autoventa_service.obtener_ruta_activa(db, admin.id)["reparto_id"] == hoy["reparto_id"]
-
-
 def test_cerrar_ruta_rinde_a_caja_sucursal(db):
     admin = _admin(db)
     cliente = _cliente(db)
@@ -819,12 +801,12 @@ def test_autoventa_solo_pedido_crea_pedido_sin_venta_ni_movimientos(db):
     assert resultado["venta"] is None
     assert resultado["ticket"] is None
     assert resultado["warnings"] == []
-    assert resultado["pedido"]["estado"] == "REPROGRAMADO"
+    assert resultado["pedido"]["estado"] == "CONFIRMADO"
     assert resultado["pedido"]["total_pedido"] == 10000.0
     assert resultado["pedido"]["total_entregado"] == 0.0
 
     pedido = db.query(Pedido).filter(Pedido.id == resultado["pedido"]["id"]).first()
-    assert pedido.estado == "REPROGRAMADO"
+    assert pedido.estado == "CONFIRMADO"
     assert pedido.venta_id is None
     assert pedido.fecha_entrega is None
     assert pedido.origen == "AUTOVENTA"
@@ -881,7 +863,7 @@ def test_autoventa_solo_pedido_idempotente_no_duplica(db):
     assert segundo["solo_pedido"] is True
     assert segundo["venta"] is None
     assert segundo["pedido"]["id"] == primero["pedido"]["id"]
-    assert segundo["pedido"]["estado"] == "REPROGRAMADO"
+    assert segundo["pedido"]["estado"] == "CONFIRMADO"
     assert db.query(Pedido).count() == 1
     assert db.query(Venta).count() == 0
     assert db.query(VisitaCliente).filter(
@@ -981,7 +963,7 @@ def test_autoventa_solo_pedido_se_puede_cargar_en_reparto_y_entregar(db):
         reparto_id=ruta["reparto_id"],
     )
     pedido = db.query(Pedido).filter(Pedido.id == resultado["pedido"]["id"]).first()
-    assert pedido.estado == "REPROGRAMADO"
+    assert pedido.estado == "CONFIRMADO"
 
     reparto = reparto_service.crear(db, datetime.now(timezone.utc))
     reparto_pedido = reparto_service.agregar_pedido(db, reparto, pedido)

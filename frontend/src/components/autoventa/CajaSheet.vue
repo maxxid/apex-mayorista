@@ -15,6 +15,7 @@ const store = useAutoventaStore()
 const toast = useToastStore()
 
 const armado = ref(false)
+const cerrando = ref(false)
 let timer = null
 
 const caja = computed(() => store.ruta?.caja || null)
@@ -29,7 +30,7 @@ watch(() => props.open, (abierto) => {
 })
 
 async function cerrarRuta() {
-  if (!abierta.value) return
+  if (!abierta.value || cerrando.value) return
   if (!armado.value) {
     armado.value = true
     clearTimeout(timer)
@@ -38,6 +39,7 @@ async function cerrarRuta() {
   }
   clearTimeout(timer)
   armado.value = false
+  cerrando.value = true
   try {
     const resumen = await store.cerrarRuta()
     toast.success(`Ruta cerrada y rendida: ${fc(resumen?.total || 0)}`)
@@ -45,6 +47,8 @@ async function cerrarRuta() {
     emit('close')
   } catch (e) {
     toast.error(e?.message || 'No se pudo cerrar la ruta')
+  } finally {
+    cerrando.value = false
   }
 }
 </script>
@@ -95,6 +99,10 @@ async function cerrarRuta() {
                 <span class="text-xs font-bold text-slate-700 dark:text-slate-200">Total cobrado</span>
                 <span class="font-mono-data font-bold text-lg text-emerald-600 dark:text-emerald-400">{{ fc(caja?.total || 0) }}</span>
               </div>
+              <div v-if="store.cobrosSinSincronizar > 0" class="flex justify-between text-xs text-amber-700 dark:text-amber-300">
+                <span>Además, sin sincronizar</span>
+                <span class="font-mono-data font-bold">{{ fc(store.cobrosSinSincronizar) }}</span>
+              </div>
             </div>
 
             <p class="text-[10px] text-slate-400 leading-relaxed">
@@ -104,15 +112,15 @@ async function cerrarRuta() {
           </div>
 
           <div class="p-4 pt-0 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-            <p v-if="!store.online || store.ventasPendientes" class="text-[10px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1.5 mb-2 text-center">
+            <p v-if="!store.online || store.operacionesRutaPendientes" class="text-[10px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-lg px-2 py-1.5 mb-2 text-center">
               No se puede cerrar la ruta:
-              {{ !store.online ? 'sin conexión' : `${store.ventasPendientes} venta(s) sin sincronizar` }}.
+              {{ !store.online ? 'sin conexión' : `${store.operacionesRutaPendientes} operación(es) sin sincronizar` }}.
             </p>
             <button
               type="button"
               class="w-full py-3.5 rounded-2xl text-sm font-bold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-red-500/50"
               :class="armado ? 'bg-red-600 text-white' : 'bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-300 border border-red-200 dark:border-red-800 hover:bg-red-100 dark:hover:bg-red-900/50'"
-              :disabled="!abierta || !store.online || store.ventasPendientes > 0"
+              :disabled="!abierta || !store.online || cerrando || store.operacionesRutaPendientes > 0"
               @click="cerrarRuta"
             >
               <i class="fa-solid fa-lock mr-1.5"></i>

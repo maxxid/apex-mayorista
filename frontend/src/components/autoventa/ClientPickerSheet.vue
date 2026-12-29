@@ -52,7 +52,7 @@ let buscaTimer = null
 
 // El alta de clientes exige admin/encargado o el permiso especial
 // `gestionar_clientes`; el preventista sin permiso recibe 403.
-const puedeCrear = computed(() => auth.isEncargado)
+const puedeCrear = computed(() => auth.isEncargado || auth.tienePermiso('gestionar_clientes'))
 
 const listasDisponibles = computed(() => {
   const activas = (listas.value || []).filter(l => l.activo !== false)
@@ -384,7 +384,7 @@ async function guardar() {
                 <i class="fa-solid fa-user-plus mr-1"></i> Nuevo cliente
               </button>
               <p v-else class="text-[10px] text-center text-slate-400">
-                Solo un admin o encargado puede dar de alta clientes.
+                Para dar de alta clientes te falta el permiso. Pedíselo al administrador.
               </p>
             </template>
 

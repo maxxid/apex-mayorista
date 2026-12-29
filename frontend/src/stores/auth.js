@@ -102,6 +102,7 @@ export const useAuthStore = defineStore('auth', () => {
           username: userData.username,
           nombre: userData.nombre,
           rol: userData.rol,
+          permisos: userData.permisos || [],
         }
         escribirCache(CLAVE_SESION, currentUser.value)
       }
@@ -153,10 +154,11 @@ export const useAuthStore = defineStore('auth', () => {
         api.setToken(loginData.access_token)
         authenticated.value = true
         currentUser.value = {
-          id: 1,
+          id: loginData.id,
           username: loginData.username || loginForm.value.username,
           nombre: loginData.nombre || loginForm.value.username,
-          rol: loginData.rol || 'cajero'
+          rol: loginData.rol || 'cajero',
+          permisos: loginData.permisos || [],
         }
         loggingIn.value = false
         return true
@@ -182,6 +184,10 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isAdmin = computed(() => currentUser.value?.rol === 'admin')
   const isEncargado = computed(() => currentUser.value?.rol === 'admin' || currentUser.value?.rol === 'encargado')
+  // Mismo criterio que el servidor: el dueño puede todo; el resto, lo tildado.
+  function tienePermiso(clave) {
+    return isAdmin.value || (currentUser.value?.permisos || []).includes(clave)
+  }
   const isCajero = computed(() => currentUser.value?.rol === 'cajero')
   const isRepositor = computed(() => currentUser.value?.rol === 'repositor')
 
@@ -189,6 +195,6 @@ export const useAuthStore = defineStore('auth', () => {
     authenticated, currentUser, loginForm, loginError, loggingIn, offline,
     licenseChecked, hasLicense, licenseValid, licenseKey, licenseError, licenseOk, machineId,
     checkLicense, checkAutoLogin, activateLicense, handleLogin, logout, revalidar,
-    isAdmin, isEncargado, isCajero, isRepositor
+    tienePermiso, isAdmin, isEncargado, isCajero, isRepositor
   }
 })

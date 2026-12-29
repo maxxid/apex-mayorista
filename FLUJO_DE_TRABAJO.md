@@ -66,7 +66,7 @@ Un usuario por persona, sin compartir: así se sabe quién vendió, quién entre
 1. Con Wi-Fi, antes de salir, descargar el catálogo desde *Modo offline*.
 2. Iniciar la ruta del día y cargar el cambio inicial.
 3. En cada venta, separar lo que se entrega ahora de lo que queda pedido.
-4. Al volver, sincronizar y cerrar la ruta **junto a quien recibe la plata**. No deja cerrar sin conexión o con ventas sin sincronizar.
+4. Al volver, sincronizar y cerrar la ruta **junto a quien recibe la plata**. No deja cerrar sin conexión o con ventas sin sincronizar. Si quedó una ruta de otro día, la pantalla lo avisa: hay que cerrarla antes de empezar la nueva.
 
 Lo que queda solo pedido entra al Pipeline como Confirmado y sigue el camino normal.
 

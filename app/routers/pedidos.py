@@ -18,11 +18,10 @@ from app.database import get_db
 from app.models.cliente import Cliente
 from app.models.pedido import Pedido, PedidoItem
 from app.models.producto import Producto
-from app.models.reparto import Reparto
 from app.models.usuario import Usuario
 from app.models.visita_cliente import VisitaCliente
 from app.schemas.common import RespuestaData, RespuestaLista
-from app.services import auditoria_service, documentos_pdf, pedido_service
+from app.services import auditoria_service, autoventa_service, documentos_pdf, pedido_service
 
 router = APIRouter(prefix="/api/pedidos", tags=["Pedidos"])
 
@@ -328,14 +327,12 @@ def registrar_visita(
     # seguir activa y pertenecer al usuario, igual que una venta de autoventa.
     reparto_id = data.reparto_id
     if reparto_id is not None:
-        reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
-        if reparto is None or reparto.origen != "AUTOVENTA" or reparto.estado != "EN_RUTA":
-            raise HTTPException(
-                status_code=400,
-                detail="La ruta de la visita ya no está activa. Iniciá una ruta para sincronizar.",
-            )
-        if (user.rol or "").lower() != "admin" and reparto.repartidor_id != user.id:
-            raise HTTPException(status_code=403, detail="La ruta no te pertenece")
+        try:
+            reparto_id = autoventa_service.resolver_ruta(db, user, reparto_id)
+        except autoventa_service.RutaAjena as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
     try:
         visita = pedido_service.registrar_visita(

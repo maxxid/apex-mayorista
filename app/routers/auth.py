@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from app.database import get_db
 from app.auth.security import verificar_password, hash_password, crear_token
 from app.auth.dependencies import get_current_user, require_role
+from app.auth.permisos import permisos_de
 from app.models.usuario import Usuario
 from app.schemas.common import RespuestaData
 from app.services import licencia_service
@@ -31,9 +32,11 @@ class RegisterRequest(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+    id: int
     username: str
     rol: str
     nombre: str
+    permisos: list[str] = Field(default_factory=list)
 
 
 class PreferenciasUpdate(BaseModel):
@@ -72,6 +75,8 @@ def login(data: LoginRequest, db: Session = Depends(get_db)):
     return RespuestaData(
         data=TokenResponse(
             access_token=token,
+            id=user.id,
+            permisos=permisos_de(user),
             username=user.username,
             rol=user.rol,
             nombre=user.nombre,
@@ -111,6 +116,7 @@ def me(user: Usuario = Depends(get_current_user)):
         "username": user.username,
         "nombre": user.nombre,
         "rol": user.rol,
+        "permisos": permisos_de(user),
         "ultimo_login": user.ultimo_login.isoformat() if user.ultimo_login else None,
         "preferencias": preferencias_de(user),
     })

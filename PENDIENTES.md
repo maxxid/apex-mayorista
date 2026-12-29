@@ -111,6 +111,23 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Flujo 5 — Autoventa (29/12/2026)
+
+- **Todo o nada:** pedido, venta, stock y cobro se guardan juntos. Antes un corte a mitad dejaba el pedido sin venta ni cobro, y el reintento contestaba "registrado". `crear_venta`, `agregar_item`, `confirmar_venta`, `registrar_ingreso` y `registrar_cobro` aceptan `commit=False`.
+- **Operaciones simultáneas:** `caja_reparto_service.tomar` hace esperar a las demás. Antes se perdían cobros, fallaba la numeración y rendir varias veces a la vez ingresaba la plata más de una vez en la caja central.
+- **Cobro de saldo** cortado: se repite con la misma clave y no descuenta dos veces.
+- **Ruta de otro día:** sigue visible hasta rendirla (`de_otro_dia`). Una sola ruta abierta por persona.
+- **Ruta cerrada desde la oficina** con ventas en el teléfono: entran en la ruta nueva de esa persona (`resolver_ruta`).
+- Si la app se cierra mientras manda una venta, la retoma al volver. El carrito vuelve con su cliente.
+- Venta sin señal: conserva la fecha en que se hizo (hasta 7 días atrás).
+- Solo pedido queda `CONFIRMADO` (antes `REPROGRAMADO`): reserva stock y sigue el camino normal. La entrega parcial sigue en `REPROGRAMADO`.
+- "Cerrado" y "Ausente" se guardan como tales. No se vende a clientes ni productos de baja, salvo lo ya entregado sin señal.
+- La caja de la ruta se actualiza con cada venta y muestra lo que falta sincronizar.
+- El preventista con permiso `gestionar_clientes` ve "Nuevo cliente". El login devuelve `id` y `permisos` (la pantalla usaba siempre el id 1).
+- Pruebas: `tests/test_flujo_autoventa.py`
+- **Falta:** no hay carga de camioneta: lo vendido baja del stock general y no se puede controlar lo que vuelve. Cobrar un saldo necesita señal.
+- **Misma falla, a corregir en el flujo 8:** `entrega_service` guarda la venta y el cobro por separado.
+
 ### Flujo 4 — tomar pedidos (28/12/2026)
 
 - **Toques rápidos en "+1" perdían unidades** (los pedidos simultáneos se pisaban). Ahora el servidor toma el pedido antes de modificarlo (`pedido_service._tomar_pedido`) y la pantalla manda los cambios de a uno, en orden.

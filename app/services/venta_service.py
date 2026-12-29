@@ -111,8 +111,13 @@ def crear_venta(
     cliente_id: Optional[int] = None,
     sucursal_id: int = 1,
     notas: Optional[str] = None,
+    commit: bool = True,
 ) -> Venta:
-    """Crea una venta vacía en estado pendiente."""
+    """Crea una venta vacía en estado pendiente.
+
+    Con ``commit=False`` (también en `agregar_item` y `confirmar_venta`) quien
+    llama guarda todo junto al final: si algo falla no queda nada a medias.
+    """
     numero = generar_numero(db)
     venta = Venta(
         numero=numero,
@@ -123,7 +128,7 @@ def crear_venta(
         notas=notas,
     )
     db.add(venta)
-    db.commit()
+    db.commit() if commit else db.flush()
     db.refresh(venta)
     return venta
 
@@ -142,6 +147,7 @@ def agregar_item(
     importe: Optional[float] = None,
     medio_pago_carga: Optional[str] = None,
     unidad_pedido: str = "unidad",
+    commit: bool = True,
 ) -> VentaItem:
     """Agrega un producto a la venta.
 
@@ -207,7 +213,11 @@ def agregar_item(
     # Recalcular totales de la venta
     _recalcular_totales(db, venta)
 
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
+        db.expire(venta, ["items"])
     db.refresh(item)
     return item
 
@@ -242,6 +252,7 @@ def confirmar_venta(
     emitir_afip: bool = True,
     verificar_credito: bool = True,
     descuento_detalle: Optional[list] = None,
+    commit: bool = True,
 ) -> Venta:
     """Confirma una venta pendiente.
 
@@ -395,7 +406,7 @@ def confirmar_venta(
                 cfg_item = {**cfg_recarga, "medio_pago_carga": medio_carga}
                 recarga_service.registrar_venta_recarga(db, venta, item, producto, uid, cfg_item)
 
-    db.commit()
+    db.commit() if commit else db.flush()
     db.refresh(venta)
     return venta
 

@@ -25,7 +25,7 @@ def test_store_permite_solo_pedido_y_encola_visita_sin_compra():
     assert "function _sincronizarVisita(op)" in t
     assert "await api.post('/api/pedidos/visitas', payload)" in t
     assert "async function registrarVisitaNoCompra(" in t
-    assert "resultado: 'NO_COMPRO'" in t
+    assert "{ cerrado: 'CERRADO', ausente: 'AUSENTE' }[motivoLimpio] || 'NO_COMPRO'" in t
     assert "motivo_no_compra: [motivoLimpio, String(detalle || '').trim()].filter(Boolean).join(': ')" in t
     assert "fecha: new Date().toISOString()" in t
     assert "idempotency_key: nuevaKey()" in t

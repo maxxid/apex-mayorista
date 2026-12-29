@@ -10,6 +10,7 @@ La caja flotante del día es un Reparto(origen=AUTOVENTA) con su CajaReparto.
 Al cerrar la ruta, se rinde contra la caja de sucursal.
 """
 
+import functools
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
@@ -22,6 +23,7 @@ from app.models.cobro_saldo import CobroSaldo
 from app.models.pedido import Pedido, PedidoItem
 from app.models.producto import Producto
 from app.models.reparto import Reparto
+from app.models.usuario import Usuario
 from app.models.venta import Venta
 from app.models.visita_cliente import VisitaCliente
 from app.services import (
@@ -79,10 +81,34 @@ class RequiereConfirmacionStock(Exception):
         self.warnings = warnings
 
 
-def _inicio_dia_local_utc() -> datetime:
-    """Medianoche local argentina expresada en UTC naive (como se guarda `fecha`)."""
-    inicio_local = datetime.now(TZ_AR).replace(hour=0, minute=0, second=0, microsecond=0)
-    return inicio_local.astimezone(timezone.utc).replace(tzinfo=None)
+class RutaAjena(Exception):
+    """La ruta es de otro usuario."""
+
+
+def _todo_o_nada(fn):
+    """Si algo falla no queda nada a medias ni la base tomada."""
+    @functools.wraps(fn)
+    def envuelta(db, *args, **kwargs):
+        try:
+            return fn(db, *args, **kwargs)
+        except Exception:
+            db.rollback()
+            raise
+    return envuelta
+
+
+def _fecha_real(fecha_visita, offline_sync: bool) -> datetime:
+    """Cuándo se hizo la operación.
+
+    Una venta sin señal vale el día en que se entregó, no el que se
+    sincronizó. Si el reloj del teléfono está mal, vale la hora del servidor.
+    """
+    ahora = datetime.now(timezone.utc)
+    if not offline_sync or fecha_visita is None:
+        return ahora
+    if ahora - timedelta(days=7) <= fecha_visita <= ahora:
+        return fecha_visita
+    return ahora
 
 
 def _iso_local(fecha: Optional[datetime]) -> str:
@@ -224,7 +250,19 @@ def _resultado_existente_por_clave(
 
 
 def iniciar_ruta(db: Session, repartidor_id: int, monto_inicial: float = 0) -> dict:
-    """Crea un Reparto(AUTOVENTA, EN_RUTA) + su CajaReparto abierta."""
+    """Crea un Reparto(AUTOVENTA, EN_RUTA) + su CajaReparto abierta.
+
+    Hay una sola ruta abierta por persona: si ya tiene una, devuelve esa.
+    """
+    # Escribir primero hace esperar al segundo toque de "Iniciar".
+    db.query(Usuario).filter(Usuario.id == repartidor_id).update(
+        {"rol": Usuario.rol}, synchronize_session=False
+    )
+    existente = obtener_ruta_activa(db, repartidor_id)
+    if existente:
+        db.rollback()
+        return existente
+
     notas = "Autoventa del día"
     if monto_inicial and float(monto_inicial) > 0:
         notas = f"Autoventa del día — cambio inicial ${float(monto_inicial):,.2f}"
@@ -248,14 +286,17 @@ def iniciar_ruta(db: Session, repartidor_id: int, monto_inicial: float = 0) -> d
 
 
 def obtener_ruta_activa(db: Session, repartidor_id: int) -> Optional[dict]:
-    """Busca el reparto AUTOVENTA de hoy con estado EN_RUTA."""
+    """La ruta de autoventa sin cerrar, aunque sea de otro día.
+
+    Antes solo contaba la de hoy: pasada la medianoche desaparecía de la
+    pantalla y quedaba con la plata sin rendir.
+    """
     reparto = (
         db.query(Reparto)
         .filter(
             Reparto.origen == "AUTOVENTA",
             Reparto.repartidor_id == repartidor_id,
             Reparto.estado == "EN_RUTA",
-            Reparto.fecha >= _inicio_dia_local_utc(),
         )
         .order_by(Reparto.id.desc())
         .first()
@@ -263,6 +304,46 @@ def obtener_ruta_activa(db: Session, repartidor_id: int) -> Optional[dict]:
     if reparto is None:
         return None
     return _ruta_dict(db, reparto)
+
+
+def resolver_ruta(db: Session, usuario: Usuario, reparto_id: Optional[int]) -> int:
+    """Ruta donde registrar una operación que mandó el teléfono.
+
+    Si esa ruta ya se rindió (la cerraron en la oficina con ventas todavía en
+    el teléfono), va a la que la misma persona tenga abierta ahora.
+    """
+    persona_id = usuario.id
+    if reparto_id is not None:
+        reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
+        if reparto is None or reparto.origen != "AUTOVENTA":
+            raise ValueError("Esa ruta de autoventa no existe")
+        if (usuario.rol or "").lower() != "admin" and reparto.repartidor_id != usuario.id:
+            raise RutaAjena("La ruta no te pertenece")
+        if reparto.estado == "EN_RUTA":
+            return reparto.id
+        persona_id = reparto.repartidor_id
+    ruta = obtener_ruta_activa(db, persona_id)
+    if ruta is None:
+        raise ValueError(
+            "La ruta ya está cerrada. Iniciá una ruta nueva y volvé a intentar."
+            if reparto_id is not None else
+            "No hay una ruta de autoventa activa. Iniciá una ruta primero."
+        )
+    return ruta["reparto_id"]
+
+
+def venta_registrada(db: Session, clave: Optional[str]) -> bool:
+    clave = (clave or "").strip()
+    return bool(clave) and db.query(Pedido.id).filter(
+        Pedido.idempotency_key == clave
+    ).first() is not None
+
+
+def cobro_registrado(db: Session, clave: Optional[str]) -> bool:
+    clave = (clave or "").strip()
+    return bool(clave) and db.query(CobroSaldo.id).filter(
+        CobroSaldo.idempotency_key == clave
+    ).first() is not None
 
 
 def cerrar_ruta(db: Session, reparto_id: int, usuario_id: int) -> dict:
@@ -273,6 +354,19 @@ def cerrar_ruta(db: Session, reparto_id: int, usuario_id: int) -> dict:
     if reparto.origen != "AUTOVENTA":
         raise ValueError("Este reparto no es de autoventa")
     return caja_reparto_service.cerrar(db, reparto, usuario_id)
+
+
+def _cobro_existente(db: Session, clave: Optional[str]) -> Optional[dict]:
+    if not clave:
+        return None
+    cobro = db.query(CobroSaldo).filter(CobroSaldo.idempotency_key == clave).first()
+    if cobro is None:
+        return None
+    reparto = db.query(Reparto).filter(Reparto.id == cobro.reparto_id).first()
+    cliente = db.query(Cliente).filter(Cliente.id == cobro.cliente_id).first()
+    if reparto is None or cliente is None:
+        return None
+    return _resultado_cobro_saldo(db, cobro, reparto, cliente, True)
 
 
 def _resultado_cobro_saldo(db: Session, cobro: CobroSaldo, reparto: Reparto, cliente: Cliente, idempotente: bool) -> dict:
@@ -298,6 +392,7 @@ def _resultado_cobro_saldo(db: Session, cobro: CobroSaldo, reparto: Reparto, cli
     }
 
 
+@_todo_o_nada
 def cobrar_saldo(
     db: Session,
     *,
@@ -318,13 +413,9 @@ def cobrar_saldo(
     - Es idempotente por `idempotency_key`: reintentar no cobra dos veces.
     """
     clave = (idempotency_key or "").strip() or None
-    if clave:
-        existente = db.query(CobroSaldo).filter(CobroSaldo.idempotency_key == clave).first()
-        if existente is not None:
-            reparto_ex = db.query(Reparto).filter(Reparto.id == existente.reparto_id).first()
-            cliente_ex = db.query(Cliente).filter(Cliente.id == existente.cliente_id).first()
-            if reparto_ex is not None and cliente_ex is not None:
-                return _resultado_cobro_saldo(db, existente, reparto_ex, cliente_ex, True)
+    existente = _cobro_existente(db, clave)
+    if existente is not None:
+        return existente
 
     medio = (medio_pago or "efectivo").strip().lower()
     if medio not in MEDIOS_COBRO_SALDO:
@@ -332,10 +423,6 @@ def cobrar_saldo(
     monto_num = round(float(monto or 0), 2)
     if monto_num <= 0:
         raise ValueError("El monto a cobrar debe ser mayor a 0")
-
-    cliente = db.query(Cliente).filter(Cliente.id == cliente_id).first()
-    if cliente is None:
-        raise ValueError("Cliente no encontrado")
 
     reparto = None
     if reparto_id:
@@ -347,9 +434,17 @@ def cobrar_saldo(
     if reparto is None or reparto.origen != "AUTOVENTA" or reparto.estado != "EN_RUTA":
         raise ValueError("No hay una ruta de autoventa activa. Iniciá una ruta primero.")
 
-    caja = caja_reparto_service.asegurar_abierta(db, reparto)
+    # Desde acá las demás operaciones esperan: el saldo leído es el vigente.
+    caja = caja_reparto_service.tomar(db, reparto)
+    existente = _cobro_existente(db, clave)
+    if existente is not None:
+        db.rollback()
+        return existente
     if caja.estado != "ABIERTA":
         raise ValueError("La caja de la ruta ya está cerrada. Iniciá una nueva ruta.")
+    cliente = db.query(Cliente).filter(Cliente.id == cliente_id).first()
+    if cliente is None:
+        raise ValueError("Cliente no encontrado")
 
     saldo_anterior = round(float(cliente.saldo_cta_corriente or 0), 2)
     if monto_num > saldo_anterior + 0.005:
@@ -378,12 +473,9 @@ def cobrar_saldo(
         db.flush()
     except IntegrityError:
         db.rollback()
-        existente = db.query(CobroSaldo).filter(CobroSaldo.idempotency_key == clave).first() if clave else None
+        existente = _cobro_existente(db, clave)
         if existente is not None:
-            reparto_ex = db.query(Reparto).filter(Reparto.id == existente.reparto_id).first()
-            cliente_ex = db.query(Cliente).filter(Cliente.id == existente.cliente_id).first()
-            if reparto_ex is not None and cliente_ex is not None:
-                return _resultado_cobro_saldo(db, existente, reparto_ex, cliente_ex, True)
+            return existente
         raise ValueError("No se pudo registrar el cobro; reintentá")
 
     cliente.saldo_cta_corriente = saldo_nuevo
@@ -510,6 +602,7 @@ def _avisar_stock_regalo(db: Session, regalo: dict, resueltos, warnings: List[st
         )
 
 
+@_todo_o_nada
 def crear_autoventa(
     db: Session,
     *,
@@ -539,13 +632,13 @@ def crear_autoventa(
     solo por la cantidad entregada ahora.
 
     Si nada se entrega ahora (todas las líneas con ``cantidad_entregada = 0``)
-    se registra **solo el pedido** (``REPROGRAMADO``, sin venta, stock, caja,
-    cobros, boleta ni ticket). En todos los casos exitosos se registra la
+    se registra **solo el pedido** (``CONFIRMADO``: reserva stock y sigue el
+    camino normal; sin venta, caja, cobros, boleta ni ticket). En todos los casos exitosos se registra la
     visita del cliente como ``COMPRO`` asociada al pedido.
 
-    Todo lo que puede fallar (productos, precios, caja de la ruta y cobros) se
-    valida antes de confirmar. La venta confirmada es el punto de no-retorno;
-    después solo se registran los cobros y la boleta.
+    Pedido, venta, stock y cobros se guardan juntos: o queda todo o no queda
+    nada, y el reintento con la misma clave la registra completa. La boleta y
+    la visita van después porque se pueden rehacer.
 
     Args:
         items: [{producto_id, cantidad, cantidad_entregada, unidad_pedido}]
@@ -572,15 +665,26 @@ def crear_autoventa(
     if existente is not None:
         return existente
 
-    cliente = db.query(Cliente).filter(Cliente.id == cliente_id).first()
-    if cliente is None:
-        raise ValueError("Cliente no encontrado")
-
     reparto = None
     if reparto_id:
         reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
-    if reparto is None or reparto.origen != "AUTOVENTA" or reparto.estado != "EN_RUTA":
+    if reparto is None or reparto.origen != "AUTOVENTA":
         raise ValueError("No hay una ruta de autoventa activa. Iniciá una ruta primero.")
+    # Desde acá las demás operaciones esperan: stock, saldo, numeración y caja
+    # se leen vigentes.
+    caja_reparto_service.tomar(db, reparto)
+    if venta_registrada(db, clave):
+        db.rollback()
+        return _resultado_existente_por_clave(db, clave, reparto_id, lat, lng, fecha_visita)
+    if reparto.estado != "EN_RUTA":
+        raise ValueError("No hay una ruta de autoventa activa. Iniciá una ruta primero.")
+    cliente = db.query(Cliente).filter(Cliente.id == cliente_id).first()
+    if cliente is None:
+        raise ValueError("Cliente no encontrado")
+    # Lo ya entregado sin señal se registra igual: la plata está cobrada.
+    if cliente.activo is False and not offline_sync:
+        raise ValueError(f"{cliente.nombre} está dado de baja")
+    fecha_real = _fecha_real(fecha_visita, offline_sync)
 
     lista_precio_id = getattr(cliente, "lista_precio_id", None)
     warnings = []
@@ -591,12 +695,15 @@ def crear_autoventa(
     subtotal_entrega = 0.0
     hay_entrega = False
     hay_pendiente = False
+    salen = {}  # producto -> unidades sueltas que se entregan ahora
 
     # Resolver precios, grupos y stock antes de tocar la base.
     for idx, it in enumerate(items):
         producto = db.query(Producto).filter(Producto.id == it["producto_id"]).first()
         if producto is None:
             raise ValueError(f"Producto {it['producto_id']} no encontrado")
+        if producto.activo is False and not offline_sync:
+            raise ValueError(f"{producto.nombre} ya no está a la venta")
 
         unidad_solicitada = "bulto" if (it.get("unidad_pedido") or "unidad").lower() == "bulto" else "unidad"
         cantidad_pedida = float(it["cantidad"])
@@ -685,12 +792,7 @@ def crear_autoventa(
         precio_bulto_unidad = round(float(precio_bulto_unidad), 6)
 
         if base_entrega > 0:
-            disp = stock_service.disponible(db, producto.id)
-            if disp is not None and (disp - base_entrega) < 0:
-                warnings.append(
-                    f"Stock de {producto.nombre} insuficiente: disponible {disp:g}, "
-                    f"se venden {base_entrega:g} u."
-                )
+            salen[producto] = salen.get(producto, 0) + base_entrega
 
         subtotal_item = round(cantidad_linea_pedida * precio, 2)
         subtotal_item_entrega = round(cantidad_linea_entrega * precio, 2)
@@ -720,6 +822,14 @@ def crear_autoventa(
         }
         lineas_bulto_pedido.append({**base_linea, "cantidad_base": base_pedida})
         lineas_bulto_entrega.append({**base_linea, "cantidad_base": base_entrega})
+
+    for producto, unidades in salen.items():
+        disp = stock_service.disponible(db, producto.id)
+        if producto.controla_stock is not False and disp < unidades:
+            warnings.append(
+                f"Stock de {producto.nombre} insuficiente: disponible {disp:g}, "
+                f"se venden {unidades:g} u."
+            )
 
     if hay_entrega:
         caja = caja_reparto_service.asegurar_abierta(db, reparto)
@@ -802,7 +912,7 @@ def crear_autoventa(
         origen="AUTOVENTA",
         estado="CONFIRMADO",
         condicion_pago=condicion,
-        fecha_pedido=datetime.now(timezone.utc),
+        fecha_pedido=fecha_real,
         lat_captura=lat,
         lng_captura=lng,
         idempotency_key=clave,
@@ -839,9 +949,8 @@ def crear_autoventa(
     pedido.total = total_pedido
 
     if not hay_entrega:
-        # Solo pedido: queda pendiente para el próximo reparto. No hay venta,
-        # movimiento de stock, caja, cobro, boleta ni ticket.
-        pedido.estado = "REPROGRAMADO"
+        # Solo pedido: queda confirmado, como uno de Nuevo Pedido. No hay
+        # venta, movimiento de stock, caja, cobro, boleta ni ticket.
         pedido.fecha_entrega = None
         try:
             db.commit()
@@ -856,14 +965,15 @@ def crear_autoventa(
         db.refresh(pedido)
         return _resultado_solo_pedido(db, pedido, reparto.id, lat, lng, fecha_visita=fecha_visita)
 
-    # crear_venta comitea -> commitea también el pedido y sus items.
     venta = venta_service.crear_venta(
         db,
         usuario_id=preventista_id or 1,
         cliente_id=cliente.id,
         sucursal_id=reparto.sucursal_id,
         notas=f"Autoventa - Pedido {pedido.numero}",
+        commit=False,
     )
+    venta.fecha = fecha_real
 
     for r in resueltos:
         if r["cantidad_entregada"] <= 0:
@@ -876,6 +986,7 @@ def crear_autoventa(
                 "bonificacion" if r["bonificacion"] else "oferta" if r["oferta_info"] else None
             ),
             oferta_info=r["oferta_info"],
+            commit=False,
         )
 
     venta = venta_service.confirmar_venta(
@@ -888,6 +999,7 @@ def crear_autoventa(
         verificar_credito=False,
         descuento=descuento_entrega,
         descuento_detalle=detalle_entrega,
+        commit=False,
     )
 
     pedido.venta_id = venta.id
@@ -896,13 +1008,13 @@ def crear_autoventa(
         pedido.fecha_entrega = None
     else:
         pedido.estado = "ENTREGADO"
-        pedido.fecha_entrega = datetime.now(timezone.utc)
-    db.commit()
+        pedido.fecha_entrega = fecha_real
 
     for cobro in cobros_norm:
         caja_reparto_service.registrar_cobro(
-            db, reparto, cobro["medio_pago"], cobro["monto"]
+            db, reparto, cobro["medio_pago"], cobro["monto"], commit=False
         )
+    db.commit()
 
     try:
         comprobante_service.generar_boleta(db, pedido, descuento=descuento_entrega)
@@ -994,5 +1106,6 @@ def _ruta_dict(db: Session, reparto: Reparto) -> dict:
         "reparto_id": reparto.id,
         "estado": reparto.estado,
         "fecha": reparto.fecha.isoformat() if reparto.fecha else None,
+        "de_otro_dia": _iso_local(reparto.fecha)[:10] != _iso_local(datetime.now(timezone.utc))[:10],
         "caja": caja,
     }

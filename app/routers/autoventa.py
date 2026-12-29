@@ -12,7 +12,17 @@ from app.database import get_db
 from app.models.reparto import Reparto
 from app.models.usuario import Usuario
 from app.schemas.common import RespuestaData
-from app.services import autoventa_service
+from app.services import autoventa_service, caja_reparto_service
+
+
+def _ruta(db: Session, user: Usuario, reparto_id: Optional[int]) -> int:
+    try:
+        return autoventa_service.resolver_ruta(db, user, reparto_id)
+    except autoventa_service.RutaAjena as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
 
 router = APIRouter(prefix="/api/autoventa", tags=["Autoventa"])
 
@@ -111,15 +121,10 @@ def cobrar_saldo(
     user: Usuario = Depends(require_role(*ROLES)),
 ):
     """Cobra en la ruta un saldo pendiente (cuenta corriente) del cliente."""
-    if body.reparto_id is not None:
-        reparto = db.query(Reparto).filter(Reparto.id == body.reparto_id).first()
-        if reparto is None or reparto.origen != "AUTOVENTA" or reparto.estado != "EN_RUTA":
-            raise HTTPException(
-                status_code=400,
-                detail="La ruta del cobro ya no está activa. Iniciá una ruta para cobrar el saldo.",
-            )
-        if (user.rol or "").lower() != "admin" and reparto.repartidor_id != user.id:
-            raise HTTPException(status_code=403, detail="La ruta no te pertenece")
+    reparto_id = body.reparto_id
+    # Un reintento de algo ya cobrado se contesta aunque la ruta esté cerrada.
+    if not autoventa_service.cobro_registrado(db, body.idempotency_key):
+        reparto_id = _ruta(db, user, reparto_id)
 
     try:
         resultado = autoventa_service.cobrar_saldo(
@@ -128,7 +133,7 @@ def cobrar_saldo(
             monto=body.monto,
             medio_pago=body.medio_pago,
             preventista_id=user.id,
-            reparto_id=body.reparto_id,
+            reparto_id=reparto_id,
             lat=body.lat,
             lng=body.lng,
             idempotency_key=body.idempotency_key,
@@ -144,26 +149,17 @@ def crear(
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role(*ROLES)),
 ):
-    # Las ventas offline mandan el reparto con el que se vendieron: puede ser
-    # el mismo aunque ya haya cambiado el día. Se valida que siga en ruta.
+    # Las ventas offline mandan el reparto con el que se vendieron. Un reintento
+    # de algo ya registrado se contesta aunque la ruta esté cerrada.
     reparto_id = body.reparto_id
-    if reparto_id is not None:
-        reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
-        if reparto is None or reparto.origen != "AUTOVENTA" or reparto.estado != "EN_RUTA":
-            raise HTTPException(
-                status_code=400,
-                detail="La ruta de la venta ya no está activa. Reabrí o iniciá una ruta para sincronizar.",
-            )
-        if (user.rol or "").lower() != "admin" and reparto.repartidor_id != user.id:
-            raise HTTPException(status_code=403, detail="La ruta no te pertenece")
-    else:
-        ruta = autoventa_service.obtener_ruta_activa(db, user.id)
-        if ruta is None:
-            raise HTTPException(
-                status_code=400,
-                detail="No hay una ruta de autoventa activa. Iniciá una ruta primero.",
-            )
-        reparto_id = ruta["reparto_id"]
+    if not autoventa_service.venta_registrada(db, body.idempotency_key):
+        reparto_id = _ruta(db, user, reparto_id)
+    reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
+    vendedor_id = user.id
+    if body.offline_sync and reparto is not None and reparto.repartidor_id:
+        # Otro usuario (admin) puede sincronizar el teléfono: la venta es de
+        # quien hizo la ruta.
+        vendedor_id = reparto.repartidor_id
 
     try:
         resultado = autoventa_service.crear_autoventa(
@@ -172,7 +168,7 @@ def crear(
             items=[it.model_dump() for it in body.items],
             condicion_pago=body.condicion_pago,
             cobros=[c.model_dump() for c in body.cobros] if body.cobros else None,
-            preventista_id=user.id,
+            preventista_id=vendedor_id,
             reparto_id=reparto_id,
             lat=body.lat,
             lng=body.lng,
@@ -197,6 +193,8 @@ def crear(
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    if reparto is not None:
+        resultado["caja"] = caja_reparto_service.resumen(db, reparto)
     mensaje = "Pedido registrado" if resultado.get("solo_pedido") else "Venta registrada"
     return RespuestaData(data=resultado, message=mensaje)
 

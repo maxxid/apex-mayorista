@@ -225,8 +225,12 @@ function onScrollVentana() {
 onMounted(async () => {
   prefs.cargar()
   store.initOffline()
+  const teniaCliente = Boolean(store.cliente)
   await store.cargarRuta()
-  if (store.ruta) {
+  if (store.ruta && store.cliente && !teniaCliente) {
+    // Volvió un carrito guardado: se retoma con su cliente y sus precios.
+    await store.seleccionarCliente(store.cliente)
+  } else if (store.ruta) {
     // Mostrar catálogo aunque todavía no se eligió cliente (lista general).
     await Promise.all([
       store.cargarCategorias(),
@@ -350,8 +354,9 @@ async function onConfirmarVenta({ condicion_pago, cobros, pagaCon }) {
   ultimoPago.value = { condicion_pago, cobros, pagaCon }
   store.ventaEnCurso = true
   const coords = store.online ? await capturarCoords() : { lat: null, lng: null }
+  ultimoPago.value = { condicion_pago, cobros, pagaCon, ...coords }
   try {
-    await store.confirmarVenta({ condicion_pago, cobros, lat: coords.lat, lng: coords.lng })
+    await store.confirmarVenta({ condicion_pago, cobros, lat: coords.lat, lng: coords.lng, pagaCon })
     showCarrito.value = false
     showExito.value = true
     autoImprimir()
@@ -375,11 +380,7 @@ async function confirmarIgual() {
   if (!ultimoPago.value) return
   store.ventaEnCurso = true
   try {
-    await store.confirmarVenta({
-      condicion_pago: ultimoPago.value.condicion_pago,
-      cobros: ultimoPago.value.cobros,
-      forzar_stock: true,
-    })
+    await store.confirmarVenta({ ...ultimoPago.value, forzar_stock: true })
     showCarrito.value = false
     showExito.value = true
     autoImprimir()
@@ -406,10 +407,7 @@ async function reintentarVenta() {
   if (!ultimoPago.value) return
   store.ventaEnCurso = true
   try {
-    await store.confirmarVenta({
-      condicion_pago: ultimoPago.value.condicion_pago,
-      cobros: ultimoPago.value.cobros,
-    })
+    await store.confirmarVenta({ ...ultimoPago.value })
     showCarrito.value = false
     showExito.value = true
     autoImprimir()
@@ -810,6 +808,17 @@ useOverlayHistory(() => [
       </div>
 
       <template v-else>
+        <button
+          v-if="store.ruta.de_otro_dia"
+          type="button"
+          class="w-full mb-3 flex items-center gap-2 text-left rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/30 px-3 py-2.5 text-xs font-semibold text-amber-800 dark:text-amber-200 outline-none focus-visible:ring-2 focus-visible:ring-amber-500/40"
+          @click="showCaja = true"
+        >
+          <i class="fa-solid fa-triangle-exclamation"></i>
+          <span class="flex-1">Esta ruta es de otro día y no se rindió. Cerrala antes de empezar la de hoy.</span>
+          <span class="shrink-0 font-bold underline">Ver caja</span>
+        </button>
+
         <!-- Aviso sin cliente: se muestra el catálogo con la lista general -->
         <p
           v-if="!store.cliente"
@@ -832,7 +841,7 @@ useOverlayHistory(() => [
             <p class="mt-1 text-xl font-bold font-mono-data text-slate-900 dark:text-white leading-none">
               {{ fc(store.ruta?.caja?.total || 0) }}
             </p>
-            <p class="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">Cobrado en la ruta de hoy</p>
+            <p class="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">Cobrado en esta ruta</p>
           </button>
           <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5">
             <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
@@ -1016,7 +1025,7 @@ useOverlayHistory(() => [
             <i class="fa-solid fa-cart-shopping mr-1"></i>{{ store.itemsCount }} ítem(s)
             <span v-if="store.descuentoBulto > 0" class="text-emerald-600 dark:text-emerald-400 normal-case">· descuentos -{{ fc(store.descuentoBulto) }}</span>
           </span>
-          <span class="block text-lg font-mono-data font-bold text-slate-900 dark:text-white leading-tight">{{ fc(store.total) }}</span>
+          <span class="block whitespace-nowrap text-base sm:text-lg font-mono-data font-bold text-slate-900 dark:text-white leading-tight">{{ fc(store.total) }}</span>
           <span v-if="store.hayPendiente && store.hayEntregaAhora" class="block text-[10px] font-bold text-emerald-600 dark:text-emerald-400 leading-tight">
             A entregar ahora: {{ fc(store.totalEntrega) }}
           </span>
@@ -1029,12 +1038,12 @@ useOverlayHistory(() => [
           class="shrink-0 px-3 py-3 rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 text-sm font-bold hover:bg-amber-100 dark:hover:bg-amber-900/50 active:bg-amber-200 dark:active:bg-amber-900 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-amber-500/40 flex items-center gap-1.5"
           @click="showNoCompra = true"
         >
-          <i class="fa-solid fa-store-slash text-xs"></i>
+          <i class="hidden sm:inline fa-solid fa-store-slash text-xs"></i>
           No compró
         </button>
         <button
           type="button"
-          class="shrink-0 px-5 py-3 rounded-2xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 active:bg-emerald-800 transition-colors disabled:opacity-40 outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 flex items-center gap-2"
+          class="shrink-0 px-4 sm:px-5 py-3 rounded-2xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 active:bg-emerald-800 transition-colors disabled:opacity-40 outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 flex items-center gap-2"
           :disabled="!store.carrito.length"
           @click="irAlCarrito"
         >

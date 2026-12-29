@@ -31,18 +31,36 @@ def asegurar_abierta(db: Session, reparto: Reparto, monto_inicial: float = 0.0) 
     return caja
 
 
-def registrar_cobro(db: Session, reparto: Reparto, medio_pago: str, monto: float) -> CajaReparto:
-    monto = round(float(monto or 0), 2)
+def tomar(db: Session, reparto: Reparto) -> CajaReparto:
+    """Toma la caja de la ruta para modificarla y relee todo lo cargado.
+
+    La escritura inicial hace esperar a cualquier otra operación simultánea:
+    sin esto dos cobros a la vez leían el mismo total y se perdía uno, y dos
+    rendiciones a la vez ingresaban la plata dos veces.
+    """
     caja = asegurar_abierta(db, reparto)
+    db.flush()
+    db.query(CajaReparto).filter(CajaReparto.id == caja.id).update(
+        {"estado": CajaReparto.estado}, synchronize_session=False
+    )
+    db.expire_all()
+    return caja
+
+
+def registrar_cobro(
+    db: Session, reparto: Reparto, medio_pago: str, monto: float, commit: bool = True
+) -> CajaReparto:
+    monto = round(float(monto or 0), 2)
     if monto <= 0:
-        return caja
+        return asegurar_abierta(db, reparto)
+    caja = tomar(db, reparto)
     if caja.estado != "ABIERTA":
         raise ValueError("La caja del reparto ya está cerrada")
     medio = medio_pago or "efectivo"
     totales = dict(caja.totales_por_medio or {})
     totales[medio] = round(float(totales.get(medio, 0)) + monto, 2)
     caja.totales_por_medio = totales
-    db.commit()
+    db.commit() if commit else db.flush()
     db.refresh(caja)
     return caja
 
@@ -93,7 +111,17 @@ def listar_abiertas(db: Session, sucursal_id: int = 1) -> list:
 
 
 def cerrar(db: Session, reparto: Reparto, usuario_id: int) -> dict:
-    """Rinde la caja de reparto contra la caja de la sucursal."""
+    """Rinde la caja de reparto contra la caja de la sucursal, una sola vez."""
+    try:
+        return _cerrar(db, reparto, usuario_id)
+    except Exception:
+        db.rollback()
+        raise
+
+
+def _cerrar(db: Session, reparto: Reparto, usuario_id: int) -> dict:
+    if db.query(CajaReparto.id).filter(CajaReparto.reparto_id == reparto.id).first():
+        tomar(db, reparto)
     if reparto.estado != "EN_RUTA":
         # Repartos cerrados sin rendir (versiones anteriores lo permitían): se
         # dejan rendir, porque si no trababan el cierre de la caja central.
@@ -110,7 +138,7 @@ def cerrar(db: Session, reparto: Reparto, usuario_id: int) -> dict:
     if pendientes:
         raise ValueError("Hay paradas sin confirmar entrega; no se puede rendir")
 
-    caja = asegurar_abierta(db, reparto)
+    caja = tomar(db, reparto)
     if caja.estado == "CERRADA":
         return resumen(db, reparto)
 
@@ -135,6 +163,7 @@ def cerrar(db: Session, reparto: Reparto, usuario_id: int) -> dict:
             referencia_id=reparto.id,
             sucursal_id=reparto.sucursal_id,
             medio_pago=medio,
+            commit=False,
         )
         if ultimo_movimiento is None:
             ultimo_movimiento = movimiento

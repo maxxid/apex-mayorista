@@ -1139,6 +1139,7 @@ def registrar_ingreso(
     referencia_id: Optional[int] = None,
     sucursal_id: int = 1,
     medio_pago: str = "efectivo",
+    commit: bool = True,
 ) -> MovimientoCaja:
     """Registra un ingreso de dinero (ej: pago de una venta)."""
     movimiento = MovimientoCaja(
@@ -1152,7 +1153,7 @@ def registrar_ingreso(
         sucursal_id=sucursal_id,
     )
     db.add(movimiento)
-    db.commit()
+    db.commit() if commit else db.flush()
     db.refresh(movimiento)
     return movimiento
 

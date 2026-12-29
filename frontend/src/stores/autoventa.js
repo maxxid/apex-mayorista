@@ -10,7 +10,17 @@ const CLAVE_COLA = 'apex-autoventa-cola'
 const CLAVE_MAPA_CLIENTES = 'apex-autoventa-clientes-map'
 const CLAVE_NEGOCIO = 'apex-autoventa-negocio'
 const CLAVE_SINCRONIZADAS = 'apex-autoventa-sincronizadas'
+// Venta que se está mandando: si la app se cierra antes de la respuesta, al
+// volver se manda de nuevo con la misma clave (el servidor no la duplica).
+const CLAVE_INTENTO = 'apex-autoventa-intento'
+const CLAVE_COBRO = 'apex-autoventa-cobro-intento'
 const PAGE_SIZE = 40
+
+// El servidor no contestó o se está reiniciando: hay que reintentar, no es un
+// rechazo de la operación.
+function esFallaTemporal(e) {
+  return esErrorDeRed(e) || [502, 503, 504].includes(e?.status)
+}
 
 function _lista(resp) { return Array.isArray(resp) ? resp : (resp?.data || []) }
 function _obj(resp) { return resp?.data && !Array.isArray(resp.data) ? resp.data : resp }
@@ -27,7 +37,10 @@ function leerJSON(clave, fallback) {
   } catch { return fallback }
 }
 function guardarJSON(clave, valor) {
-  try { localStorage.setItem(clave, JSON.stringify(valor)) } catch { /* noop */ }
+  try {
+    localStorage.setItem(clave, JSON.stringify(valor))
+    return true
+  } catch { return false }
 }
 function borrarJSON(clave) {
   try { localStorage.removeItem(clave) } catch { /* noop */ }
@@ -37,12 +50,6 @@ function leerCarrito() { return leerJSON(CLAVE_CARRITO, null) }
 function guardarCarrito(data) {
   if (!data) borrarJSON(CLAVE_CARRITO)
   else guardarJSON(CLAVE_CARRITO, data)
-}
-
-function hoyLocal(iso) {
-  const d = iso ? new Date(iso) : new Date()
-  if (isNaN(d.getTime())) return ''
-  return d.toLocaleDateString('sv', { timeZone: 'America/Argentina/Buenos_Aires' })
 }
 
 function codigoOffline() {
@@ -100,6 +107,10 @@ export const useAutoventaStore = defineStore('autoventa', () => {
   const preparandoOffline = ref(false)
   const offlineProgress = ref('')
   const sincronizando = ref(false)
+  // Cobros guardados en el teléfono que todavía no están en la caja del servidor.
+  const cobrosSinSincronizar = computed(() => _round2(
+    cola.value.reduce((s, o) => s + (o.payload?.cobros || []).reduce((t, c) => t + (Number(c.monto) || 0), 0), 0)
+  ))
   let offlineInit = false
   let retryTimer = null
 
@@ -161,7 +172,11 @@ export const useAutoventaStore = defineStore('autoventa', () => {
   const offlineListo = computed(() => Boolean(offlineMeta.value?.preparedAt))
   const esClienteLocal = computed(() => String(cliente.value?.id || '').startsWith('local-'))
 
-  function _guardarCola() { guardarJSON(CLAVE_COLA, cola.value) }
+  function _guardarCola() {
+    if (!guardarJSON(CLAVE_COLA, cola.value)) {
+      toast.error('El teléfono no tiene espacio para guardar lo pendiente. No cierres la app hasta sincronizar.')
+    }
+  }
   function _guardarMapa() { guardarJSON(CLAVE_MAPA_CLIENTES, mapaClientes.value) }
   function _marcarSinRed() {
     online.value = false
@@ -173,12 +188,14 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     guardarCarrito({
       routeId: ruta.value.reparto_id,
       clientId: cliente.value?.id ?? null,
+      cliente: cliente.value,
       items: carrito.value,
       savedAt: Date.now(),
     })
   }
 
   function restaurarCarrito() {
+    if (ruta.value && carrito.value.length) { persistirCarrito(); return }
     const data = leerCarrito()
     if (!data || !ruta.value) return
     if (data.routeId !== ruta.value.reparto_id) { guardarCarrito(null); return }
@@ -197,12 +214,26 @@ export const useAutoventaStore = defineStore('autoventa', () => {
           }
         })
       : []
+    // El carrito vuelve con su cliente: así no se le vende a otro por error.
+    if (carrito.value.length && !cliente.value && data.cliente) cliente.value = data.cliente
   }
 
   // ── Inicialización offline ─────────────────────────────────────────────
+  function _recuperarIntento() {
+    const intento = leerJSON(CLAVE_INTENTO, null)
+    if (!intento) return
+    borrarJSON(CLAVE_INTENTO)
+    guardarCarrito(null)
+    cola.value.push(intento)
+    _guardarCola()
+    toast.info(`La venta de ${intento.cliente_nombre || 'un cliente'} había quedado a medio enviar: se manda ahora`)
+  }
+
   function initOffline() {
-    if (offlineInit || typeof window === 'undefined') return
+    if (typeof window === 'undefined') return
+    if (offlineInit) { sincronizarCola(); return }
     offlineInit = true
+    _recuperarIntento()
     window.addEventListener('online', () => {
       online.value = true
       sincronizarCola()
@@ -263,7 +294,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
       if (esErrorDeRed(e)) {
         _marcarSinRed()
         const cache = await offlineGet('ruta')
-        if (cache && hoyLocal(cache.fecha) === hoyLocal(new Date().toISOString())) {
+        if (cache) {
           ruta.value = cache
           restaurarCarrito()
         } else {
@@ -283,6 +314,8 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     ruta.value = data
     await offlineSet('ruta', data)
     restaurarCarrito()
+    // Lo que no pudo entrar porque la ruta anterior estaba cerrada va a esta.
+    reintentarCola()
     return data
   }
 
@@ -758,7 +791,11 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     if (!carrito.value.length || !cliente.value) return
     if (!online.value || esClienteLocal.value) {
       const cache = await _cacheCatalogoActual()
-      const faltantes = _repreciarConFilas(cache?.rows || [])
+      if (!cache?.rows?.length) {
+        toast.warning('Sin catálogo descargado: el carrito queda con los precios que tenía')
+        return
+      }
+      const faltantes = _repreciarConFilas(cache.rows)
       if (faltantes > 0) toast.warning(`Se quitaron ${faltantes} producto(s) que no están en el catálogo offline`)
       return
     }
@@ -770,12 +807,11 @@ export const useAutoventaStore = defineStore('autoventa', () => {
       })
       const faltantes = _repreciarConFilas(Array.isArray(filas) ? filas : [])
       if (faltantes > 0) toast.warning(`Se quitaron ${faltantes} producto(s) que ya no están disponibles para el nuevo cliente`)
-      else if (carrito.value.length) toast.info('Precios actualizados para el nuevo cliente')
+      else if (carrito.value.length) toast.info('Precios actualizados para este cliente')
     } catch (e) {
       if (esErrorDeRed(e)) {
         _marcarSinRed()
-        const cache = await _cacheCatalogoActual()
-        _repreciarConFilas(cache?.rows || [])
+        await repreciar()
       } else {
         toast.error(e?.message || 'No se pudieron actualizar los precios')
       }
@@ -963,11 +999,10 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     return ticket
   }
 
-  function _encolarVenta(payload, { pagaCon = null, fechaVisita = null } = {}) {
+  function _armarOpVenta(payload, { pagaCon = null, fechaVisita = null } = {}) {
     const numeroLocal = codigoOffline()
     const totalPedido = total.value
     const soloPedido = !entregaLineas.value.length
-    const esParcial = hayPendiente.value
     // Hora real de la visita en el teléfono: la usa la visita COMPRO al sincronizar.
     const fecha = fechaVisita || new Date().toISOString()
     const payloadFinal = soloPedido
@@ -1013,6 +1048,46 @@ export const useAutoventaStore = defineStore('autoventa', () => {
       ticket_real: null,
       warnings: [],
     }
+    return op
+  }
+
+  // Baja del catálogo guardado lo que se entrega, para que la próxima venta
+  // sin señal muestre lo que de verdad queda.
+  async function _descontarStockLocal(items) {
+    const salen = new Map()
+    for (const it of items) {
+      const factor = it.unidad === 'bulto' ? Number(it.unidades_por_bulto) || 1 : 1
+      const u = (Number(it.cantidad) || 0) * factor
+      salen.set(it.producto_id, (salen.get(it.producto_id) || 0) + u)
+    }
+    const bajar = (p) => {
+      if (p.controla_stock !== false && p.disponible != null && salen.has(p.id)) {
+        p.disponible = _round2(Number(p.disponible) - salen.get(p.id))
+      }
+    }
+    catalogo.value.forEach(bajar)
+    const claves = new Set([
+      'default', ...(offlineMeta.value?.listas || []), ...(offlineMeta.value?.listas_disponibles || []),
+    ].map(String))
+    for (const clave of claves) {
+      const cache = await offlineGet(`catalogo:${clave}`)
+      if (!cache?.rows) continue
+      cache.rows.forEach(bajar)
+      await offlineSet(`catalogo:${clave}`, cache)
+    }
+  }
+
+  function _encolarVenta(payload, opciones = {}) {
+    const op = _armarOpVenta(payload, opciones)
+    const { ticket, solo_pedido: soloPedido, numero_local: numeroLocal, total_pedido: totalPedido } = op
+    const esParcial = hayPendiente.value
+    const regalos = bonificaciones.value.map(b => ({
+      producto_id: b.producto_id,
+      cantidad: b.cantidad_entregada,
+      unidad: b.unidad,
+      unidades_por_bulto: carrito.value.find(l => l.producto_id === b.producto_id)?.unidades_por_bulto,
+    }))
+    _descontarStockLocal([...entregaLineas.value, ...regalos]).catch(() => { /* solo informativo */ })
     cola.value.push(op)
     _guardarCola()
     if (soloPedido) {
@@ -1023,7 +1098,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
         pedido: {
           id: null,
           numero: '',
-          estado: 'REPROGRAMADO',
+          estado: 'CONFIRMADO',
           total_pedido: totalPedido,
           total_entregado: 0,
         },
@@ -1082,11 +1157,19 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     }
 
     if (!online.value || esClienteLocal.value) {
-      return cerrarVenta(_encolarVenta(payload, { pagaCon, fechaVisita }))
+      const guardada = cerrarVenta(_encolarVenta(payload, { pagaCon, fechaVisita }))
+      if (online.value) sincronizarCola()
+      return guardada
     }
 
+    guardarJSON(CLAVE_INTENTO, _armarOpVenta(payload, { pagaCon, fechaVisita }))
     try {
       const resultado = await api.post('/api/autoventa', payload)
+      borrarJSON(CLAVE_INTENTO)
+      if (resultado.caja && ruta.value) {
+        ruta.value = { ...ruta.value, reparto_id: resultado.caja.reparto_id, caja: resultado.caja }
+        offlineSet('ruta', { ...ruta.value })
+      }
       const base = {
         negocio_nombre: resultado.ticket?.negocio_nombre,
         negocio_direccion: resultado.ticket?.negocio_direccion,
@@ -1099,10 +1182,16 @@ export const useAutoventaStore = defineStore('autoventa', () => {
       }
       return cerrarVenta(resultado)
     } catch (e) {
-      if (esErrorDeRed(e)) {
+      if (esFallaTemporal(e)) {
         _marcarSinRed()
-        return cerrarVenta(_encolarVenta(payload, { pagaCon, fechaVisita }))
+        const guardada = cerrarVenta(_encolarVenta(payload, { pagaCon, fechaVisita }))
+        borrarJSON(CLAVE_INTENTO)
+        return guardada
       }
+      // El servidor la rechazó: no quedó nada registrado.
+      borrarJSON(CLAVE_INTENTO)
+      // La rindieron desde la oficina: hay que abrir otra para seguir.
+      if (/ruta/i.test(e?.message || '')) await cargarRuta()
       // Cambió un precio o venció una oferta con el carrito armado: se traen
       // los valores nuevos para que el total vuelva a coincidir.
       if (/cobros suman|precio cargado/.test(e?.message || '')) await repreciar()
@@ -1136,7 +1225,8 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     if (!motivoLimpio) throw new Error('Elegí un motivo')
     const payload = {
       cliente_id: cliente.value.id,
-      resultado: 'NO_COMPRO',
+      // Cerrado o ausente no es lo mismo que "no quiso comprar".
+      resultado: { cerrado: 'CERRADO', ausente: 'AUSENTE' }[motivoLimpio] || 'NO_COMPRO',
       motivo_no_compra: [motivoLimpio, String(detalle || '').trim()].filter(Boolean).join(': '),
       lat,
       lng,
@@ -1145,13 +1235,15 @@ export const useAutoventaStore = defineStore('autoventa', () => {
       reparto_id: ruta.value.reparto_id,
     }
     if (!online.value || esClienteLocal.value) {
-      return _encolarVisita(payload)
+      const guardada = _encolarVisita(payload)
+      if (online.value) sincronizarCola()
+      return guardada
     }
     try {
       const data = _obj(await api.post('/api/pedidos/visitas', payload))
       return { offline: false, visita: data, pendiente: false }
     } catch (e) {
-      if (esErrorDeRed(e)) {
+      if (esFallaTemporal(e)) {
         _marcarSinRed()
         return _encolarVisita(payload)
       }
@@ -1176,19 +1268,31 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     const saldo = _round2(saldoBase || 0)
     if (montoNum > saldo + 0.005) throw new Error('El monto no puede superar el saldo pendiente')
 
+    // Si se corta sin respuesta, el mismo cobro se repite con la misma clave:
+    // el servidor lo reconoce y no descuenta dos veces.
+    const firma = `${objetivoId}|${montoNum}|${medio_pago}|${ruta.value.reparto_id}`
+    const previo = leerJSON(CLAVE_COBRO, null)
+    const clave = previo?.firma === firma ? previo.clave : nuevaKey()
+    guardarJSON(CLAVE_COBRO, { firma, clave })
+
     let data
     try {
       data = _obj(await api.post('/api/autoventa/cobro-saldo', {
         cliente_id: objetivoId,
         monto: montoNum,
         medio_pago,
-        idempotency_key: nuevaKey(),
+        idempotency_key: clave,
         reparto_id: ruta.value.reparto_id,
       }))
     } catch (e) {
-      if (esErrorDeRed(e)) _marcarSinRed()
+      if (esFallaTemporal(e)) {
+        _marcarSinRed()
+        throw new Error('Se cortó la conexión y no sabemos si el cobro entró. Cuando vuelva, tocá Cobrar otra vez con el mismo monto y medio: no se cobra dos veces.')
+      }
+      borrarJSON(CLAVE_COBRO)
       throw e
     }
+    borrarJSON(CLAVE_COBRO)
 
     const nuevoSaldo = Number(
       data?.cobro?.saldo_nuevo ?? data?.cliente?.saldo_cta_corriente ?? (saldo - montoNum)
@@ -1416,9 +1520,12 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     let subidas = 0
     let errores = 0
     try {
-      const pendientes = [...cola.value]
-      for (const op of pendientes) {
-        if (op.estado === 'error') continue
+      // Se busca de nuevo en cada vuelta: puede entrar otra venta mientras sube.
+      const vistas = new Set()
+      while (true) {
+        const op = cola.value.find(o => o.estado !== 'error' && !vistas.has(o.id))
+        if (!op) break
+        vistas.add(op.id)
         try {
           if (op.tipo === 'cliente') {
             await _sincronizarCliente(op)
@@ -1431,10 +1538,12 @@ export const useAutoventaStore = defineStore('autoventa', () => {
             subidas++
           }
         } catch (e) {
-          if (esErrorDeRed(e)) {
+          if (esFallaTemporal(e)) {
             _marcarSinRed()
             break
           }
+          // Venció la sesión: queda pendiente y sube al volver a entrar.
+          if (e?.status === 401) break
           if (op.tipo === 'cliente' && (e.status === 409 || e.status === 400) && op.payload.numero_documento) {
             // El cliente ya existía (por documento): reusarlo.
             try {
@@ -1510,7 +1619,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     esSoloPedido, hayEntregaAhora,
     ventaEnCurso, idempotencyKey, resultadoVenta,
     online, cola, negocio, sincronizadas, offlineMeta, preparandoOffline, offlineProgress,
-    sincronizando, pendientesCount, ventasPendientes, visitasPendientes,
+    cobrosSinSincronizar, sincronizando, pendientesCount, ventasPendientes, visitasPendientes,
     operacionesRutaPendientes, offlineListo, esClienteLocal,
     initOffline, prepararOffline, sincronizarCola, reintentarCola, probarConexion,
     buscarClientes, crearCliente, crearClienteOffline, obtenerZonas, obtenerListas,
