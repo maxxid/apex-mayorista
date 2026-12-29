@@ -21,7 +21,7 @@ from app.models.producto import Producto
 from app.models.usuario import Usuario
 from app.models.visita_cliente import VisitaCliente
 from app.schemas.common import RespuestaData, RespuestaLista
-from app.services import auditoria_service, autoventa_service, documentos_pdf, entrega_service, pedido_service
+from app.services import auditoria_service, autoventa_service, documentos_pdf, entrega_service, pedido_service, reparto_service
 
 router = APIRouter(prefix="/api/pedidos", tags=["Pedidos"])
 
@@ -90,6 +90,21 @@ def _pedido_to_dict(p: Pedido, incluir_items: bool = True) -> dict:
         "items": [_item_to_dict(i) for i in p.items] if incluir_items else [],
         "created_at": p.created_at.isoformat() if p.created_at else None,
         "updated_at": p.updated_at.isoformat() if p.updated_at else None,
+    }
+
+
+def _reparto_activo_dict(db: Session, pedido_id: int) -> Optional[dict]:
+    """Reparto activo donde está la parada pendiente del pedido, si la hay."""
+    rp = reparto_service.reparto_activo_de_pedido(db, pedido_id)
+    if not rp:
+        return None
+    reparto = rp.reparto
+    return {
+        "reparto_pedido_id": rp.id,
+        "id": reparto.id,
+        "estado": reparto.estado,
+        "zona_nombre": reparto.zona.nombre if reparto.zona else None,
+        "fecha": reparto.fecha.date().isoformat() if reparto.fecha else None,
     }
 
 
@@ -829,7 +844,9 @@ def obtener(
     if not pedido:
         raise HTTPException(status_code=404, detail="Pedido no encontrado")
     _autorizar_pedido(user, pedido)
-    return RespuestaData(data=_pedido_to_dict(pedido))
+    data = _pedido_to_dict(pedido)
+    data["reparto_activo"] = _reparto_activo_dict(db, pedido.id)
+    return RespuestaData(data=data)
 
 
 @router.get("/{pedido_id}/previsualizar", response_model=RespuestaData)

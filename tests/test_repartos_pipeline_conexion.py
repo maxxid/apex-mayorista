@@ -9,6 +9,8 @@
   Pipeline: primero se quita desde Repartos.
 - El flujo completo: Preparado → Repartos → EN_RUTA (abre caja) → entrega en
   Hoja de Ruta genera Venta y deja el pedido ENTREGADO.
+- El detalle del pedido informa su reparto activo (id, estado, zona) y cada
+  parada informa si el ticket/remito ya se imprimió.
 """
 
 from datetime import datetime, timezone
@@ -225,3 +227,75 @@ def test_flujo_preparado_reparto_en_ruta_y_entrega_en_hoja_de_ruta(db):
     db.refresh(rp)
     assert rp.estado_entrega == "ENTREGADO"
     assert db.query(Producto).filter(Producto.id == prod.id).first().stock_actual == 98
+
+
+def test_detalle_pedido_informa_reparto_activo_y_remito_impreso_en_parada(db):
+    from app.routers import pedidos as router_pedidos
+    from app.routers import repartos as router_repartos
+
+    zona = _zona(db)
+    prod = _producto(db)
+    cliente = _cliente(db, "RUTA-DET-1", zona)
+    pedido = _marcar_preparado(db, _pedido(db, cliente, prod))
+
+    # Sin reparto, el detalle no inventa un reparto activo.
+    assert router_pedidos.obtener(pedido.id, db=db, user=_admin(db)).data["reparto_activo"] is None
+
+    reparto = reparto_service.crear(db, FECHA, zona=zona)
+    reparto_service.agregar_pedido(db, reparto, pedido)
+
+    data = router_pedidos.obtener(pedido.id, db=db, user=_admin(db)).data
+    activo = data["reparto_activo"]
+    assert activo["id"] == reparto.id
+    assert activo["estado"] == "PLANIFICADO"
+    assert activo["zona_nombre"] == "Centro"
+    assert activo["fecha"] == FECHA.date().isoformat()
+
+    rp = reparto_service.reparto_activo_de_pedido(db, pedido.id)
+    parada = router_repartos._rp_to_dict(rp)
+    assert parada["remito_impreso"] is True
+    assert parada["estado_pedido"] == "PREPARADO"
+
+    # Al quitar la parada el pedido deja de estar en un reparto activo.
+    reparto_service.quitar_pedido(db, reparto, pedido.id)
+    assert router_pedidos.obtener(pedido.id, db=db, user=_admin(db)).data["reparto_activo"] is None
+
+    # De vuelta en el reparto, el detalle acompaña el estado hasta la calle.
+    reparto_service.agregar_pedido(db, reparto, pedido)
+    reparto_service.cambiar_estado(db, reparto, "EN_PREPARACION")
+    reparto_service.cambiar_estado(db, reparto, "CARGADO")
+    reparto_service.cambiar_estado(db, reparto, "EN_RUTA")
+    activo = router_pedidos.obtener(pedido.id, db=db, user=_admin(db)).data["reparto_activo"]
+    assert activo["id"] == reparto.id
+    assert activo["estado"] == "EN_RUTA"
+
+
+def test_contrato_tramo_a_pipeline_hoja_ruta_y_repartos():
+    from pathlib import Path
+
+    raiz = Path(__file__).resolve().parent.parent
+    pipeline = (raiz / "frontend" / "src" / "views" / "PipelineView.vue").read_text(encoding="utf-8")
+    hoja = (raiz / "frontend" / "src" / "views" / "HojaRutaView.vue").read_text(encoding="utf-8")
+    repartos = (raiz / "frontend" / "src" / "views" / "RepartosView.vue").read_text(encoding="utf-8")
+
+    # Pipeline: el detalle muestra el reparto activo y lleva a Repartos.
+    assert "detalle.reparto_activo" in pipeline
+    assert "En reparto #{{ detalle.reparto_activo.id }}" in pipeline
+    assert "irARepartos" in pipeline
+    assert "router.replace('/repartos')" in pipeline
+
+    # Hoja de Ruta: cierre con confirmación inline y estado del remito por parada.
+    assert "pideCerrar" in hoja
+    assert "¿Cerrar el reparto y rendir la caja?" in hoja
+    assert "p.remito_impreso" in hoja
+    assert "Remito impreso" in hoja
+    assert "Remito sin imprimir" in hoja
+    assert "confirm(" not in hoja
+
+    # Repartos: resalta en la calle / listo para salir, y distingue pendientes.
+    assert "claseReparto" in repartos
+    assert "Listo para salir" in repartos
+    assert "En la calle" in repartos
+    assert "Remito impreso" in repartos
+    assert "ayudaEstadoPendiente" in repartos
+    assert "confirm(" not in repartos

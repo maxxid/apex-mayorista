@@ -38,11 +38,35 @@
           type="button"
           class="w-full py-3 rounded-xl bg-slate-800 text-white text-xs font-bold disabled:opacity-50"
           :disabled="cerrando || hechas < detalle.pedidos.length"
-          @click="cerrarReparto"
+          @click="pideCerrar = true"
         >
           <i :class="cerrando ? 'fa-solid fa-circle-notch animate-spin' : 'fa-solid fa-clipboard-check'"></i>
           {{ cerrando ? 'Rindiendo…' : hechas < detalle.pedidos.length ? `Para rendir faltan ${detalle.pedidos.length - hechas} parada(s)` : 'Cerrar reparto y rendir' }}
         </button>
+        <div
+          v-if="pideCerrar && detalle.estado === 'EN_RUTA' && hechas >= detalle.pedidos.length"
+          class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 space-y-2"
+        >
+          <p class="text-xs font-bold text-slate-800 dark:text-slate-100">¿Cerrar el reparto y rendir la caja?</p>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400">Se cierra la caja del reparto. Después no se pueden cargar más entregas ni cobros.</p>
+          <div class="flex gap-2">
+            <button
+              type="button"
+              class="flex-1 py-2.5 rounded-lg bg-slate-800 text-white text-xs font-bold disabled:opacity-50"
+              :disabled="cerrando"
+              @click="cerrarReparto"
+            >
+              <i :class="cerrando ? 'fa-solid fa-circle-notch animate-spin' : 'fa-solid fa-clipboard-check'"></i>
+              {{ cerrando ? 'Rindiendo…' : 'Cerrar reparto y rendir' }}
+            </button>
+            <button
+              type="button"
+              class="px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 disabled:opacity-50"
+              :disabled="cerrando"
+              @click="pideCerrar = false"
+            >Cancelar</button>
+          </div>
+        </div>
       </div>
 
       <p
@@ -76,21 +100,32 @@
             <span v-if="ordenVisita[p.pedido_id]" class="block mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">Visita {{ ordenVisita[p.pedido_id] }}</span>
           </div>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500">{{ p.numero }}</span>
           <span class="text-xs text-slate-500 dark:text-slate-400">{{ condicionLabel(p.condicion_pago) }}</span>
-          <span v-if="p.anticipo > 0" class="text-xs font-semibold text-emerald-700 dark:text-emerald-300">Ya pagó {{ fc(p.anticipo) }}</span>
-          <button type="button" class="ml-auto min-h-[40px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-500" @click="ir(p)">
-            <i class="fa-solid fa-diamond-turn-right"></i> Ir
-          </button>
-          <button
-            v-if="p.estado_entrega === 'PENDIENTE' && detalle.estado === 'EN_RUTA'"
-            type="button"
-            class="min-h-[40px] px-4 rounded-lg bg-emerald-600 text-white text-xs font-bold"
-            @click="abrirEntrega(p)"
+          <span
+            class="text-[10px] font-bold px-1.5 py-0.5 rounded"
+            :class="p.remito_impreso
+              ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+              : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'"
+            :title="p.remito_impreso ? 'El ticket/remito ya salió impreso desde Pipeline' : 'El ticket/remito todavía no se imprimió'"
           >
-            <i class="fa-solid fa-box-open mr-1"></i> Entregar
-          </button>
+            <i class="fa-solid fa-print mr-1"></i>{{ p.remito_impreso ? 'Remito impreso' : 'Remito sin imprimir' }}
+          </span>
+          <span v-if="p.anticipo > 0" class="text-xs font-semibold text-emerald-700 dark:text-emerald-300">Ya pagó {{ fc(p.anticipo) }}</span>
+          <div class="ml-auto flex items-center gap-2">
+            <button type="button" class="min-h-[40px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-500" @click="ir(p)">
+              <i class="fa-solid fa-diamond-turn-right"></i> Ir
+            </button>
+            <button
+              v-if="p.estado_entrega === 'PENDIENTE' && detalle.estado === 'EN_RUTA'"
+              type="button"
+              class="min-h-[40px] px-4 rounded-lg bg-emerald-600 text-white text-xs font-bold"
+              @click="abrirEntrega(p)"
+            >
+              <i class="fa-solid fa-box-open mr-1"></i> Entregar
+            </button>
+          </div>
         </div>
       </div>
 
@@ -195,11 +230,68 @@
           <input type="file" accept="image/*" capture="environment" class="mt-1 block w-full text-xs" @change="leerFoto" />
         </label>
 
-        <div class="grid grid-cols-2 gap-2 pt-1">
-          <button type="button" class="py-3 rounded-lg border border-rose-200 text-rose-600 text-xs font-bold disabled:opacity-50" :disabled="guardandoEntrega" @click="sinEntrega('RECHAZADO')">Rechazado</button>
-          <button type="button" class="py-3 rounded-lg border border-amber-200 text-amber-700 dark:text-amber-300 text-xs font-bold disabled:opacity-50" :disabled="guardandoEntrega" @click="sinEntrega('REPROGRAMADO')">Reprogramar</button>
+        <div
+          v-if="pideSinEntrega"
+          class="rounded-lg border p-2.5 space-y-2"
+          :class="pideSinEntrega === 'RECHAZADO'
+            ? 'border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-900/20'
+            : 'border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-900/20'"
+        >
+          <p class="text-xs font-semibold" :class="pideSinEntrega === 'RECHAZADO' ? 'text-rose-700 dark:text-rose-300' : 'text-amber-800 dark:text-amber-200'">
+            {{ pideSinEntrega === 'REPROGRAMADO'
+              ? '¿Reprogramar? No se entrega ni se cobra nada: el pedido queda pendiente para otro reparto.'
+              : '¿Marcar como rechazado? No se entrega ni se cobra nada y el pedido termina acá.' }}
+          </p>
+          <div class="flex gap-2">
+            <button
+              type="button"
+              class="flex-1 py-2.5 rounded-lg text-white text-xs font-bold disabled:opacity-50"
+              :class="pideSinEntrega === 'RECHAZADO' ? 'bg-rose-600' : 'bg-amber-600'"
+              :disabled="guardandoEntrega"
+              @click="confirmarSinEntrega"
+            >{{ pideSinEntrega === 'RECHAZADO' ? 'Sí, rechazar' : 'Sí, reprogramar' }}</button>
+            <button
+              type="button"
+              class="px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 disabled:opacity-50"
+              :disabled="guardandoEntrega"
+              @click="pideSinEntrega = null"
+            >Cancelar</button>
+          </div>
         </div>
-        <button type="button" class="w-full py-3 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-50" :disabled="guardandoEntrega || cobroDeMas || !algoEntregado" @click="confirmarEntrega(null)">
+        <div class="grid grid-cols-2 gap-2 pt-1">
+          <button type="button" class="py-3 rounded-lg border border-rose-200 text-rose-600 text-xs font-bold disabled:opacity-50" :disabled="guardandoEntrega" @click="pedirSinEntrega('RECHAZADO')">Rechazado</button>
+          <button type="button" class="py-3 rounded-lg border border-amber-200 text-amber-700 dark:text-amber-300 text-xs font-bold disabled:opacity-50" :disabled="guardandoEntrega" @click="pedirSinEntrega('REPROGRAMADO')">Reprogramar</button>
+        </div>
+        <div
+          v-if="pideConfirmarDeuda && entregaDeuda > 0"
+          class="rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-900/20 p-2.5 space-y-2"
+        >
+          <p class="text-xs font-semibold text-amber-800 dark:text-amber-200">
+            El cliente no paga todo: quedan {{ fc(entregaDeuda) }} como deuda en su cuenta. ¿Confirmar la entrega?
+          </p>
+          <div class="flex gap-2">
+            <button
+              type="button"
+              class="flex-1 py-2.5 rounded-lg bg-emerald-600 text-white text-xs font-bold disabled:opacity-50"
+              :disabled="guardandoEntrega"
+              @click="confirmarEntrega(null)"
+            >
+              <i :class="guardandoEntrega ? 'fa-solid fa-circle-notch animate-spin' : 'fa-solid fa-check'"></i>{{ guardandoEntrega ? 'Guardando…' : 'Sí, confirmar entrega' }}
+            </button>
+            <button
+              type="button"
+              class="px-3 py-2.5 rounded-lg border border-amber-200 dark:border-amber-900 text-xs font-semibold text-amber-800 dark:text-amber-200 disabled:opacity-50"
+              :disabled="guardandoEntrega"
+              @click="pideConfirmarDeuda = false"
+            >Volver</button>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="w-full py-3 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-50"
+          :disabled="guardandoEntrega || cobroDeMas || !algoEntregado"
+          @click="intentarConfirmarEntrega"
+        >
           <i :class="guardandoEntrega ? 'fa-solid fa-circle-notch animate-spin' : 'fa-solid fa-check'"></i>
           {{ guardandoEntrega ? 'Guardando…' : algoEntregado ? 'Confirmar entrega' : 'Indicá qué entregaste' }}
         </button>
@@ -209,7 +301,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, nextTick, onMounted } from 'vue'
+import { ref, reactive, computed, nextTick, onMounted, watch } from 'vue'
 import api from '@/services/api'
 import { useToastStore } from '@/stores/toasts'
 import { formatCurrency as fc } from '@/composables/useUtils'
@@ -227,6 +319,7 @@ const detalle = ref(null)
 const caja = ref(null)
 const cargando = ref(false)
 const cerrando = ref(false)
+const pideCerrar = ref(false)
 
 const showEntrega = ref(false)
 const entregaTarget = ref(null)
@@ -234,6 +327,8 @@ const entregaItems = ref([])
 const entregaCantidades = reactive({})
 const cobros = ref([])
 const guardandoEntrega = ref(false)
+const pideConfirmarDeuda = ref(false)
+const pideSinEntrega = ref(null)
 const firmaCanvas = ref(null)
 const firmaData = ref(null)
 const fotoData = ref(null)
@@ -259,6 +354,9 @@ const entregaDiferencia = computed(() => aCobrar.value - cobrado.value)
 const entregaDeuda = computed(() => entregaDiferencia.value > 0.02 ? entregaDiferencia.value : 0)
 const hechas = computed(() => (detalle.value?.pedidos || []).filter(p => p.estado_entrega !== 'PENDIENTE').length)
 const cobroDeMas = computed(() => entregaDiferencia.value < -0.02)
+watch(entregaDeuda, (valor) => {
+  if (valor <= 0) pideConfirmarDeuda.value = false
+})
 
 // En qué orden se fue visitando: es lo que aprende el recorrido de la zona.
 const ordenVisita = computed(() => Object.fromEntries(
@@ -303,6 +401,9 @@ async function cargarCaja() {
 }
 
 async function seleccionar(r) {
+  pideCerrar.value = false
+  pideConfirmarDeuda.value = false
+  pideSinEntrega.value = null
   try {
     detalle.value = _obj(await api.get(`/api/repartos/${r.id}`))
     await cargarCaja()
@@ -320,6 +421,8 @@ function abrirEntrega(p) {
   ubicacion = _geolocalizacion()
   firmaData.value = null
   fotoData.value = null
+  pideConfirmarDeuda.value = false
+  pideSinEntrega.value = null
   modoEntrega.value = 'total'
   showEntrega.value = true
   nextTick(prepararCanvas)
@@ -415,18 +518,33 @@ function _geolocalizacion() {
   })
 }
 
-function sinEntrega(estado) {
-  const pregunta = estado === 'REPROGRAMADO'
-    ? '¿Reprogramar? No se entrega ni se cobra nada: el pedido queda pendiente para otro reparto.'
-    : '¿Marcar como rechazado? No se entrega ni se cobra nada y el pedido termina acá.'
-  if (confirm(pregunta)) confirmarEntrega(estado)
+function pedirSinEntrega(estado) {
+  pideConfirmarDeuda.value = false
+  pideSinEntrega.value = estado
+}
+
+async function confirmarSinEntrega() {
+  const estado = pideSinEntrega.value
+  if (!estado || guardandoEntrega.value) return
+  pideSinEntrega.value = null
+  await confirmarEntrega(estado)
+}
+
+function intentarConfirmarEntrega() {
+  if (!entregaTarget.value || guardandoEntrega.value) return
+  if (!esCuenta.value && entregaDeuda.value > 0) {
+    pideSinEntrega.value = null
+    pideConfirmarDeuda.value = true
+    return
+  }
+  confirmarEntrega(null)
 }
 
 async function confirmarEntrega(forzado) {
   if (!entregaTarget.value || guardandoEntrega.value) return
-  if (!forzado && !esCuenta.value && entregaDeuda.value > 0
-    && !confirm(`El cliente no paga todo: quedan ${fc(entregaDeuda.value)} como deuda en su cuenta. ¿Confirmar la entrega?`)) return
   guardandoEntrega.value = true
+  pideConfirmarDeuda.value = false
+  pideSinEntrega.value = null
   const parada = entregaTarget.value.reparto_pedido_id
   try {
     const items = entregaItems.value.map(i => ({
@@ -478,11 +596,12 @@ async function confirmarEntrega(forzado) {
 }
 
 async function cerrarReparto() {
-  if (!detalle.value) return
-  if (!confirm('¿Cerrar el reparto y rendir la caja?')) return
+  if (!detalle.value || cerrando.value) return
+  if (hechas.value < detalle.value.pedidos.length) { pideCerrar.value = false; return }
   cerrando.value = true
   try {
     const resumen = _obj(await api.post(`/api/caja-reparto/reparto/${detalle.value.id}/cerrar`, {}))
+    pideCerrar.value = false
     toast.success(`Caja cerrada. Total rendido: ${fc(resumen.total)}`)
     await seleccionar(detalle.value)
   } catch (e) {

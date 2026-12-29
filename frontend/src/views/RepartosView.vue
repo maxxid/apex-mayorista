@@ -45,15 +45,23 @@
           v-for="r in repartos"
           :key="r.id"
           type="button"
-          class="w-full text-left bg-white dark:bg-slate-900 rounded-xl border p-3 transition"
-          :class="detalle?.id === r.id ? 'border-brand-400' : 'border-slate-200 dark:border-slate-800'"
+          class="w-full text-left rounded-xl border p-3 transition"
+          :class="claseReparto(r)"
           @click="seleccionar(r)"
         >
           <div class="flex items-center justify-between gap-2">
             <span class="text-sm font-semibold text-slate-800 dark:text-slate-100">#{{ r.id }} · {{ r.zona_nombre || 'Sin zona' }}</span>
-            <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">{{ ESTADO[r.estado] || r.estado }}</span>
+            <span class="text-[9px] font-bold px-1.5 py-0.5 rounded" :class="claseEstadoReparto(r.estado)">{{ ESTADO[r.estado] || r.estado }}</span>
           </div>
           <p class="text-[11px] text-slate-400 mt-1">{{ r.paradas }} parada(s) · {{ r.repartidor_nombre || 'Sin repartidor' }}</p>
+          <p
+            v-if="textoEstadoReparto(r.estado)"
+            class="text-[11px] font-semibold mt-1 flex items-center gap-1.5"
+            :class="r.estado === 'EN_RUTA' ? 'text-emerald-700 dark:text-emerald-300' : 'text-sky-700 dark:text-sky-300'"
+          >
+            <i class="fa-solid" :class="r.estado === 'EN_RUTA' ? 'fa-truck-fast' : 'fa-flag-checkered'"></i>
+            {{ textoEstadoReparto(r.estado) }}
+          </p>
         </button>
         <p v-if="!repartos.length" class="text-xs text-slate-400 py-6 text-center">No hay repartos para la fecha.</p>
         <template v-if="otrosDias.length">
@@ -62,15 +70,23 @@
             v-for="r in otrosDias"
             :key="r.id"
             type="button"
-            class="w-full text-left bg-white dark:bg-slate-900 rounded-xl border p-3 transition"
-            :class="detalle?.id === r.id ? 'border-brand-400' : 'border-amber-200 dark:border-amber-900/60'"
+            class="w-full text-left rounded-xl border p-3 transition"
+            :class="claseReparto(r, true)"
             @click="seleccionar(r)"
           >
             <div class="flex items-center justify-between gap-2">
               <span class="text-sm font-semibold text-slate-800 dark:text-slate-100">#{{ r.id }} · {{ dia(r.fecha) }} · {{ r.zona_nombre || 'Sin zona' }}</span>
-              <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">{{ ESTADO[r.estado] || r.estado }}</span>
+              <span class="text-[9px] font-bold px-1.5 py-0.5 rounded" :class="claseEstadoReparto(r.estado)">{{ ESTADO[r.estado] || r.estado }}</span>
             </div>
             <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{{ r.paradas }} parada(s) · {{ r.repartidor_nombre || 'Sin repartidor' }}</p>
+            <p
+              v-if="textoEstadoReparto(r.estado)"
+              class="text-[11px] font-semibold mt-1 flex items-center gap-1.5"
+              :class="r.estado === 'EN_RUTA' ? 'text-emerald-700 dark:text-emerald-300' : 'text-sky-700 dark:text-sky-300'"
+            >
+              <i class="fa-solid" :class="r.estado === 'EN_RUTA' ? 'fa-truck-fast' : 'fa-flag-checkered'"></i>
+              {{ textoEstadoReparto(r.estado) }}
+            </p>
           </button>
         </template>
       </div>
@@ -118,12 +134,45 @@
             </select>
             <span v-if="!detalle.repartidor_id" class="text-amber-600 dark:text-amber-400">Sin repartidor, nadie lo ve en su Hoja de Ruta.</span>
           </label>
-          <p v-if="detalle.estado === 'EN_RUTA'" class="text-xs text-slate-500 dark:text-slate-400">
-            Se cierra al rendir la plata, desde
-            <router-link to="/caja" class="font-semibold text-brand-600 dark:text-brand-300 underline">Arqueos y Caja</router-link>.
+          <p v-if="detalle.estado === 'CARGADO'" class="text-xs font-semibold text-sky-700 dark:text-sky-300">
+            <i class="fa-solid fa-flag-checkered mr-1"></i>Listo para salir: cuando salga, pasalo a En ruta.
           </p>
+          <div
+            v-if="detalle.estado === 'EN_RUTA'"
+            class="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-900/20 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200"
+          >
+            <span class="min-w-0 flex-1">
+              <i class="fa-solid fa-truck-fast mr-1"></i>En la calle: el repartidor lo ve en su Hoja de Ruta y lo cierra al rendir la caja.
+            </span>
+            <router-link
+              to="/hoja-ruta"
+              class="shrink-0 inline-flex items-center gap-1 rounded-lg bg-emerald-600 text-white px-3 py-1.5 font-bold hover:bg-emerald-700"
+            >
+              <i class="fa-solid fa-route"></i> Abrir Hoja de Ruta
+            </router-link>
+          </div>
           <div v-if="warnings.length" class="space-y-1">
             <p v-for="(w, i) in warnings" :key="i" class="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 rounded-lg p-2">{{ w }}</p>
+          </div>
+          <div
+            v-if="pideSalirSinRepartidor && siguienteEstado === 'EN_RUTA'"
+            class="flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 p-2 text-xs text-amber-800 dark:text-amber-200"
+          >
+            <span class="flex-1 min-w-[180px]">
+              Este reparto no tiene repartidor: nadie lo va a ver en su Hoja de Ruta. ¿Sacarlo igual?
+            </span>
+            <button
+              type="button"
+              class="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-bold disabled:opacity-50"
+              :disabled="ocupado"
+              @click="confirmarSalidaSinRepartidor"
+            >Sí, pasar a En ruta</button>
+            <button
+              type="button"
+              class="px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-800 font-semibold disabled:opacity-50"
+              :disabled="ocupado"
+              @click="pideSalirSinRepartidor = false"
+            >Cancelar</button>
           </div>
         </div>
 
@@ -157,7 +206,16 @@
                 <p class="text-sm font-medium text-slate-800 dark:text-slate-100 line-clamp-2 sm:line-clamp-1">{{ p.cliente_nombre }}</p>
                 <p v-if="p.origen_recorrido === 'UBICADO'" class="text-[11px] font-medium text-brand-600 dark:text-brand-300">Nuevo en el recorrido: ubicado por cercanía</p>
                 <p v-else-if="p.origen_recorrido === 'SIN_DATO'" class="text-[11px] font-medium text-amber-600 dark:text-amber-400">Nuevo y sin ubicación: acomodalo a mano</p>
-                <p class="text-[11px] text-slate-400 truncate">{{ p.numero }} · {{ p.direccion || 'Sin dirección' }}</p>
+                <p class="text-[11px] text-slate-400 flex items-center gap-1.5 min-w-0">
+                  <span class="shrink-0">{{ p.numero }}</span>
+                  <span
+                    class="shrink-0 text-[9px] font-bold px-1 py-0.5 rounded"
+                    :class="p.remito_impreso
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                      : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'"
+                  >{{ p.remito_impreso ? 'Remito impreso' : 'Remito sin imprimir' }}</span>
+                  <span class="truncate">· {{ p.direccion || 'Sin dirección' }}</span>
+                </p>
                 <p class="sm:hidden text-xs font-mono-data font-bold text-slate-700 dark:text-slate-200">{{ fc(p.total) }}</p>
               </div>
               <span class="hidden sm:inline text-xs font-mono-data font-bold text-slate-700 dark:text-slate-200">{{ fc(p.total) }}</span>
@@ -196,9 +254,15 @@
                       : p.estado === 'REPROGRAMADO'
                         ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
                         : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'"
+                    :title="ayudaEstadoPendiente(p.estado)"
                   >{{ p.estado }}</span>
                   <span class="truncate">· {{ p.direccion || 'Sin dirección' }}</span>
                 </span>
+                <span
+                  v-if="p.estado === 'PREPARADO' || p.estado === 'REPROGRAMADO'"
+                  class="block text-[10px] mt-0.5"
+                  :class="p.estado === 'PREPARADO' ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'"
+                >{{ p.estado === 'PREPARADO' ? 'Remito impreso · va aunque no sea su día de visita' : 'Quedó para otro reparto · cargalo si corresponde a esta zona' }}</span>
                 <span v-if="p.motivo && detalle.zona_id" class="block text-[11px] text-amber-600 dark:text-amber-400">{{ p.motivo }}</span>
               </span>
               <span class="text-xs font-mono-data text-slate-600 dark:text-slate-300">{{ fc(p.total) }}</span>
@@ -292,6 +356,7 @@ const otrasZonas = ref(false)
 const ocupado = ref(false)
 const imprimiendo = ref('')
 const pideDescartar = ref(false)
+const pideSalirSinRepartidor = ref(false)
 
 const ESTADO = {
   PLANIFICADO: 'Planificado', EN_PREPARACION: 'En preparación', CARGADO: 'Cargado', EN_RUTA: 'En ruta', CERRADO: 'Cerrado',
@@ -300,6 +365,35 @@ const editable = computed(() => ['PLANIFICADO', 'EN_PREPARACION'].includes(detal
 const sinSalir = computed(() => editable.value || detalle.value?.estado === 'CARGADO')
 const fechaReparto = computed(() => String(detalle.value?.fecha || '').slice(0, 10))
 function dia(f) { return String(f || '').slice(0, 10).split('-').reverse().slice(0, 2).join('/') }
+function claseReparto(r, otroDia = false) {
+  const base = 'w-full text-left rounded-xl border p-3 transition'
+  const elegido = detalle.value?.id === r.id
+  if (r.estado === 'EN_RUTA') {
+    return `${base} border-emerald-300 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-900/10 ${elegido ? 'ring-1 ring-brand-400' : ''}`
+  }
+  if (r.estado === 'CARGADO') {
+    return `${base} border-sky-300 dark:border-sky-800 bg-sky-50/50 dark:bg-sky-900/10 ${elegido ? 'ring-1 ring-brand-400' : ''}`
+  }
+  if (elegido) return `${base} border-brand-400 bg-white dark:bg-slate-900`
+  if (otroDia) return `${base} border-amber-200 dark:border-amber-900/60 bg-white dark:bg-slate-900`
+  return `${base} border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900`
+}
+function claseEstadoReparto(estado) {
+  if (estado === 'EN_RUTA') return 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+  if (estado === 'CARGADO') return 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-200'
+  if (estado === 'EN_PREPARACION') return 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+  return 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+}
+function textoEstadoReparto(estado) {
+  if (estado === 'EN_RUTA') return 'En la calle · se cierra al rendir la caja'
+  if (estado === 'CARGADO') return 'Listo para salir · pasalo a En ruta'
+  return ''
+}
+function ayudaEstadoPendiente(estado) {
+  if (estado === 'PREPARADO') return 'Remito impreso: se puede cargar aunque el cliente tenga otro día de visita'
+  if (estado === 'REPROGRAMADO') return 'Quedó pendiente de otro reparto'
+  return 'Confirmado: sigue la regla de zona y día de visita'
+}
 
 const SIGUIENTE = { PLANIFICADO: 'EN_PREPARACION', EN_PREPARACION: 'CARGADO', CARGADO: 'EN_RUTA' }
 const siguienteEstado = computed(() => detalle.value ? SIGUIENTE[detalle.value.estado] : null)
@@ -375,6 +469,7 @@ async function armarAuto() {
 async function seleccionar(r) {
   warnings.value = []
   pideDescartar.value = false
+  pideSalirSinRepartidor.value = false
   try {
     const resp = await api.get(`/api/repartos/${r.id}`)
     detalle.value = _obj(resp)
@@ -502,6 +597,7 @@ async function ordenarRecorrido() {
 async function cambiarEstado(estado) {
   if (ocupado.value) return
   ocupado.value = true
+  pideSalirSinRepartidor.value = false
   try {
     const resp = await api.post(`/api/repartos/${detalle.value.id}/estado`, { estado })
     const data = _obj(resp)
@@ -562,6 +658,13 @@ async function imprimir(que) {
     link.click()
     link.remove()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
+    if (que === 'remitos') {
+      // El PDF ya marca los remitos como impresos: refrescamos las paradas.
+      try {
+        const actualizado = _obj(await api.get(`/api/repartos/${r.id}`))
+        if (detalle.value?.id === r.id) detalle.value = actualizado
+      } catch { /* el PDF ya se descargó */ }
+    }
   } catch (e) {
     let mensaje = e?.message
     try { mensaje = JSON.parse(e.data.detail).detail || mensaje } catch { /* no era JSON */ }
@@ -573,9 +676,16 @@ async function imprimir(que) {
 
 function avanzar() {
   if (!siguienteEstado.value) return
-  if (siguienteEstado.value === 'EN_RUTA' && !detalle.value.repartidor_id
-    && !confirm('Este reparto no tiene repartidor: nadie lo va a ver en su Hoja de Ruta. ¿Sacarlo igual?')) return
+  if (siguienteEstado.value === 'EN_RUTA' && !detalle.value.repartidor_id) {
+    pideSalirSinRepartidor.value = true
+    return
+  }
   cambiarEstado(siguienteEstado.value)
+}
+
+function confirmarSalidaSinRepartidor() {
+  pideSalirSinRepartidor.value = false
+  if (siguienteEstado.value === 'EN_RUTA' && !ocupado.value) cambiarEstado('EN_RUTA')
 }
 
 async function asignarRepartidor(select) {
@@ -585,6 +695,7 @@ async function asignarRepartidor(select) {
       repartidor_id: select.value ? Number(select.value) : null,
     })
     detalle.value = _obj(resp)
+    pideSalirSinRepartidor.value = false
     toast.success('Repartidor actualizado')
     await cargarRepartos()
   } catch (e) {

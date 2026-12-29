@@ -136,6 +136,13 @@ const ORIGEN_LABEL = {
   TELEFONO: 'Teléfono',
   MOSTRADOR: 'Mostrador',
 }
+const REPARTO_ESTADO_LABEL = {
+  PLANIFICADO: 'Planificado',
+  EN_PREPARACION: 'En preparación',
+  CARGADO: 'Cargado',
+  EN_RUTA: 'En ruta',
+  CERRADO: 'Cerrado',
+}
 
 // Estado de interacción
 const arrastrando = ref(null)
@@ -322,6 +329,10 @@ function pagosLabel(v) {
 
 function origenLabel(v) {
   return ORIGEN_LABEL[v] || v || '—'
+}
+
+function labelRepartoEstado(v) {
+  return REPARTO_ESTADO_LABEL[v] || v || ''
 }
 
 function hoyAr() {
@@ -870,9 +881,21 @@ function irAHojaRuta() {
   else router.push('/hoja-ruta')
 }
 
+function irARepartos() {
+  // Mismo criterio que irAHojaRuta: el detalle abierto no deja una entrada
+  // extra en el historial al saltar a Repartos.
+  const conEntradaOverlay = pilaOverlays.length > 0
+  cerrarOverlaysParaNavegar()
+  if (conEntradaOverlay) router.replace('/repartos')
+  else router.push('/repartos')
+}
+
 const movimientosDetalle = computed(() => detalle.value ? movimientos(detalle.value.estado) : [])
 const mostrarLinkHojaRuta = computed(() =>
   detalle.value && ['EN_RUTA', 'REPROGRAMADO', 'ENTREGADO', 'RECHAZADO'].includes(detalle.value.estado)
+)
+const puedeVerRepartos = computed(() =>
+  ['admin', 'encargado'].includes(authStore.currentUser?.rol)
 )
 const whatsappLink = computed(() => {
   const raw = detalle.value?.cliente_telefono
@@ -1392,6 +1415,35 @@ onUnmounted(() => {
                     <i class="fa-brands fa-whatsapp"></i> WhatsApp
                   </a>
                 </div>
+              </div>
+
+              <!-- Reparto activo: en qué hoja de ruta está cargado el pedido -->
+              <button
+                v-if="detalle.reparto_activo && puedeVerRepartos"
+                type="button"
+                class="w-full flex items-center justify-between gap-2 rounded-xl border border-brand-200 dark:border-brand-900 bg-brand-50 dark:bg-brand-900/20 px-3 py-2.5 text-left transition-colors hover:bg-brand-100/70 dark:hover:bg-brand-900/30 outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+                @click="irARepartos"
+              >
+                <span class="min-w-0">
+                  <span class="block text-xs font-bold text-brand-700 dark:text-brand-300">
+                    <i class="fa-solid fa-route mr-1"></i>En reparto #{{ detalle.reparto_activo.id }} ({{ labelRepartoEstado(detalle.reparto_activo.estado) }})
+                  </span>
+                  <span class="block text-[11px] text-brand-600/80 dark:text-brand-300/80 truncate">
+                    {{ detalle.reparto_activo.zona_nombre || 'Sin zona' }} · Ver en Repartos
+                  </span>
+                </span>
+                <i class="fa-solid fa-chevron-right text-[10px] text-brand-500 shrink-0"></i>
+              </button>
+              <div
+                v-else-if="detalle.reparto_activo"
+                class="w-full rounded-xl border border-brand-200 dark:border-brand-900 bg-brand-50 dark:bg-brand-900/20 px-3 py-2.5"
+              >
+                <p class="text-xs font-bold text-brand-700 dark:text-brand-300">
+                  <i class="fa-solid fa-route mr-1"></i>En reparto #{{ detalle.reparto_activo.id }} ({{ labelRepartoEstado(detalle.reparto_activo.estado) }})
+                </p>
+                <p class="text-[11px] text-brand-600/80 dark:text-brand-300/80">
+                  {{ detalle.reparto_activo.zona_nombre || 'Sin zona' }} · Se gestiona en Repartos
+                </p>
               </div>
 
               <!-- Datos -->

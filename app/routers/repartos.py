@@ -60,6 +60,7 @@ def _rp_to_dict(rp: RepartoPedido, origen_recorrido: Optional[str] = None) -> di
         # APRENDIDO | UBICADO | SIN_DATO (ver recorrido_service)
         "origen_recorrido": origen_recorrido,
         "estado_pedido": pedido.estado if pedido else None,
+        "remito_impreso": bool(pedido.remito_impreso) if pedido else False,
         "cliente_id": cliente.id if cliente else None,
         "cliente_nombre": cliente.nombre if cliente else None,
         "direccion": cliente.direccion if cliente else None,

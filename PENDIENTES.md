@@ -111,6 +111,13 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Tramo A — Pipeline ↔ Repartos ↔ Hoja de Ruta (29/12/2026)
+
+- **Pipeline, detalle del pedido:** `GET /api/pedidos/{id}` agrega `reparto_activo` (`id`, `estado`, `zona_nombre`, `fecha`, `reparto_pedido_id`) usando `reparto_service.reparto_activo_de_pedido`. El detalle muestra “En reparto #X (estado)” con acceso a Repartos para admin/encargado (para otros roles, aviso informativo); al navegar se reemplaza la entrada del overlay en el historial.
+- **Hoja de Ruta:** “Cerrar reparto y rendir” ya no usa `confirm()`: abre una confirmación inline con Cancelar / Cerrar reparto y rendir y estado de ocupado. También pasaron a confirmaciones inline el rechazo/reprogramación y la entrega con deuda. Cada parada muestra si el ticket/remito está impreso o sin imprimir (`_rp_to_dict` incorpora `remito_impreso`).
+- **Repartos:** las tarjetas resaltan `EN_RUTA` (verde, “En la calle”) y `CARGADO` (celeste, “Listo para salir”); el detalle de un reparto en ruta enlaza a Hoja de Ruta. Los pedidos pendientes distinguen y explican `PREPARADO` (“Remito impreso · va aunque no sea su día de visita”) y `REPROGRAMADO`, y cada parada muestra el estado del remito (se refresca al imprimir los remitos). Pasar a En ruta sin repartidor pide confirmación inline en lugar de `confirm()`.
+- **Verificación:** `tests/test_repartos_pipeline_conexion.py` (detalle con reparto activo + `remito_impreso` en la parada, contrato UI de las tres pantallas); suite completa en verde y `frontend/dist` recompilado.
+
 ### Flujo 8 — entregar y cobrar (29/12/2026)
 
 - **Todo o nada:** venta, stock, cobro, deuda y devoluciones se guardan juntos. Dos toques o un reintento por mala señal no duplican la entrega; si se perdió la respuesta, la pantalla se da cuenta y avisa.
