@@ -32,6 +32,24 @@ def _get_afip_config(db: DbSession) -> dict:
     return get_afip_config(db)
 
 
+def _resolver_archivos_afip(cfg: dict) -> tuple[Optional[str], Optional[str]]:
+    """Devuelve (cert_path, key_path) listos para OpenSSL.
+
+    El certificado puede venir en PEM desde la DB (se escribe a un temporal).
+    La clave privada solo se acepta como archivo existente en el servidor
+    apuntado por AFIP_KEY: nunca se lee de la DB ni se guarda en ella.
+    """
+    cert_val = cfg.get("cert", "") or os.getenv("AFIP_CERT", "")
+    key_val = cfg.get("key", "") or os.getenv("AFIP_KEY", "")
+    cert_path = cert_val if cert_val and os.path.exists(cert_val) else None
+    key_path = key_val if key_val and os.path.exists(key_val) else None
+    if not cert_path and cert_val:
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.crt', delete=False) as f:
+            f.write(cert_val)
+            cert_path = f.name
+    return cert_path, key_path
+
+
 def _get_wsaa_url(mode: str) -> str:
     if mode == "production":
         return "https://wsaa.afip.gov.ar/ws/services/LoginCms"
@@ -74,48 +92,22 @@ def _autenticar_zeep(db: DbSession) -> tuple[str, str]:
 
     cfg = _get_afip_config(db)
 
-    import tempfile
     import subprocess
 
-    from app.services.afip_csr_service import _decrypt_key
-    _encryption_secret = "erp-afip-key-encryption-v1"
-
-    cert_val = cfg.get("cert", "") or os.getenv("AFIP_CERT", "")
-    key_val = cfg.get("key", "") or os.getenv("AFIP_KEY", "")
-
-    cert_path = cert_val if os.path.exists(cert_val) else None
-    key_path = key_val if os.path.exists(key_val) else None
-
-    if not cert_path and cert_val:
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.crt', delete=False) as f:
-            f.write(cert_val)
-            cert_path = f.name
-        logger.info(f"Temp cert written to {cert_path}, size={len(cert_val)}")
-    if not key_path and key_val:
-        try:
-            decrypted_key = _decrypt_key(key_val, _encryption_secret)
-        except Exception:
-            decrypted_key = key_val.encode()
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.key', delete=False) as f:
-            f.write(decrypted_key.decode())
-            key_path = f.name
-        logger.info(f"Temp key written to {key_path}, size={len(decrypted_key)}")
-        key_verify = subprocess.run(
-            ['/usr/bin/openssl', 'rsa', '-in', key_path, '-check', '-noout'],
-            capture_output=True, text=True
+    cert_path, key_path = _resolver_archivos_afip(cfg)
+    if not cert_path:
+        raise ValueError("AFIP certificado no configurado. Cargalo en Ajustes > AFIP o configurá AFIP_CERT.")
+    if not key_path:
+        raise ValueError(
+            "AFIP clave privada no configurada en el servidor. "
+            "Guardá el archivo .key y configurá su ruta con AFIP_KEY."
         )
-        logger.info(f"openssl rsa verify: rc={key_verify.returncode}, stderr={key_verify.stderr.strip()[:200]}")
 
     result_verify = subprocess.run(
         ['/usr/bin/openssl', 'x509', '-noout', '-in', cert_path],
         capture_output=True, text=True
     )
     logger.info(f"openssl x509 verify cert: rc={result_verify.returncode}, stdout={result_verify.stdout.strip()}, stderr={result_verify.stderr.strip()[:200]}")
-
-    if not cert_path:
-        raise ValueError("AFIP certificado no configurado. Configurarlo en Ajustes > AFIP.")
-    if not key_path:
-        raise ValueError("AFIP clave privada no configurada. Configurarla en Ajustes > AFIP.")
 
     result_modulus = subprocess.run(
         ['/usr/bin/openssl', 'x509', '-noout', '-modulus', '-in', cert_path],
@@ -270,45 +262,15 @@ def _obtener_ultimo_comprobante(db: DbSession, wsfe_client, tipo_cbte: int, cfg:
 
 def _emitir_factura_zeep(db: DbSession, fe: FacturaElectronica, venta: Venta, tipo_cbte: int, cfg: dict):
     """Emite la factura usando SOAP manual con requests (sin zeep/WSDL)."""
-    from app.services.afip_csr_service import _decrypt_key
-    global _encryption_secret
     import xml.etree.ElementTree as ET
 
     token, sign = _autenticar_zeep(db)
 
-    cert_val = cfg.get("cert", "") or os.getenv("AFIP_CERT", "")
-    key_val = cfg.get("key", "") or os.getenv("AFIP_KEY", "")
-
-    cert_path = cert_val if os.path.exists(cert_val) else None
-    key_path = key_val if os.path.exists(key_val) else None
-
-    if not cert_path and cert_val:
-        try:
-            decrypted_key = _decrypt_key(key_val, _encryption_secret)
-            decrypted_key_str = decrypted_key.decode('utf-8')
-        except Exception as exc:
-            logger.warning(f"Key decryption failed ({exc}), trying raw key")
-            decrypted_key = key_val.encode()
-            decrypted_key_str = key_val
-        cert_bytes = cert_val.encode('utf-8') if isinstance(cert_val, str) else cert_val
-        with tempfile.NamedTemporaryFile(mode='wb', suffix='.crt', delete=False) as f:
-            f.write(cert_bytes)
-            cert_path = f.name
-        with tempfile.NamedTemporaryFile(mode='wb', suffix='.key', delete=False) as f:
-            f.write(decrypted_key)
-            key_path = f.name
-        logger.info(f"DEBUG cert_path={cert_path} cert_bytes={len(cert_bytes)}")
-        r = subprocess.run(['openssl', 'x509', '-in', cert_path, '-noout', '-subject'],
-                         capture_output=True, text=True)
-        logger.info(f"DEBUG openssl x509: {r.stdout.strip() or r.stderr.strip()}")
-        r2 = subprocess.run(['openssl', 'rsa', '-in', key_path, '-check', '-noout'],
-                          capture_output=True, text=True)
-        logger.info(f"DEBUG openssl rsa check: rc={r2.returncode} {r2.stderr.strip()}")
-        if r2.returncode != 0:
-            r3 = subprocess.run(['openssl', 'rsa', '-in', key_path, '-noout'],
-                              capture_output=True, text=True)
-            logger.warning(f"DEBUG openssl rsa (without check): rc={r3.returncode} {r3.stderr.strip()}")
-            raise RuntimeError(f"Private key inválido para SSL: {r2.stderr.strip() or r3.stderr.strip()}")
+    cert_path, key_path = _resolver_archivos_afip(cfg)
+    if not cert_path or not key_path:
+        raise ValueError(
+            "AFIP certificado o clave privada no configurados en el servidor (AFIP_CERT / AFIP_KEY)."
+        )
 
     last_fe = db.query(FacturaElectronica).filter(
         FacturaElectronica.punto_venta == cfg["pto_vta"],
@@ -502,28 +464,18 @@ def emitir_factura(db: DbSession, venta: Venta, afip_cuit: str = None) -> Factur
         from app.services.s360_service import emitir_factura_s360
         return emitir_factura_s360(db, venta, fe)
 
-    cert_val = cfg.get("cert", "") or os.getenv("AFIP_CERT", "")
-    key_val = cfg.get("key", "") or os.getenv("AFIP_KEY", "")
-
-    cert_path = cert_val if os.path.exists(cert_val) else None
-    key_path = key_val if os.path.exists(key_val) else None
-
-    if not cert_path and cert_val:
-        import tempfile
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.crt', delete=False) as f:
-            f.write(cert_val)
-            cert_path = f.name
-    if not key_path and key_val:
-        import tempfile
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.key', delete=False) as f:
-            f.write(key_val)
-            key_path = f.name
-
-    if not cert_path or not os.path.exists(cert_path):
+    cert_path, key_path = _resolver_archivos_afip(cfg)
+    if not cert_path or not key_path:
         fe.estado = "pendiente"
-        fe.observaciones = "AFIP no configurado. Ir a Ajustes > AFIP para configurar certificado y clave."
+        if not cert_path:
+            fe.observaciones = "AFIP certificado no configurado. Cargalo en Ajustes > AFIP o configurá AFIP_CERT."
+        else:
+            fe.observaciones = (
+                "AFIP clave privada no configurada en el servidor. "
+                "Configurá AFIP_KEY con la ruta al archivo .key."
+            )
         db.commit()
-        logger.warning(f"FE #{fe.id}: pendiente por falta de certificado AFIP")
+        logger.warning(f"FE #{fe.id}: pendiente por falta de certificado o clave AFIP")
         return fe
 
     cfg["cert"] = cert_path

@@ -107,7 +107,7 @@ Leyenda: ✅ completo · 🟡 parcial · ⏳ pendiente
 - **Respaldos:** locales cada 15 min + R2 cada hora; `salud_service` valida frescura e integridad y alerta por Telegram.
 - **Fase G (continuidad):** G2 (Litestream) hecho; G1 (Cloudflare DNS TTL 5 min + Worker) y G3–G6 (secundaria, vigilante/salto, retorno 06:00, ensayo) pendientes.
 - **Multi-cliente:** andamiaje Docker/licencias/scripts ensayado; falta VM dedicada para clientes y primer cliente real.
-- **Seguridad pendiente:** `JWT_SECRET` literal en el unit de producción; clave privada AFIP cifrada con key hardcodeada.
+- **Seguridad (Tramo C, 29/12/2026):** `JWT_SECRET` real en `EnvironmentFile` 600 (prod verificado; `setup-oracle.sh` corregido). La clave privada AFIP ya no se guarda en la DB: se descarga al generar el CSR y, para AFIP directo, se lee del archivo apuntado por `AFIP_KEY`.
 
 ---
 
@@ -120,9 +120,9 @@ Leyenda: ✅ completo · 🟡 parcial · ⏳ pendiente
    - Revisar los 2 productos con precios de prueba (el bulto quedó más barato que la unidad; confirmar valores reales).
    - Crear grupos en `/grupos-bulto` (ej. Alfajores, Papas) y asignar productos.
    - *DoD:* catálogo de Autoventa con precios/stock reales y al menos un grupo combinable probado de punta a punta.
-2. **Seguridad de producción**
-   - Reemplazar `JWT_SECRET` literal del unit systemd por un secreto real en `EnvironmentFile` 600 y reiniciar (los usuarios vuelven a loguearse).
-   - *DoD:* secreto de 32 bytes fuera del unit y del repo; login operativo.
+2. **Seguridad de producción — ✅ hecho (Tramo C, 29/12/2026)**
+   - `JWT_SECRET` real en `EnvironmentFile` 600; `setup-oracle.sh` corregido y prod verificado (secreto de 64 hex fuera del unit y del repo).
+   - Clave privada AFIP fuera de la DB (descarga única al generar CSR; `AFIP_KEY` en el servidor para AFIP directo). Ver `PENDIENTES.md` → Tramo C.
 3. **Verificación manual en dispositivo real**
    - Autoventa offline con wifi apagado: preparar cache, vender, imprimir ticket provisional por Bluetooth, reconectar y sincronizar sin duplicar.
    - *DoD:* venta y cliente offline suben una sola vez y el cierre de ruta queda habilitado.
@@ -154,8 +154,8 @@ Leyenda: ✅ completo · 🟡 parcial · ⏳ pendiente
 | Alta | **Ítem B — cambio de mercadería sobre venta cobrada** | Planificado: devolver ítems a stock (FEFO inverso), rehacer venta y marcar evento; botón “Editar” de Ventas apagado a propósito |
 | Alta | **Ítem 16 — beneficio de compra del empleado** | Diseño acordado: % máximo por compra + tope mensual, general o por rubros, botón “Al costo”, validación en backend; tocar POS y Cobro Móvil |
 | Alta | **MercadoPago: ciudad por provincia** | Segundo select dependiente de provincia (MP rechaza `city_name` inválido) |
-| Alta | **Seguridad clave privada AFIP** | Dejar de guardar clave en DB con key hardcodeada; descarga local o secrets manager |
-| Media | **Sincronizar `stock_actual` con lotes** | Script dry-run + `--aplicar`; en prod había 169 productos desfasados |
+| Alta | **Seguridad clave privada AFIP** | ✅ Ya no se guarda en DB ni usa key hardcodeada: descarga única al generar CSR y `AFIP_KEY` (archivo en servidor) para AFIP directo |
+| Media | **Sincronizar `stock_actual` con lotes** | ✅ `scripts/sincronizar_stock.py` (dry-run por defecto, `--aplicar`) |
 | Media | **Compras: producto similar/discontinuo** | Reemplazo al recibir, ítems “no enviado/discontinuo” |
 | Media | **Etiquetas: sugerencias automáticas de grupos con IA** | Propone variantes por nombre/marca/categoría/tamaño; nunca crea solo |
 | Media | **Agrupar bajo stock por proveedor** | En campana y detalle del Dashboard, pensado para armar compra |
@@ -212,9 +212,9 @@ Leyenda: ✅ completo · 🟡 parcial · ⏳ pendiente
 | `frontend/dist` versionado | Commits grandes y conflictos | Evaluar sacarlo del repo y buildear en deploy |
 | Escritor único SQLite | Contención con varios preventistas/repartos | WAL + `busy_timeout`; transacciones cortas; medir antes de escalar |
 | Sin Alembic | Migraciones manuales riesgosas | Backup + `PRAGMA integrity_check` antes de tocar base del piloto; Postgres/Alembic si se comparte base |
-| `stock_actual` desincronizado de lotes en prod | Stock visible incorrecto | Script de sincronización con dry-run (P2) |
-| `JWT_SECRET` predecible en prod | Seguridad de sesiones | Reemplazar en unit/EnvironmentFile (P0) |
-| Clave privada AFIP en DB con key hardcodeada | Seguridad fiscal | Descarga local / secrets manager (P2) |
+| `stock_actual` desincronizado de lotes en prod | Stock visible incorrecto | Script `scripts/sincronizar_stock.py` con dry-run por defecto y `--aplicar` |
+| `JWT_SECRET` predecible en prod | Seguridad de sesiones | Resuelto en prod (EnvironmentFile 600, secreto real); `setup-oracle.sh` corregido |
+| Clave privada AFIP en DB con key hardcodeada | Seguridad fiscal | Resuelto: no se persiste; descarga única al generar CSR y `AFIP_KEY` en el servidor |
 | Grupos de bulto solo en Autoventa | Inconsistencia entre canales | Integrar en POS y PedidoNuevo (P1) |
 | Cache offline de Autoventa manual | Precios/grupos viejos sin red | Re-preparar offline tras cambios de catálogo/precios/grupos; evaluar refresco automático |
 | Nombres de productos normalizados a title case | “500 Ml”, “G” en etiquetas/tickets | Aceptado por protocolo del modelo; editar normalizador si el negocio pide otra grafía |

@@ -27,7 +27,7 @@ const certInfo = ref(null)
 const certUpload = ref('')
 const showGuide = ref(false)
 const certContent = ref('')
-const keyUpload = ref('')
+const claveGenerada = ref('')
 const pemUpload = ref('')
 const afipExpanded = ref(false)
 const facturacionExpanded = ref(false)
@@ -434,7 +434,6 @@ const config = ref({
     afip_cuit: '',
     afip_pto_vta: '1',
     afip_cert: '',
-    afip_key: '',
     facturacion_s360_token: '',
     banco_nombre: '',
     banco_titular: '',
@@ -550,7 +549,6 @@ const descs = {
   afip_cuit: 'CUIT del emisor (11 dígitos sin guiones)',
   afip_pto_vta: 'Número de punto de venta habilitado en AFIP',
   afip_cert: 'Certificado X.509 (.crt) en formato PEM',
-  afip_key: 'Clave privada RSA (.key) en formato PEM',
   banco_nombre: 'Nombre del banco para transferencias',
   banco_titular: 'Nombre del titular de la cuenta',
   banco_alias: 'Alias de CBU/Alias para transferencias',
@@ -825,39 +823,40 @@ async function generarCsr() {
     })
     csrContent.value = resp.csr_pem
     csrGenerado.value = true
-    toast.success('CSR generado. Descargalo y subilo a ARCA.')
+    claveGenerada.value = resp.clave_pem || ''
+    if (claveGenerada.value) {
+      descargarTexto(claveGenerada.value, `afip_key_${config.value.afip_cuit}.key`)
+      toast.success('CSR generado. Se descargó la clave privada .key: guardala en lugar seguro.')
+    } else {
+      toast.success('CSR generado. Descargalo y subilo a ARCA.')
+    }
   } catch (e) {
     toast.error(e.response?.data?.detail || 'Error al generar CSR')
   }
   generando.value = false
 }
 
-function descargarCsr() {
-  const content = csrContent.value.replace(/\\n/g, '\n')
-  const blob = new Blob([content], { type: 'text/plain' })
+function descargarTexto(contenido, nombre) {
+  const blob = new Blob([contenido], { type: 'text/plain' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = `afip_csr_${config.value.afip_cuit}.csr`
+  a.download = nombre
   a.click()
   URL.revokeObjectURL(url)
 }
 
-async function descargarKey() {
-  try {
-    const resp = await api.get('/api/facturacion/afip/descargar-clave')
-    const content = resp.clave_pem
-    const blob = new Blob([content], { type: 'text/plain' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `afip_key_${config.value.afip_cuit}.key`
-    a.click()
-    URL.revokeObjectURL(url)
-    toast.success('Clave privada descargada')
-  } catch {
-    toast.error('No hay clave para descargar')
+function descargarCsr() {
+  descargarTexto(csrContent.value.replace(/\\n/g, '\n'), `afip_csr_${config.value.afip_cuit}.csr`)
+}
+
+function descargarKey() {
+  if (!claveGenerada.value) {
+    toast.warning('La clave privada no se guarda en el servidor. Generá un CSR nuevo para descargarla.')
+    return
   }
+  descargarTexto(claveGenerada.value, `afip_key_${config.value.afip_cuit}.key`)
+  toast.success('Clave privada descargada')
 }
 
 async function subirCertificado() {
@@ -905,22 +904,6 @@ function cargarCertDesdeArchivo(event) {
   reader.onload = (e) => {
     certUpload.value = e.target.result
     toast.success('Certificado cargado. Click en Guardar para guardarlo.')
-  }
-  reader.readAsText(file)
-}
-
-function cargarKeyDesdeArchivo(event) {
-  const file = event.target.files[0]
-  if (!file) return
-  const reader = new FileReader()
-  reader.onload = async (e) => {
-    keyUpload.value = e.target.result
-    try {
-      await api.post('/api/facturacion/afip/subir-key', { key_pem: e.target.result })
-      toast.success('Clave privada .key guardada')
-    } catch (err) {
-      toast.error(err.response?.data?.detail || 'Error al guardar clave')
-    }
   }
   reader.readAsText(file)
 }
@@ -1161,7 +1144,7 @@ onMounted(async () => {
           <div class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded p-3 mb-3">
             <p class="text-xs text-amber-700 dark:text-amber-300">
               <i class="fa-solid fa-triangle-exclamation mr-1"></i>
-              <strong>Importante:</strong> Al generar se descarga la clave privada automáticamente. Guardala en lugar seguro. Si la perdés, revocá el certificado en AFIP y generá uno nuevo.
+              <strong>Importante:</strong> Al generar se descargan el CSR y la clave privada (.key). Guardala en lugar seguro: el servidor no la conserva. Si la perdés, revocá el certificado en AFIP y generá uno nuevo.
             </p>
           </div>
           <div class="flex gap-3 flex-wrap">
@@ -1176,21 +1159,25 @@ onMounted(async () => {
         </div>
 
         <div v-if="csrGenerado">
-          <div class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded p-3 mb-3">
+          <div v-if="claveGenerada" class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded p-3 mb-3 space-y-2">
             <p class="text-xs text-red-700 dark:text-red-300">
               <i class="fa-solid fa-triangle-exclamation mr-1"></i>
-              <strong>Antes de continuar, bajá la clave privada (.key)</strong> — sin ella no vas a poder facturar.
+              <strong>Antes de continuar, guardá la clave privada (.key)</strong> — sin ella no vas a poder facturar. El servidor no la conserva.
             </p>
-          </div>
-          <div class="flex gap-2 mb-4">
             <BaseButton variant="danger" @click="descargarKey">
               <i class="fa-solid fa-key"></i> Descargar .key
             </BaseButton>
           </div>
+          <div v-else class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded p-3 mb-3">
+            <p class="text-xs text-amber-700 dark:text-amber-300">
+              <i class="fa-solid fa-triangle-exclamation mr-1"></i>
+              <strong>La clave privada no está en el servidor:</strong> se descargó al generar el CSR y no se guarda acá. Si no la tenés, generá un CSR nuevo y descargala de nuevo.
+            </p>
+          </div>
 
           <div class="flex items-start justify-between mb-2">
             <p class="text-xs font-semibold text-slate-700 dark:text-slate-300">CSR</p>
-            <button class="text-[10px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 underline" @click="csrGenerado = false">
+            <button class="text-[10px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 underline" @click="csrGenerado = false; claveGenerada = ''">
               Generar nuevo
             </button>
           </div>
@@ -1216,10 +1203,6 @@ onMounted(async () => {
             <label class="cursor-pointer inline-flex items-center gap-2 px-3 py-1.5 border border-slate-300 dark:border-slate-600 rounded text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800">
               <i class="fa-solid fa-upload"></i> Cargar .crt
               <input type="file" accept=".crt,.pem,.txt" class="hidden" @change="cargarCertDesdeArchivo" />
-            </label>
-            <label class="cursor-pointer inline-flex items-center gap-2 px-3 py-1.5 border border-slate-300 dark:border-slate-600 rounded text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800">
-              <i class="fa-solid fa-key"></i> Cargar .key
-              <input type="file" accept=".key,.pem,.txt" class="hidden" @change="cargarKeyDesdeArchivo" />
             </label>
             <label class="cursor-pointer inline-flex items-center gap-2 px-3 py-1.5 border border-slate-300 dark:border-slate-600 rounded text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800">
               <i class="fa-solid fa-file-code"></i> Cargar .pem
@@ -1305,7 +1288,7 @@ onMounted(async () => {
       <div v-if="showGuide" class="mt-4 text-xs text-slate-600 dark:text-slate-400 space-y-4">
         <div>
           <p class="font-semibold text-slate-700 dark:text-slate-300 mb-1">Paso 1: Generar CSR</p>
-          <p>Expandí la sección <strong>"Factura Electrónica AFIP / ARCA"</strong> arriba, completá CUIT y Pto. Venta, guardá, y click en <strong>"Generar CSR"</strong>. Se descarga automáticamente la clave privada RSA — guardala muy bien.</p>
+          <p>Expandí la sección <strong>"Factura Electrónica AFIP / ARCA"</strong> arriba, completá CUIT y Pto. Venta, guardá, y click en <strong>"Generar CSR"</strong>. Se descargan el CSR y la clave privada (.key): guardá el .key en tu computadora, el servidor no la conserva.</p>
         </div>
         <div>
           <p class="font-semibold text-slate-700 dark:text-slate-300 mb-1">Paso 2: Subir CSR a ARCA</p>
@@ -1320,7 +1303,7 @@ onMounted(async () => {
         </div>
         <div>
           <p class="font-semibold text-slate-700 dark:text-slate-300 mb-1">Paso 3: Volver al sistema</p>
-          <p>En la misma sección expandida, cargá o pegá el <code>.crt</code> y guardá. El sistema queda listo para facturar.</p>
+          <p>En la misma sección expandida, cargá o pegá el <code>.crt</code> y guardá. La clave privada no se sube al sistema: si facturás directo con AFIP, el equipo técnico debe dejar tu <code>.key</code> en el servidor (variable <code>AFIP_KEY</code>); con Sistemas360 no hace falta.</p>
         </div>
         <div class="border-t border-slate-200 dark:border-slate-700 pt-2">
           <p class="text-[10px] text-slate-400"><i class="fa-solid fa-triangle-exclamation text-amber-500 mr-1"></i> Guardá la clave privada en un lugar seguro. Sin ella no se puede usar el certificado.</p>

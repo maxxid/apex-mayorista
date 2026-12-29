@@ -1,7 +1,10 @@
 """Barrido de reconciliación stock cache vs lotes.
 
 Uso (en el server):
-    cd /opt/erp-comercio && sudo -u erp bash -c 'source venv/bin/activate && python scripts/resync_stock_lotes.py'
+    cd /opt/apex-mayorista && sudo -u erp bash -c 'source venv/bin/activate && python scripts/resync_stock_lotes.py'
+
+Para recalcular `productos.stock_actual` desde los lotes (los lotes son la
+verdad), usar `scripts/sincronizar_stock.py` (dry-run por defecto).
 
 Reconcilia `productos.stock_actual` (la verdad, cargada desde el panel/migración)
 contra la suma de `lotes.cantidad_actual` de lotes activos, usando la misma

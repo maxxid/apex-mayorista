@@ -1,6 +1,6 @@
 """Router de Configuración del Sistema (Ajustes AFIP)."""
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
@@ -14,6 +14,18 @@ from app.services import auditoria_service
 
 router = APIRouter(prefix="/api/config", tags=["Configuración"])
 
+# Secretos que nunca se exponen por la API de ajustes ni se aceptan por el PUT
+# genérico. La clave privada AFIP vive solo en el servidor (AFIP_KEY).
+CLAVES_PRIVADAS = {"afip_key"}
+# Tokens que solo necesita ver el admin en Ajustes; un encargado no los recibe
+# (el POS sí necesita el resto de la configuración pública).
+CLAVES_SENSIBLES = CLAVES_PRIVADAS | {
+    "mercadopago_access_token",
+    "mercadopago_webhook_secret",
+    "facturacion_s360_token",
+    "telegram_bot_token",
+}
+
 
 class ConfigUpdate(BaseModel):
     clave: str
@@ -26,14 +38,16 @@ def listar_ajustes(
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role("admin", "encargado")),
 ):
-    """Lista todas las configuraciones del sistema."""
+    """Lista las configuraciones del sistema (sin secretos privados)."""
     configs = db.query(Configuracion).all()
+    ocultas = CLAVES_SENSIBLES if user.rol != "admin" else CLAVES_PRIVADAS
     data = {
         c.clave: {
             "valor": c.valor_texto or c.valor,
             "descripcion": c.descripcion,
         }
         for c in configs
+        if c.clave not in ocultas
     }
     return RespuestaData(data=data)
 
@@ -45,6 +59,11 @@ def actualizar_ajuste(
     user: Usuario = Depends(require_role("admin")),
 ):
     """Actualiza un valor de configuración."""
+    if data.clave in CLAVES_PRIVADAS:
+        raise HTTPException(
+            status_code=400,
+            detail="La clave privada AFIP no se guarda en la base: configurala en el servidor con AFIP_KEY",
+        )
     valor_anterior = get_config(db, data.clave)
     set_config(db, data.clave, data.valor, data.descripcion)
 

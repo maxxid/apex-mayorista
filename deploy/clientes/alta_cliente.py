@@ -117,6 +117,7 @@ def _escribir_env(path, valores):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write("\n".join(lineas) + "\n")
+    os.chmod(path, 0o600)  # también si el archivo ya existía con permisos más abiertos
 
 
 def _chown_cliente(cliente_dir):

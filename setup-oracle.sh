@@ -62,7 +62,16 @@ pip install -r requirements.txt
 deactivate
 
 # 6. Crear servicio systemd
+# El secreto se genera de verdad y va en un EnvironmentFile 600: systemd NO
+# ejecuta $(...), un literal JWT_SECRET=$(openssl ...) sería predecible.
 echo "[6/7] Configurando servicio systemd..."
+ENV_FILE=/etc/apex-mayorista.env
+cat > "$ENV_FILE" << ENVFILE
+DATABASE_URL=sqlite:///$DATA_DIR/erp_comercio.db
+JWT_SECRET=$(openssl rand -hex 32)
+ENVFILE
+chmod 600 "$ENV_FILE"
+
 cat > /etc/systemd/system/erp-comercio.service << SYSTEMD
 [Unit]
 Description=ERP Comercio API
@@ -74,8 +83,7 @@ User=$APP_USER
 Group=$APP_USER
 WorkingDirectory=$APP_DIR
 Environment="PATH=$APP_DIR/venv/bin"
-Environment="DATABASE_URL=sqlite:///$DATA_DIR/erp_comercio.db"
-Environment="JWT_SECRET=$(openssl rand -hex 32)"
+EnvironmentFile=$ENV_FILE
 ExecStart=$APP_DIR/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
 Restart=always
 RestartSec=3

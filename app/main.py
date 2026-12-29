@@ -141,6 +141,7 @@ def crear_app() -> FastAPI:
     def on_startup():
         Base.metadata.create_all(bind=engine)
         _migrate_new_columns()
+        _limpiar_clave_afip_en_db()
         _normalizar_productos_sin_estado()
         _backfill_vinculos_proveedor()
         _migrate_lotes_iniciales()
@@ -155,6 +156,25 @@ def crear_app() -> FastAPI:
         _start_telegram_alertas_scheduler()
 
     return app
+
+
+def _limpiar_clave_afip_en_db():
+    """Limpia claves privadas AFIP que versiones anteriores guardaban en la DB.
+
+    La clave privada ya no se persiste: se descarga al generar el CSR y, para
+    facturación AFIP directa, el servidor la lee del archivo apuntado por
+    ``AFIP_KEY`` (secrets manager / archivo 600).
+    """
+    from app.database import SessionLocal
+    from app.models.configuracion import Configuracion
+    db = SessionLocal()
+    try:
+        cfg = db.query(Configuracion).filter(Configuracion.clave == "afip_key").first()
+        if cfg:
+            db.delete(cfg)
+            db.commit()
+    finally:
+        db.close()
 
 
 def _normalizar_productos_sin_estado():

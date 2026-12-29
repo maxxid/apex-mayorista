@@ -54,6 +54,16 @@ def set_config(db: Session, clave: str, valor: str, descripcion: str = ""):
     logger.info(f"set_config: committed OK, id={cfg.id if cfg else 'N/A'}")
 
 
+def delete_config(db: Session, clave: str) -> bool:
+    """Borra una configuración si existe. Devuelve True si la encontró."""
+    cfg = db.query(Configuracion).filter(Configuracion.clave == clave).first()
+    if not cfg:
+        return False
+    db.delete(cfg)
+    db.commit()
+    return True
+
+
 def get_factura_auto_por_medio(db: Session, medio_pago: str) -> bool:
     """Retorna True si la factura debe emitirse automáticamente para este medio de pago."""
     key = f"factura_auto_{medio_pago}"
@@ -88,6 +98,8 @@ def get_afip_config(db: Session) -> dict:
         "mode": os.getenv("AFIP_MODE") or get_config(db, "afip_mode") or "testing",
         "cuit": os.getenv("AFIP_CUIT") or get_config(db, "afip_cuit") or "",
         "pto_vta": int(os.getenv("AFIP_PTO_VTA") or get_config(db, "afip_pto_vta") or "1"),
-        "cert": get_config(db, "afip_cert") or "",
-        "key": get_config(db, "afip_key") or "",
+        "cert": get_config(db, "afip_cert") or os.getenv("AFIP_CERT", ""),
+        # La clave privada NO se guarda en la DB: solo archivo en el servidor
+        # (secrets manager / archivo 600) apuntado por AFIP_KEY.
+        "key": os.getenv("AFIP_KEY", ""),
     }

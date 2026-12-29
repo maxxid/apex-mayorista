@@ -153,19 +153,6 @@ def generar_csr(
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@router.get("/afip/descargar-clave", response_model=RespuestaData)
-def descargar_clave(
-    db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin")),
-):
-    """Descarga la clave privada RSA generada (para guardar enbackup seguro)."""
-    try:
-        clave = afip_csr_service.descargar_clave_privada(db)
-        return RespuestaData(data={"clave_pem": clave})
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-
-
 @router.get("/afip/certificado-info", response_model=RespuestaData)
 def certificado_info(
     db: Session = Depends(get_db),
@@ -207,10 +194,6 @@ class SubirCertificadoRequest(BaseModel):
     cert_pem: str
 
 
-class SubirKeyRequest(BaseModel):
-    key_pem: str
-
-
 class SubirPemRequest(BaseModel):
     contenido: str
 
@@ -230,18 +213,6 @@ def cargar_csr(
     return RespuestaData(message="CSR guardado correctamente")
 
 
-@router.post("/afip/subir-key", response_model=RespuestaData)
-def subir_key(
-    data: SubirKeyRequest,
-    db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role("admin")),
-):
-    """Guarda la clave privada .key en la configuracion."""
-    from app.services.config_service import set_config
-    set_config(db, "afip_key", data.key_pem, "Clave privada AFIP (PEM)")
-    return RespuestaData(message="Clave privada guardada correctamente")
-
-
 @router.post("/afip/subir-pem", response_model=RespuestaData)
 def subir_pem(
     data: SubirPemRequest,
@@ -255,8 +226,10 @@ def subir_pem(
         set_config(db, "afip_cert", contenido, "Certificado AFIP (PEM)")
         return RespuestaData(message="Certificado PEM guardado correctamente")
     elif "PRIVATE KEY" in contenido or "RSA PRIVATE KEY" in contenido:
-        set_config(db, "afip_key", contenido, "Clave privada AFIP (PEM)")
-        return RespuestaData(message="Clave privada PEM guardada correctamente")
+        raise HTTPException(
+            status_code=400,
+            detail="La clave privada AFIP no se guarda en el servidor: descargala al generar el CSR y, para facturación directa, configurala con AFIP_KEY",
+        )
     else:
         raise HTTPException(status_code=400, detail="El archivo PEM no parece ser un certificado ni una clave privada")
 

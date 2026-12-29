@@ -10,35 +10,18 @@ Flujo:
 4. Subir el certificado al ERP con guardar_certificado()
 """
 
-import base64
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.backends import default_backend
 from cryptography.x509.oid import NameOID
 from sqlalchemy.orm import Session
-from app.services.config_service import set_config, get_config
+from app.services.config_service import delete_config, set_config, get_config
 
 
 _ALGORITHM = hashes.SHA256()
 _KEY_BITS = 2048
-
-
-def _encrypt_key(private_key_pem: bytes, secret: str) -> str:
-    from cryptography.fernet import Fernet
-    import hashlib
-    key = hashlib.sha256(secret.encode()).digest()
-    f = Fernet(base64.urlsafe_b64encode(key))
-    return f.encrypt(private_key_pem).decode()
-
-
-def _decrypt_key(encrypted: str, secret: str) -> bytes:
-    from cryptography.fernet import Fernet
-    import hashlib
-    key = hashlib.sha256(secret.encode()).digest()
-    f = Fernet(base64.urlsafe_b64encode(key))
-    return f.decrypt(encrypted.encode())
 
 
 def generar_csr(db: Session, cuit: str, pto_vta: int, razon_social: str = "") -> dict:
@@ -53,6 +36,8 @@ def generar_csr(db: Session, cuit: str, pto_vta: int, razon_social: str = "") ->
     Returns:
         dict con:
           - csr_pem: texto del CSR en formato PEM (para subir a ARCA)
+          - clave_pem: clave privada RSA en PEM, se devuelve UNA sola vez para
+            que el usuario la descargue; el servidor no la guarda en la DB
           - clave_privada_descargable: flag indicando que se puede descargar
           - mensaje: texto informativo
     """
@@ -93,28 +78,21 @@ def generar_csr(db: Session, cuit: str, pto_vta: int, razon_social: str = "") ->
 
     csr_pem = csr.public_bytes(serialization.Encoding.PEM).decode("utf-8")
 
-    _encryption_secret = "erp-afip-key-encryption-v1"
-    encrypted_key = _encrypt_key(private_key_pem, _encryption_secret)
-    set_config(db, "afip_key", encrypted_key, "Clave privada AFIP (encriptada)")
+    # La clave privada no se persiste en la base: se entrega una única vez en
+    # esta respuesta para que el frontend la descargue. Si existía una fila
+    # vieja de una versión anterior, se limpia.
+    delete_config(db, "afip_key")
     guardar_csr(db, csr_pem)
 
     return {
         "csr_pem": csr_pem.replace("\n", "\\n"),
+        "clave_pem": private_key_pem.decode("utf-8"),
         "clave_privada_descargable": True,
         "mensaje": (
-            "CSR generado. Descargá el archivo .csr y subilo a ARCA. "
-            "Una vez que ARCA te dé el certificado .crt, volvé acá y subilo."
+            "CSR generado. Descargá el archivo .key y guardalo en lugar seguro: "
+            "el servidor no lo conserva. Subí el .csr a ARCA y después cargá el .crt."
         ),
     }
-
-
-def descargar_clave_privada(db: Session) -> str:
-    """Devuelve la clave privada desencriptada para descarga."""
-    encrypted = get_config(db, "afip_key")
-    if not encrypted:
-        raise ValueError("No hay clave privada guardada. Generá un CSR primero.")
-    _encryption_secret = "erp-afip-key-encryption-v1"
-    return _decrypt_key(encrypted, _encryption_secret).decode("utf-8")
 
 
 def guardar_certificado(db: Session, cert_pem: str) -> dict:
