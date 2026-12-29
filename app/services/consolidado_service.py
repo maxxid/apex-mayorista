@@ -15,7 +15,11 @@ from sqlalchemy.orm import Session
 from app.models.lote import Lote
 from app.models.pedido import PedidoItem
 from app.models.producto import Producto
-from app.models.reparto import RepartoPedido
+from app.models.reparto import Reparto, RepartoPedido
+
+
+# Repartos que ya tienen mercadería separada, por qué tan adelantados van.
+AVANCE = {"EN_PREPARACION": 1, "CARGADO": 2, "EN_RUTA": 3}
 
 
 def _unidades_por_bulto(producto: Producto) -> float:
@@ -70,12 +74,44 @@ def _base_por_producto(db: Session, reparto_id: int):
     return acumulado
 
 
-def _fila_producto(producto: Producto, unidades: float, pedidos: int) -> dict:
+def _en_otros_repartos(db: Session, reparto_id: int) -> Dict[int, float]:
+    """Unidades base que ya se separaron para otros repartos.
+
+    El stock baja recién al entregar: mientras tanto figura en el depósito, pero
+    está en otro camión. Tiene prioridad el que va más adelantado y, si están
+    igual, el que se armó primero.
+    """
+    propio = db.query(Reparto).filter(Reparto.id == reparto_id).first()
+    if propio is None:
+        return {}
+    turno = (-AVANCE.get(propio.estado, 0), propio.id)
+    filas = (
+        db.query(PedidoItem, Producto, Reparto)
+        .join(RepartoPedido, RepartoPedido.pedido_id == PedidoItem.pedido_id)
+        .join(Reparto, Reparto.id == RepartoPedido.reparto_id)
+        .join(Producto, Producto.id == PedidoItem.producto_id)
+        .filter(
+            Reparto.id != reparto_id,
+            Reparto.origen != "AUTOVENTA",
+            Reparto.estado.in_(tuple(AVANCE)),
+            RepartoPedido.estado_entrega == "PENDIENTE",
+        )
+        .all()
+    )
+    total: Dict[int, float] = {}
+    for item, producto, otro in filas:
+        if (-AVANCE[otro.estado], otro.id) > turno:
+            continue
+        total[producto.id] = total.get(producto.id, 0.0) + _a_base(item, producto)
+    return total
+
+
+def _fila_producto(producto: Producto, unidades: float, pedidos: int, en_otros: float = 0.0) -> dict:
     factor = _unidades_por_bulto(producto)
     bultos, sueltas = _bultos_y_sueltas(unidades, factor)
     stock = float(producto.stock_actual or 0)
     controla = producto.controla_stock is not False
-    faltante = round(max(0.0, unidades - stock), 2) if controla else 0.0
+    faltante = round(max(0.0, unidades - max(0.0, stock - en_otros)), 2) if controla else 0.0
     return {
         "producto_id": producto.id,
         "producto_nombre": producto.nombre,
@@ -87,6 +123,7 @@ def _fila_producto(producto: Producto, unidades: float, pedidos: int) -> dict:
         "unidades_sueltas": sueltas,
         "unidades_por_bulto": factor,
         "stock_actual": round(stock, 2),
+        "en_otros_repartos": round(en_otros, 2),
         "faltante": faltante,
         "pedidos_count": pedidos,
     }
@@ -94,8 +131,10 @@ def _fila_producto(producto: Producto, unidades: float, pedidos: int) -> dict:
 
 def _por_producto(db: Session, reparto_id: int) -> List[dict]:
     acumulado = _base_por_producto(db, reparto_id)
+    otros = _en_otros_repartos(db, reparto_id)
     filas = [
-        _fila_producto(dato["producto"], dato["unidades"], len(dato["pedidos"]))
+        _fila_producto(dato["producto"], dato["unidades"], len(dato["pedidos"]),
+                       otros.get(dato["producto"].id, 0.0))
         for dato in acumulado.values()
     ]
     return sorted(filas, key=lambda f: (f["producto_nombre"] or "").lower())
@@ -124,9 +163,13 @@ def _por_rubro(db: Session, reparto_id: int) -> List[dict]:
 
 def _por_producto_lote(db: Session, reparto_id: int) -> List[dict]:
     acumulado = _base_por_producto(db, reparto_id)
+    otros = _en_otros_repartos(db, reparto_id)
     filas: List[dict] = []
     for dato in acumulado.values():
         producto = dato["producto"]
+        en_otros = otros.get(producto.id, 0.0)
+        faltante = _fila_producto(producto, dato["unidades"], 0, en_otros)["faltante"]
+        propias = len(filas)
         restante = round(dato["unidades"], 2)
         lotes = (
             db.query(Lote)
@@ -155,6 +198,10 @@ def _por_producto_lote(db: Session, reparto_id: int) -> List[dict]:
             fila["lote_codigo"] = None
             fila["fecha_vencimiento"] = None
             filas.append(fila)
+        # Lo que falta es del producto, no de cada lote: va una sola vez.
+        for i, fila in enumerate(filas[propias:]):
+            fila["en_otros_repartos"] = round(en_otros, 2)
+            fila["faltante"] = faltante if i == len(filas) - propias - 1 else 0.0
     return sorted(filas, key=lambda f: (f["producto_nombre"] or "").lower())
 
 

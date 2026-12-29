@@ -249,3 +249,37 @@ def test_reparto_activo_no_deja_anular(db):
         router.mover_estado_pipeline(pid, router.EstadoPipelineRequest(estado="ANULADO"),
                                      db=db, user=db.get(Usuario, 1))
     assert "Repartos" in e.value.detail
+
+
+# ── Dos A5 por hoja A4 ───────────────────────────────────────────────────
+
+def _hojas(resp):
+    return [p.extract_text() for p in pypdf.PdfReader(BytesIO(resp.body)).pages]
+
+
+def test_dos_remitos_por_hoja_a4_apaisada(db):
+    ids = [_pedido(db) for _ in range(5)]
+    resp = _pdf(db, ids)
+    paginas = pypdf.PdfReader(BytesIO(resp.body)).pages
+    assert len(paginas) == 3
+    caja = paginas[0].mediabox
+    assert (round(caja.width), round(caja.height)) == (842, 595)
+    hojas = _hojas(resp)
+    assert "Pedido P-1" in hojas[0] and "Pedido P-2" in hojas[0]
+    assert "Pedido P-3" in hojas[1] and "Pedido P-4" in hojas[1]
+    assert " de " not in hojas[2].split("REMITO")[0]
+
+
+def test_el_resumen_comparte_hoja_con_el_primer_remito(db):
+    hojas = _hojas(_pdf(db, [_pedido(db)], resumen=True))
+    assert len(hojas) == 1
+    assert "RESUMEN DE PEDIDOS CONFIRMADOS" in hojas[0] and "REMITO" in hojas[0]
+
+
+def test_pedido_largo_sigue_en_otra_media_hoja_numerada(db):
+    largo = _pedido(db, items=tuple((1, 1, "unidad") for _ in range(45)))
+    corto = _pedido(db)
+    todo = "\n".join(_hojas(_pdf(db, [largo, corto])))
+    assert "Pedido P-1 · hoja 1 de 2" in todo and "Pedido P-1 · hoja 2 de 2" in todo
+    assert "Pedido P-2 · hoja" not in todo
+    assert todo.count("Firma del cliente") == 2

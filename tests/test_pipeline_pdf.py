@@ -113,12 +113,13 @@ def test_pdf_confirmados_genera_tickets_y_pasa_a_preparado(db):
     assert "resumen" not in resp.headers["Content-Disposition"]
 
     paginas = _texto_paginas(resp)
-    assert len(paginas) == 2
+    assert len(paginas) == 1  # dos remitos A5 en una hoja A4
+    assert paginas[0].count("REMITO / BOLETA DE ENTREGA") == 2
     assert p1.numero in paginas[0] and "Kiosco Norte" in paginas[0]
     assert "REMITO / BOLETA DE ENTREGA" in paginas[0]
     assert a.nombre in paginas[0]
-    assert p2.numero in paginas[1] and "Almacén Sur" in paginas[1]
-    assert b.nombre in paginas[1]
+    assert p2.numero in paginas[0] and "Almacén Sur" in paginas[0]
+    assert b.nombre in paginas[0]
     assert "RESUMEN DE PEDIDOS CONFIRMADOS" not in "\n".join(paginas)
 
     for p in (p1, p2, borrador):
@@ -156,8 +157,8 @@ def test_pdf_con_resumen_agrega_pagina_de_listado_y_productos(db):
     assert resp.status_code == 200
     assert "pedidos_confirmados_resumen_" in resp.headers["Content-Disposition"]
     paginas = _texto_paginas(resp)
-    assert len(paginas) == 4  # resumen + un ticket por pedido
-    resumen = paginas[0]
+    assert len(paginas) == 2  # resumen + 3 remitos, dos por hoja
+    resumen, primer_remito = paginas[0].split("REMITO / BOLETA DE ENTREGA")
     assert "RESUMEN DE PEDIDOS CONFIRMADOS" in resumen
     assert "3 pedido(s)" in resumen
     for numero in (p1.numero, p2.numero, p3.numero):
@@ -167,10 +168,10 @@ def test_pdf_con_resumen_agrega_pagina_de_listado_y_productos(db):
     assert "4.500,00" in resumen  # total general 2500 + 1000 + 1000
     assert "Productos a preparar" in resumen
     assert a.nombre in resumen and b.nombre in resumen
-    # Páginas de tickets después del resumen
-    assert p1.numero in paginas[1] and "REMITO / BOLETA DE ENTREGA" in paginas[1]
-    assert p2.numero in paginas[2]
-    assert p3.numero in paginas[3]
+    # Los remitos siguen al resumen, en orden
+    assert p1.numero in primer_remito
+    assert paginas[1].count("REMITO / BOLETA DE ENTREGA") == 2
+    assert paginas[1].index(p2.numero) < paginas[1].index(p3.numero)
 
 
 def test_pdf_sin_reportlab_no_mueve_estado(db, monkeypatch):

@@ -190,7 +190,7 @@ def test_contrato_repartos_muestra_estado_de_pedidos_preparados():
 
     assert 'condiciones = [Pedido.estado == "PREPARADO"]' in servicio
     assert "def reparto_activo_de_pedido(db: Session, pedido_id: int)" in servicio
-    assert 'pedido.estado = "PREPARADO" if pedido.remito_impreso else "CONFIRMADO"' in servicio
+    assert 'return "PREPARADO" if pedido.remito_impreso else "CONFIRMADO"' in servicio
     assert "def _validar_sin_reparto_activo(db: Session, pedido: Pedido, accion: str)" in pedidos_svc
     assert 'p.estado === \'PREPARADO\'' in vista
     assert "{{ p.estado }}" in vista

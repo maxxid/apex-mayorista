@@ -46,7 +46,7 @@ def test_pdf_backend_genera_tickets_y_transiciona():
     assert "def _story_resumen_pedidos(pedidos)" in pdf
     assert "RESUMEN DE PEDIDOS CONFIRMADOS" in pdf
     assert "Productos a preparar" in pdf
-    assert "PageBreak()" in pdf
+    assert "FrameBreak()" in pdf  # dos A5 por hoja A4
     assert "def _story_documento(" in pdf
 
     assert '@router.post("/pipeline/pdf")' in router

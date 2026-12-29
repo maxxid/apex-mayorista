@@ -111,6 +111,26 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Remitos en media hoja (29/12/2026)
+
+- Remitos y resumen salen en A4 apaisada con **dos A5 por hoja** y línea para cortar al medio. Si un pedido no entra, sigue en otra media hoja ("hoja 1 de 2"). El total y la firma van siempre juntos.
+- El consolidado de carga sigue en A4 entera: es un solo papel por reparto.
+
+### Flujo 7 — armar y cargar el reparto (29/12/2026)
+
+- **Fecha de entrega:** si el pedido tiene fecha, manda esa fecha: entra al armar ese día (o después, si quedó atrasado) y nunca antes. Sin fecha sigue la regla de siempre (Preparado cualquier día; Confirmado y Reprogramado según el día de visita).
+- **Pedidos pendientes** muestra todo lo que se puede cargar, con el motivo de lo que no entró solo. Incluye clientes sin zona y, con "Ver otras zonas", el resto.
+- **Armar:** todo o nada. Sin pedidos no crea un reparto vacío; dos personas armando a la vez no ponen un pedido en dos camiones; el mismo cliente queda junto.
+- **Reparto ya cargado o en la calle** no acepta pedidos nuevos (antes quedaban perdidos). De Cargado se puede volver a En preparación.
+- **Descartar** y **cambiar la fecha** de un reparto que no salió. Uno vacío no avanza.
+- **Sin terminar de otros días:** se ven siempre en la lista.
+- **Falta de mercadería:** descuenta lo separado para otros repartos (`en_otros_repartos`); prioridad al más adelantado y después al que se armó primero. También avisa al pasar a Cargado.
+- Un pedido entregado a medias vuelve a Reprogramado, no a Confirmado (se podía modificar lo ya cobrado).
+- **Imprimir:** consolidado de carga (siempre actualizado, mismo número) y remitos en el orden de las paradas.
+- El día por defecto es el argentino.
+- Pruebas: `tests/test_flujo_repartos.py`
+- **A corregir en el flujo 8:** Hoja de Ruta muestra solo los repartos del día y usa la fecha UTC.
+
 ### Flujo 6 — revisar e imprimir (29/12/2026)
 
 - **Volver a imprimir:** desde Preparado (todos, con o sin resumen) o desde el detalle de un pedido preparado o en ruta. No cambia el estado (`reimprimir` en `/api/pedidos/pipeline/pdf`). Antes, si fallaba la descarga, el remito no se podía volver a sacar.

@@ -75,10 +75,10 @@ Lo que queda solo pedido entra al Pipeline como Confirmado y sigue el camino nor
 **Pantalla:** Pipeline. **Horario sugerido:** 16 a 18 h, con un horario de corte fijo.
 
 1. Resolver la columna *Nuevos*: confirmar, corregir o descartar. "Confirmar solo stock disponible" ayuda cuando son muchos.
-2. En *Confirmados*, generar **PDF pedidos + resumen**. El resumen dice qué juntar en el depósito.
+2. En *Confirmados*, generar **PDF pedidos + resumen**. El resumen dice qué juntar en el depósito. Salen dos por hoja A4: imprimir al 100 % y cortar por la línea del medio.
 3. Verificar que el PDF se descargó: al generarlo, los pedidos pasan solos a *Preparado*. Si falló o se perdió un papel, usar **Volver a imprimir** desde la columna *Preparado* o desde el detalle del pedido.
 
-**No saltear el PDF.** Un pedido Preparado aparece en Repartos cualquier día. Uno Confirmado aparece solo si la fecha del reparto cae en el día de visita del cliente, así que al entregar al día siguiente quedaría afuera.
+**No saltear el PDF.** Un pedido Preparado aparece en Repartos cualquier día. Uno Confirmado se arma solo si la fecha del reparto cae en el día de visita del cliente, así que al entregar al día siguiente habría que agregarlo a mano. Si el pedido tiene fecha de entrega, manda esa fecha.
 
 Los pedidos que entran después del corte van al reparto siguiente.
 
@@ -88,11 +88,13 @@ Los pedidos que entran después del corte van al reparto siguiente.
 
 1. Elegir la **fecha en que sale** el reparto, la zona y el repartidor.
 2. Tocar *Armar automático*. Las paradas salen en el orden que el repartidor hizo en los repartos anteriores de la zona. Revisar los clientes marcados como nuevos y acomodarlos con las flechas si hace falta. La primera vez en una zona todavía no hay recorrido aprendido: se ordena a mano.
-3. Revisar *Pedidos pendientes* por si falta alguno.
+3. Revisar *Pedidos pendientes*: muestra lo que no entró solo y por qué (otra fecha, otro día de visita, cliente sin zona).
 4. Pasar a **EN_PREPARACION**. Avisa si falta stock.
-5. Juntar la mercadería con el *Consolidado de carga*. La columna *Falta* tiene que quedar en cero, o hay que quitar o ajustar pedidos.
-6. Contar la carga con el repartidor y pasar a **CARGADO**. Desde acá ya no se pueden quitar pedidos.
+5. Imprimir el *Consolidado de carga* y los *Remitos*, que salen en el orden de las paradas. Juntar la mercadería. La columna *Falta* tiene que quedar en cero, o hay que quitar o ajustar pedidos.
+6. Contar la carga con el repartidor y pasar a **CARGADO**. Para cambiar pedidos después de esto hay que volver a preparación.
 7. Al salir, pasar a **EN_RUTA**. Eso habilita las entregas y abre la caja del reparto.
+
+Si quedaron repartos *sin terminar de otros días*, cambiarles la fecha o descartarlos.
 
 **Ahí termina su parte.** El reparto se cierra solo cuando se rinde la plata en Arqueos y Caja. Si salió sin repartidor asignado, todavía se puede elegir ahí mismo.
 

@@ -30,7 +30,7 @@
           <button type="button" class="flex-1 px-3 py-2 rounded-lg bg-brand-600 text-white text-xs font-bold disabled:opacity-50" :disabled="!zonaId || armando" @click="armarAuto">
             <i class="fa-solid fa-wand-magic-sparkles mr-1"></i> Armar automático
           </button>
-          <button type="button" class="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300" @click="crearVacio">
+          <button type="button" class="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 disabled:opacity-50" :disabled="armando" title="Crear un reparto y elegir los pedidos a mano" @click="crearVacio">
             Vacío
           </button>
         </div>
@@ -51,11 +51,28 @@
         >
           <div class="flex items-center justify-between gap-2">
             <span class="text-sm font-semibold text-slate-800 dark:text-slate-100">#{{ r.id }} · {{ r.zona_nombre || 'Sin zona' }}</span>
-            <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500">{{ r.estado }}</span>
+            <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">{{ ESTADO[r.estado] || r.estado }}</span>
           </div>
           <p class="text-[11px] text-slate-400 mt-1">{{ r.paradas }} parada(s) · {{ r.repartidor_nombre || 'Sin repartidor' }}</p>
         </button>
         <p v-if="!repartos.length" class="text-xs text-slate-400 py-6 text-center">No hay repartos para la fecha.</p>
+        <template v-if="otrosDias.length">
+          <p class="pt-2 text-xs font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">Sin terminar de otros días</p>
+          <button
+            v-for="r in otrosDias"
+            :key="r.id"
+            type="button"
+            class="w-full text-left bg-white dark:bg-slate-900 rounded-xl border p-3 transition"
+            :class="detalle?.id === r.id ? 'border-brand-400' : 'border-amber-200 dark:border-amber-900/60'"
+            @click="seleccionar(r)"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-sm font-semibold text-slate-800 dark:text-slate-100">#{{ r.id }} · {{ dia(r.fecha) }} · {{ r.zona_nombre || 'Sin zona' }}</span>
+              <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">{{ ESTADO[r.estado] || r.estado }}</span>
+            </div>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">{{ r.paradas }} parada(s) · {{ r.repartidor_nombre || 'Sin repartidor' }}</p>
+          </button>
+        </template>
       </div>
 
       <!-- Detalle -->
@@ -63,17 +80,36 @@
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3 space-y-2">
           <div class="flex flex-wrap items-center gap-2">
             <span class="text-sm font-bold text-slate-800 dark:text-slate-100">Reparto #{{ detalle.id }}</span>
-            <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-brand-50 dark:bg-brand-900/30 text-brand-600 dark:text-brand-300">{{ detalle.estado }}</span>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-brand-50 dark:bg-brand-900/30 text-brand-600 dark:text-brand-300">{{ ESTADO[detalle.estado] || detalle.estado }}</span>
             <div class="ml-auto flex flex-wrap gap-1.5">
-              <button v-if="siguienteEstado" type="button" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold" @click="avanzar">
-                Pasar a {{ siguienteEstado }} <i class="fa-solid fa-arrow-right ml-0.5"></i>
+              <button v-if="siguienteEstado" type="button" class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold disabled:opacity-50" :disabled="ocupado || !detalle.pedidos.length" @click="avanzar">
+                Pasar a {{ ESTADO[siguienteEstado] }} <i class="fa-solid fa-arrow-right ml-0.5"></i>
               </button>
               <button v-if="detalle.estado === 'EN_PREPARACION'" type="button" class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300" @click="cambiarEstado('PLANIFICADO')">
                 Volver a planificado
               </button>
+              <button v-if="detalle.estado === 'CARGADO'" type="button" class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300" @click="cambiarEstado('EN_PREPARACION')">
+                Volver a preparación
+              </button>
+              <button v-if="sinSalir" type="button" class="px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900 text-xs font-semibold text-rose-600 dark:text-rose-400" @click="pideDescartar = true">
+                Descartar
+              </button>
             </div>
           </div>
-          <label v-if="detalle.estado !== 'CERRADO'" class="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-500">
+          <div v-if="pideDescartar && sinSalir" class="flex flex-wrap items-center gap-2 rounded-lg bg-rose-50 dark:bg-rose-900/20 p-2 text-xs text-rose-700 dark:text-rose-300">
+            <span class="flex-1 min-w-[180px]">
+              ¿Descartar el reparto #{{ detalle.id }}?
+              {{ detalle.pedidos.length ? `Sus ${detalle.pedidos.length} pedido(s) quedan libres para otro reparto.` : 'No tiene pedidos.' }}
+            </span>
+            <button type="button" class="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold disabled:opacity-50" :disabled="ocupado" @click="descartar">Descartar</button>
+            <button type="button" class="px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900 font-semibold" @click="pideDescartar = false">Cancelar</button>
+          </div>
+          <label v-if="sinSalir" class="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            Sale el
+            <input :value="fechaReparto" type="date" class="px-2 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100" @change="cambiarFecha($event.target)" />
+            <span v-if="fechaReparto < hoy" class="text-amber-600 dark:text-amber-400">Esa fecha ya pasó: cambiala para que el repartidor lo vea el día que sale.</span>
+          </label>
+          <label v-if="detalle.estado !== 'CERRADO'" class="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
             Repartidor
             <select :value="detalle.repartidor_id ?? ''" :disabled="asignando || (detalle.estado === 'EN_RUTA' && !!detalle.repartidor_id)" class="px-2 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 disabled:opacity-60" @change="asignarRepartidor($event.target)">
               <option value="">Sin asignar</option>
@@ -105,32 +141,44 @@
               :disabled="ordenando"
               @click="ordenarRecorrido"
             ><i class="fa-solid fa-route mr-1"></i> Ordenar recorrido</button>
+            <button
+              v-if="detalle.pedidos.length && ['EN_PREPARACION', 'CARGADO', 'EN_RUTA'].includes(detalle.estado)"
+              type="button"
+              class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 disabled:opacity-50"
+              :disabled="!!imprimiendo"
+              title="Remitos en el orden de las paradas"
+              @click="imprimir('remitos')"
+            ><i class="fa-solid mr-1" :class="imprimiendo === 'remitos' ? 'fa-circle-notch animate-spin' : 'fa-print'"></i> Remitos</button>
           </div>
           <div class="divide-y divide-slate-100 dark:divide-slate-800">
             <div v-for="(p, idx) in detalle.pedidos" :key="p.pedido_id" class="px-3 py-2 flex items-center gap-2">
               <span class="w-6 h-6 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-bold flex items-center justify-center text-slate-600 dark:text-slate-300">{{ idx + 1 }}</span>
               <div class="min-w-0 flex-1">
-                <p class="text-sm font-medium text-slate-800 dark:text-slate-100 truncate">{{ p.cliente_nombre }}</p>
+                <p class="text-sm font-medium text-slate-800 dark:text-slate-100 line-clamp-2 sm:line-clamp-1">{{ p.cliente_nombre }}</p>
                 <p v-if="p.origen_recorrido === 'UBICADO'" class="text-[11px] font-medium text-brand-600 dark:text-brand-300">Nuevo en el recorrido: ubicado por cercanía</p>
                 <p v-else-if="p.origen_recorrido === 'SIN_DATO'" class="text-[11px] font-medium text-amber-600 dark:text-amber-400">Nuevo y sin ubicación: acomodalo a mano</p>
                 <p class="text-[11px] text-slate-400 truncate">{{ p.numero }} · {{ p.direccion || 'Sin dirección' }}</p>
+                <p class="sm:hidden text-xs font-mono-data font-bold text-slate-700 dark:text-slate-200">{{ fc(p.total) }}</p>
               </div>
-              <span class="text-xs font-mono-data font-bold text-slate-700 dark:text-slate-200">{{ fc(p.total) }}</span>
-              <div class="flex flex-col">
-                <button type="button" class="text-[10px] text-slate-400 hover:text-brand-600" :disabled="idx === 0" @click="mover(idx, -1)"><i class="fa-solid fa-chevron-up"></i></button>
-                <button type="button" class="text-[10px] text-slate-400 hover:text-brand-600" :disabled="idx === detalle.pedidos.length - 1" @click="mover(idx, 1)"><i class="fa-solid fa-chevron-down"></i></button>
+              <span class="hidden sm:inline text-xs font-mono-data font-bold text-slate-700 dark:text-slate-200">{{ fc(p.total) }}</span>
+              <div v-if="detalle.estado !== 'CERRADO'" class="flex gap-1">
+                <button type="button" class="w-8 h-8 rounded-lg text-xs text-slate-500 dark:text-slate-400 hover:text-brand-600 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30" aria-label="Subir parada" :disabled="idx === 0" @click="mover(idx, -1)"><i class="fa-solid fa-chevron-up"></i></button>
+                <button type="button" class="w-8 h-8 rounded-lg text-xs text-slate-500 dark:text-slate-400 hover:text-brand-600 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30" aria-label="Bajar parada" :disabled="idx === detalle.pedidos.length - 1" @click="mover(idx, 1)"><i class="fa-solid fa-chevron-down"></i></button>
               </div>
-              <button v-if="['PLANIFICADO','EN_PREPARACION'].includes(detalle.estado)" type="button" class="w-6 h-6 text-rose-400" @click="quitar(p.pedido_id)"><i class="fa-solid fa-xmark text-xs"></i></button>
+              <button v-if="editable" type="button" class="w-8 h-8 text-rose-500 disabled:opacity-40" aria-label="Quitar del reparto" :disabled="ocupado" @click="quitar(p.pedido_id)"><i class="fa-solid fa-xmark text-xs"></i></button>
             </div>
             <p v-if="!detalle.pedidos.length" class="px-3 py-6 text-center text-xs text-slate-400">Sin paradas. Agregá pedidos pendientes abajo.</p>
           </div>
         </div>
 
         <!-- Pendientes -->
-        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-          <div class="px-3 py-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+        <div v-if="editable" class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+          <div class="px-3 py-2 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-x-3 gap-y-1">
             <span class="text-sm font-bold text-slate-800 dark:text-slate-100">Pedidos pendientes</span>
-            <button type="button" class="text-[11px] font-semibold text-brand-600 disabled:opacity-40" :disabled="!seleccionPendientes.length" @click="agregarPendientes">
+            <label v-if="detalle.zona_id" class="ml-auto flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              <input v-model="otrasZonas" type="checkbox" class="rounded border-slate-300" @change="cargarPendientes" /> Ver otras zonas
+            </label>
+            <button type="button" class="text-[11px] font-semibold text-brand-600 disabled:opacity-40" :class="detalle.zona_id ? '' : 'ml-auto'" :disabled="!seleccionPendientes.length || ocupado" @click="agregarPendientes">
               Agregar ({{ seleccionPendientes.length }})
             </button>
           </div>
@@ -151,10 +199,11 @@
                   >{{ p.estado }}</span>
                   <span class="truncate">· {{ p.direccion || 'Sin dirección' }}</span>
                 </span>
+                <span v-if="p.motivo && detalle.zona_id" class="block text-[11px] text-amber-600 dark:text-amber-400">{{ p.motivo }}</span>
               </span>
               <span class="text-xs font-mono-data text-slate-600 dark:text-slate-300">{{ fc(p.total) }}</span>
             </label>
-            <p v-if="!pendientes.length" class="px-3 py-5 text-center text-xs text-slate-400">No hay pedidos pendientes para esta zona/día.</p>
+            <p v-if="!pendientes.length" class="px-3 py-5 text-center text-xs text-slate-400">No quedan pedidos para agregar.</p>
           </div>
         </div>
 
@@ -167,6 +216,13 @@
               <option value="rubro">Por rubro</option>
               <option value="producto_lote">Por producto y lote</option>
             </select>
+            <button
+              v-if="detalle.pedidos.length"
+              type="button"
+              class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 disabled:opacity-50"
+              :disabled="!!imprimiendo"
+              @click="imprimir('carga')"
+            ><i class="fa-solid mr-1" :class="imprimiendo === 'carga' ? 'fa-circle-notch animate-spin' : 'fa-print'"></i> Imprimir</button>
           </div>
           <div class="overflow-x-auto">
             <table class="w-full text-xs">
@@ -190,7 +246,10 @@
                     <template v-if="agrupamiento !== 'rubro'">{{ f.cantidad_bultos }} b + {{ f.unidades_sueltas }} u</template>
                     <span v-else class="text-slate-400">—</span>
                   </td>
-                  <td class="px-2 py-1.5 text-right font-mono-data text-slate-500">{{ f.stock_actual ?? '—' }}</td>
+                  <td class="px-2 py-1.5 text-right font-mono-data text-slate-500 dark:text-slate-400">
+                    {{ f.stock_actual ?? '—' }}
+                    <span v-if="f.en_otros_repartos > 0" class="block text-[10px] text-amber-600 dark:text-amber-400 whitespace-nowrap">{{ f.en_otros_repartos }} en otro reparto</span>
+                  </td>
                   <td class="px-3 py-1.5 text-right font-mono-data" :class="f.faltante > 0 ? 'text-red-500 font-bold' : 'text-slate-400'">{{ f.faltante ?? 0 }}</td>
                 </tr>
                 <tr v-if="!consolidado.length"><td colspan="5" class="px-3 py-6 text-center text-slate-400">Sin datos.</td></tr>
@@ -211,8 +270,9 @@ import { formatCurrency as fc } from '@/composables/useUtils'
 
 const toast = useToastStore()
 
-const hoy = new Date()
-const fecha = ref(hoy.toISOString().slice(0, 10))
+// Día argentino: después de las 21 el de UTC ya es mañana.
+const hoy = new Date().toLocaleDateString('sv', { timeZone: 'America/Argentina/Buenos_Aires' })
+const fecha = ref(hoy)
 const zonas = ref([])
 const repartidores = ref([])
 const zonaId = ref('')
@@ -227,6 +287,19 @@ const warnings = ref([])
 const armando = ref(false)
 const asignando = ref(false)
 const ordenando = ref(false)
+const otrosDias = ref([])
+const otrasZonas = ref(false)
+const ocupado = ref(false)
+const imprimiendo = ref('')
+const pideDescartar = ref(false)
+
+const ESTADO = {
+  PLANIFICADO: 'Planificado', EN_PREPARACION: 'En preparación', CARGADO: 'Cargado', EN_RUTA: 'En ruta', CERRADO: 'Cerrado',
+}
+const editable = computed(() => ['PLANIFICADO', 'EN_PREPARACION'].includes(detalle.value?.estado))
+const sinSalir = computed(() => editable.value || detalle.value?.estado === 'CARGADO')
+const fechaReparto = computed(() => String(detalle.value?.fecha || '').slice(0, 10))
+function dia(f) { return String(f || '').slice(0, 10).split('-').reverse().slice(0, 2).join('/') }
 
 const SIGUIENTE = { PLANIFICADO: 'EN_PREPARACION', EN_PREPARACION: 'CARGADO', CARGADO: 'EN_RUTA' }
 const siguienteEstado = computed(() => detalle.value ? SIGUIENTE[detalle.value.estado] : null)
@@ -247,14 +320,21 @@ async function cargarCatalogos() {
 
 async function cargarRepartos() {
   try {
-    const resp = await api.get('/api/repartos', { fecha: fecha.value })
-    repartos.value = _lista(resp)
+    const [delDia, abiertos] = await Promise.all([
+      api.get('/api/repartos', { fecha: fecha.value }),
+      api.get('/api/repartos', { sin_terminar: true }),
+    ])
+    repartos.value = _lista(delDia)
+    const ids = new Set(repartos.value.map(r => r.id))
+    otrosDias.value = _lista(abiertos).filter(r => !ids.has(r.id))
   } catch (e) {
     toast.error(e?.message || 'No se pudieron cargar los repartos')
   }
 }
 
 async function crearVacio() {
+  if (armando.value) return
+  armando.value = true
   try {
     const resp = await api.post('/api/repartos', {
       fecha: fecha.value,
@@ -266,11 +346,13 @@ async function crearVacio() {
     await seleccionar(r)
   } catch (e) {
     toast.error(e?.message || 'No se pudo crear el reparto')
+  } finally {
+    armando.value = false
   }
 }
 
 async function armarAuto() {
-  if (!zonaId.value) return
+  if (!zonaId.value || armando.value) return
   armando.value = true
   try {
     const resp = await api.post('/api/repartos', {
@@ -292,6 +374,7 @@ async function armarAuto() {
 
 async function seleccionar(r) {
   warnings.value = []
+  pideDescartar.value = false
   try {
     const resp = await api.get(`/api/repartos/${r.id}`)
     detalle.value = _obj(resp)
@@ -313,16 +396,20 @@ async function cargarConsolidado() {
 }
 
 async function cargarPendientes() {
-  const zid = detalle.value?.zona_id || (zonaId.value ? Number(zonaId.value) : null)
-  if (!zid) { pendientes.value = []; return }
+  if (!editable.value) { pendientes.value = []; return }
+  const params = { fecha: fechaReparto.value, todos: true, otras_zonas: otrasZonas.value }
+  if (detalle.value.zona_id) params.zona_id = detalle.value.zona_id
   try {
-    const resp = await api.get('/api/repartos/pendientes', { fecha: fecha.value, zona_id: zid })
-    pendientes.value = _lista(resp)
-  } catch { pendientes.value = [] }
+    pendientes.value = _lista(await api.get('/api/repartos/pendientes', params))
+  } catch (e) {
+    pendientes.value = []
+    toast.error(e?.message || 'No se pudieron cargar los pedidos pendientes')
+  }
 }
 
 async function agregarPendientes() {
-  if (!seleccionPendientes.value.length) return
+  if (!seleccionPendientes.value.length || ocupado.value) return
+  ocupado.value = true
   try {
     const resp = await api.post(`/api/repartos/${detalle.value.id}/pedidos`, { pedido_ids: seleccionPendientes.value })
     detalle.value = _obj(resp)
@@ -330,32 +417,62 @@ async function agregarPendientes() {
     await Promise.all([cargarConsolidado(), cargarPendientes()])
     await cargarRepartos()
   } catch (e) {
-    toast.error(e?.data?.detail || 'No se pudieron agregar los pedidos')
+    toast.error(e?.message || 'No se pudieron agregar los pedidos')
+    cargarPendientes()
+  } finally {
+    ocupado.value = false
   }
 }
 
 async function quitar(pedidoId) {
+  if (ocupado.value) return
+  ocupado.value = true
   try {
     const resp = await api.delete(`/api/repartos/${detalle.value.id}/pedidos/${pedidoId}`)
     detalle.value = _obj(resp)
-    await Promise.all([cargarConsolidado(), cargarPendientes()])
+    await Promise.all([cargarConsolidado(), cargarPendientes(), cargarRepartos()])
   } catch (e) {
     toast.error(e?.message || 'No se pudo quitar')
+  } finally {
+    ocupado.value = false
   }
 }
 
-async function mover(idx, delta) {
+// Las flechas responden al toque y se guarda el último orden: con varios toques
+// seguidos no se pierde ninguno.
+let guardandoOrden = false
+let ordenPendiente = null
+
+function mover(idx, delta) {
   const paradas = [...detalle.value.pedidos]
   const j = idx + delta
   if (j < 0 || j >= paradas.length) return
   ;[paradas[idx], paradas[j]] = [paradas[j], paradas[idx]]
   const orden = {}
   paradas.forEach((p, i) => { orden[p.pedido_id] = i + 1 })
+  detalle.value = { ...detalle.value, pedidos: paradas }
+  ordenPendiente = { id: detalle.value.id, orden }
+  guardarOrden()
+}
+
+async function guardarOrden() {
+  if (guardandoOrden) return
+  guardandoOrden = true
   try {
-    const resp = await api.put(`/api/repartos/${detalle.value.id}/orden`, { orden })
-    detalle.value = _obj(resp)
-  } catch (e) {
-    toast.error(e?.message || 'No se pudo reordenar')
+    while (ordenPendiente) {
+      const { id, orden } = ordenPendiente
+      ordenPendiente = null
+      try {
+        const nuevo = _obj(await api.put(`/api/repartos/${id}/orden`, { orden }))
+        if (!ordenPendiente && detalle.value?.id === id) detalle.value = nuevo
+      } catch (e) {
+        ordenPendiente = null
+        toast.error(e?.message || 'No se pudo reordenar')
+        if (detalle.value?.id === id) await seleccionar({ id })
+      }
+    }
+  } finally {
+    guardandoOrden = false
   }
 }
 
@@ -383,14 +500,74 @@ async function ordenarRecorrido() {
 }
 
 async function cambiarEstado(estado) {
+  if (ocupado.value) return
+  ocupado.value = true
   try {
     const resp = await api.post(`/api/repartos/${detalle.value.id}/estado`, { estado })
     const data = _obj(resp)
     detalle.value = data.reparto
     warnings.value = data.warnings || []
+    await Promise.all([cargarRepartos(), cargarConsolidado(), cargarPendientes()])
+  } catch (e) {
+    toast.error(e?.message || 'No se pudo cambiar el estado')
+  } finally {
+    ocupado.value = false
+  }
+}
+
+async function cambiarFecha(input) {
+  if (!input.value) { input.value = fechaReparto.value; return }
+  try {
+    detalle.value = _obj(await api.put(`/api/repartos/${detalle.value.id}/fecha`, { fecha: input.value }))
+    toast.success('Fecha actualizada')
+    await Promise.all([cargarRepartos(), cargarPendientes()])
+  } catch (e) {
+    input.value = fechaReparto.value
+    toast.error(e?.message || 'No se pudo cambiar la fecha')
+  }
+}
+
+async function descartar() {
+  if (ocupado.value) return
+  ocupado.value = true
+  const id = detalle.value.id
+  try {
+    await api.delete(`/api/repartos/${id}`)
+    detalle.value = null
+    pideDescartar.value = false
+    toast.success(`Reparto #${id} descartado`)
     await cargarRepartos()
   } catch (e) {
-    toast.error(e?.data?.detail || 'No se pudo cambiar el estado')
+    toast.error(e?.message || 'No se pudo descartar el reparto')
+  } finally {
+    ocupado.value = false
+  }
+}
+
+// ── Papeles ─────────────────────────────────────────────────────────────
+async function imprimir(que) {
+  if (imprimiendo.value) return
+  imprimiendo.value = que
+  const r = detalle.value
+  try {
+    const blob = que === 'carga'
+      ? await api.request('POST', `/api/comprobantes/reparto/${r.id}/consolidado/pdf`, {}, null, { responseType: 'blob' })
+      : await api.request('POST', '/api/pedidos/pipeline/pdf',
+        { pedido_ids: r.pedidos.map(p => p.pedido_id), reimprimir: true }, null, { responseType: 'blob' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${que === 'carga' ? 'carga' : 'remitos'}_reparto_${r.id}.pdf`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (e) {
+    let mensaje = e?.message
+    try { mensaje = JSON.parse(e.data.detail).detail || mensaje } catch { /* no era JSON */ }
+    toast.error(mensaje || 'No se pudo generar el PDF')
+  } finally {
+    imprimiendo.value = ''
   }
 }
 
@@ -412,7 +589,7 @@ async function asignarRepartidor(select) {
     await cargarRepartos()
   } catch (e) {
     select.value = detalle.value.repartidor_id ?? ''
-    toast.error(e?.data?.detail || 'No se pudo asignar el repartidor')
+    toast.error(e?.message || 'No se pudo asignar el repartidor')
   } finally {
     asignando.value = false
   }

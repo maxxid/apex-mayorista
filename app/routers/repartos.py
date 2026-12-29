@@ -15,7 +15,7 @@ from app.models.reparto import Reparto, RepartoPedido
 from app.models.usuario import Usuario
 from app.models.zona import Zona
 from app.schemas.common import RespuestaData, RespuestaLista
-from app.services import consolidado_service, entrega_service, recorrido_service, reparto_service
+from app.services import auditoria_service, consolidado_service, entrega_service, recorrido_service, reparto_service
 
 router = APIRouter(prefix="/api/repartos", tags=["Repartos"])
 
@@ -29,12 +29,21 @@ def _es_repartidor(user: Usuario) -> bool:
 
 def _fecha(valor: Optional[str]) -> datetime:
     if not valor:
-        ahora = datetime.now(timezone.utc)
+        ahora = datetime.now(timezone.utc) - timedelta(hours=3)  # día argentino
         return ahora.replace(hour=0, minute=0, second=0, microsecond=0)
     try:
         return datetime.strptime(valor, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     except ValueError:
         raise HTTPException(status_code=400, detail=f"Fecha inválida: '{valor}'. Usar YYYY-MM-DD")
+
+
+def _reparto_editable(db: Session, reparto_id: int) -> Reparto:
+    reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
+    if not reparto:
+        raise HTTPException(status_code=404, detail="Reparto no encontrado")
+    if reparto.origen == "AUTOVENTA":
+        raise HTTPException(status_code=400, detail="Es una ruta de Autoventa: se maneja desde Autoventa")
+    return reparto
 
 
 def _rp_to_dict(rp: RepartoPedido, origen_recorrido: Optional[str] = None) -> dict:
@@ -123,6 +132,10 @@ class RepartidorRequest(BaseModel):
     repartidor_id: Optional[int] = None
 
 
+class FechaRequest(BaseModel):
+    fecha: str
+
+
 class EstadoRequest(BaseModel):
     estado: str
 
@@ -135,12 +148,27 @@ class ArmarZonaRequest(BaseModel):
 @router.get("/pendientes", response_model=RespuestaLista)
 def pendientes(
     fecha: Optional[str] = Query(None),
-    zona_id: int = Query(...),
+    zona_id: Optional[int] = Query(None),
+    todos: bool = Query(False),
+    otras_zonas: bool = Query(False),
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role(*ROLES_GESTION)),
 ):
-    """Pedidos confirmados de la zona/día que todavía no están en un reparto."""
-    pedidos = reparto_service.pedidos_pendientes_para_zona(db, _fecha(fecha), zona_id)
+    """Pedidos que todavía no están en un reparto.
+
+    Por defecto, los que entran al armar la zona ese día. Con ``todos``, también
+    el resto de los que se pueden agregar a mano, con el motivo.
+    """
+    if todos:
+        filas = reparto_service.pedidos_para_elegir(db, _fecha(fecha), zona_id, otras_zonas)
+    else:
+        filas = [
+            {"pedido": p, "sugerido": True, "motivo": None}
+            for p in (reparto_service.pedidos_pendientes_para_zona(db, _fecha(fecha), zona_id)
+                      if zona_id else [])
+        ]
+    pedidos = [f["pedido"] for f in filas]
+    extra = {f["pedido"].id: f for f in filas}
     data = [{
         "id": p.id,
         "numero": p.numero,
@@ -149,6 +177,8 @@ def pendientes(
         "direccion": p.cliente.direccion if p.cliente else None,
         "total": p.total,
         "estado": p.estado,
+        "sugerido": extra[p.id]["sugerido"],
+        "motivo": extra[p.id]["motivo"],
     } for p in pedidos]
     return RespuestaLista(data=data, total=len(data), message=f"{len(data)} pedido(s) pendientes")
 
@@ -170,24 +200,39 @@ def crear(
     user: Usuario = Depends(require_role(*ROLES_GESTION)),
 ):
     zona = db.query(Zona).filter(Zona.id == data.zona_id).first() if data.zona_id else None
-    repartidor = db.query(Usuario).filter(Usuario.id == data.repartidor_id).first() if data.repartidor_id else None
-    if data.armar_por_zona:
-        if not zona:
-            raise HTTPException(status_code=400, detail="Se requiere zona para armar automático")
-        reparto = reparto_service.armar_por_zona_y_dia(
-            db, _fecha(data.fecha), zona, repartidor=repartidor, vehiculo=data.vehiculo,
+    if data.zona_id and not zona:
+        raise HTTPException(status_code=400, detail="La zona elegida no existe")
+    repartidor = None
+    if data.repartidor_id:
+        repartidor = next(
+            (u for u in reparto_service.repartidores_activos(db) if u.id == data.repartidor_id), None
         )
-    else:
-        reparto = reparto_service.crear(
-            db, _fecha(data.fecha), zona=zona, repartidor=repartidor,
-            vehiculo=data.vehiculo, notas=data.notas,
-        )
+        if repartidor is None:
+            raise HTTPException(status_code=400, detail="El repartidor elegido no existe o está inactivo")
+    pedidos = []
     if data.pedido_ids:
-        pedidos = [db.query(Pedido).filter(Pedido.id == pid).first() for pid in data.pedido_ids]
-        try:
-            reparto_service.agregar_pedidos(db, reparto, [p for p in pedidos if p])
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
+        pedidos = db.query(Pedido).filter(Pedido.id.in_(data.pedido_ids)).all()
+        if len(pedidos) != len(set(data.pedido_ids)):
+            raise HTTPException(status_code=404, detail="Alguno de los pedidos no existe")
+        pedidos.sort(key=lambda p: data.pedido_ids.index(p.id))
+    try:
+        if data.armar_por_zona:
+            if not zona:
+                raise ValueError("Se requiere zona para armar automático")
+            reparto = reparto_service.armar_por_zona_y_dia(
+                db, _fecha(data.fecha), zona, repartidor=repartidor, vehiculo=data.vehiculo,
+            )
+        else:
+            # Sin guardar todavía: si un pedido no se puede cargar no queda nada.
+            reparto = reparto_service.crear(
+                db, _fecha(data.fecha), zona=zona, repartidor=repartidor,
+                vehiculo=data.vehiculo, notas=data.notas, commit=not pedidos,
+            )
+        if pedidos:
+            reparto_service.agregar_pedidos(db, reparto, pedidos)
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
     db.refresh(reparto)
     return RespuestaData(data=_reparto_to_dict(reparto), message="Reparto creado")
 
@@ -198,6 +243,7 @@ def listar(
     zona_id: Optional[int] = Query(None),
     repartidor_id: Optional[int] = Query(None),
     estado: Optional[str] = Query(None),
+    sin_terminar: bool = Query(False),
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role(*ROLES_LECTURA)),
 ):
@@ -215,6 +261,8 @@ def listar(
         query = query.filter(Reparto.repartidor_id == repartidor_id)
     if estado:
         query = query.filter(Reparto.estado == estado.upper())
+    if sin_terminar:
+        query = query.filter(Reparto.estado.in_(reparto_service.ESTADOS_ACTIVOS))
     repartos = query.order_by(Reparto.fecha.desc(), Reparto.id.desc()).all()
     data = [_reparto_to_dict(r, incluir_pedidos=False) for r in repartos]
     return RespuestaLista(data=data, total=len(data), message=f"{len(data)} reparto(s)")
@@ -241,9 +289,7 @@ def agregar_pedidos(
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role(*ROLES_GESTION)),
 ):
-    reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
-    if not reparto:
-        raise HTTPException(status_code=404, detail="Reparto no encontrado")
+    reparto = _reparto_editable(db, reparto_id)
     pedidos = []
     for pedido_id in data.pedido_ids:
         pedido = db.query(Pedido).filter(Pedido.id == pedido_id).first()
@@ -265,9 +311,7 @@ def quitar_pedido(
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role(*ROLES_GESTION)),
 ):
-    reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
-    if not reparto:
-        raise HTTPException(status_code=404, detail="Reparto no encontrado")
+    reparto = _reparto_editable(db, reparto_id)
     try:
         quitado = reparto_service.quitar_pedido(db, reparto, pedido_id)
     except ValueError as e:
@@ -279,6 +323,44 @@ def quitar_pedido(
     )
 
 
+@router.delete("/{reparto_id}", response_model=RespuestaData)
+def descartar(
+    reparto_id: int,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_GESTION)),
+):
+    """Borra un reparto que no salió y libera sus pedidos."""
+    reparto = _reparto_editable(db, reparto_id)
+    detalle = {
+        "reparto_id": reparto.id,
+        "fecha": reparto.fecha.isoformat() if reparto.fecha else None,
+        "pedidos": [rp.pedido_id for rp in reparto.pedidos],
+    }
+    try:
+        reparto_service.descartar(db, reparto)
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+    auditoria_service.registrar(db, user.id, "reparto_descartado", detalle=detalle)
+    return RespuestaData(data=detalle, message=f"Reparto #{reparto_id} descartado")
+
+
+@router.put("/{reparto_id}/fecha", response_model=RespuestaData)
+def cambiar_fecha(
+    reparto_id: int,
+    data: FechaRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_GESTION)),
+):
+    reparto = _reparto_editable(db, reparto_id)
+    try:
+        reparto = reparto_service.cambiar_fecha(db, reparto, _fecha(data.fecha))
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+    return RespuestaData(data=_reparto_to_dict(reparto), message="Fecha actualizada")
+
+
 @router.put("/{reparto_id}/repartidor", response_model=RespuestaData)
 def asignar_repartidor(
     reparto_id: int,
@@ -286,9 +368,7 @@ def asignar_repartidor(
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role(*ROLES_GESTION)),
 ):
-    reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
-    if not reparto:
-        raise HTTPException(status_code=404, detail="Reparto no encontrado")
+    reparto = _reparto_editable(db, reparto_id)
     try:
         reparto = reparto_service.asignar_repartidor(db, reparto, data.repartidor_id)
     except ValueError as e:
@@ -303,9 +383,7 @@ def reordenar(
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role(*ROLES_GESTION)),
 ):
-    reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
-    if not reparto:
-        raise HTTPException(status_code=404, detail="Reparto no encontrado")
+    reparto = _reparto_editable(db, reparto_id)
     try:
         reparto_service.reordenar(db, reparto, data.orden)
     except ValueError as e:
@@ -321,9 +399,7 @@ def ordenar_recorrido(
     user: Usuario = Depends(require_role(*ROLES_GESTION)),
 ):
     """Acomoda las paradas según el recorrido aprendido de la zona."""
-    reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
-    if not reparto:
-        raise HTTPException(status_code=404, detail="Reparto no encontrado")
+    reparto = _reparto_editable(db, reparto_id)
     if reparto.estado in ("EN_RUTA", "CERRADO"):
         raise HTTPException(status_code=400, detail="El reparto ya salió: no se cambia el orden")
     sugerido = recorrido_service.ordenar(db, reparto)
@@ -344,9 +420,7 @@ def armar_por_zona(
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role(*ROLES_GESTION)),
 ):
-    reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
-    if not reparto:
-        raise HTTPException(status_code=404, detail="Reparto no encontrado")
+    reparto = _reparto_editable(db, reparto_id)
     zona_id = data.zona_id or reparto.zona_id
     if not zona_id:
         raise HTTPException(status_code=400, detail="El reparto no tiene zona")
@@ -354,17 +428,13 @@ def armar_por_zona(
     if not zona:
         raise HTTPException(status_code=404, detail="Zona no encontrada")
     fecha = _fecha(data.fecha) if data.fecha else reparto.fecha
-    agregados = 0
-    acomodar = recorrido_service.sigue_lo_sugerido(db, reparto)
-    for pedido in reparto_service.pedidos_pendientes_para_zona(db, fecha, zona.id):
-        try:
-            reparto_service.agregar_pedido(db, reparto, pedido)
-            agregados += 1
-        except ValueError:
-            continue
-    db.refresh(reparto)
-    if acomodar:
-        recorrido_service.ordenar(db, reparto)
+    pedidos = reparto_service.pedidos_pendientes_para_zona(db, fecha, zona.id)
+    agregados = len(pedidos)
+    try:
+        if pedidos:
+            reparto_service.agregar_pedidos(db, reparto, pedidos)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return RespuestaData(
         data=_reparto_to_dict(reparto),
         message=f"{agregados} pedido(s) agregados a la hoja de ruta",
@@ -378,17 +448,17 @@ def cambiar_estado(
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_role(*ROLES_GESTION)),
 ):
-    reparto = db.query(Reparto).filter(Reparto.id == reparto_id).first()
-    if not reparto:
-        raise HTTPException(status_code=404, detail="Reparto no encontrado")
+    reparto = _reparto_editable(db, reparto_id)
 
     warnings = []
-    if data.estado.upper() == "EN_PREPARACION":
+    if data.estado.upper() in ("EN_PREPARACION", "CARGADO"):
         for fila in consolidado_service.faltantes(db, reparto.id):
             warnings.append(
                 f"Falta stock de {fila['producto_nombre']}: se cargan "
-                f"{fila['cantidad_unidades']} y hay {fila['stock_actual']} "
-                f"(faltan {fila['faltante']})."
+                f"{fila['cantidad_unidades']:g} y hay {fila['stock_actual']:g}"
+                + (f", con {fila['en_otros_repartos']:g} en otros repartos"
+                   if fila["en_otros_repartos"] else "")
+                + f" (faltan {fila['faltante']:g})."
             )
     try:
         reparto = reparto_service.cambiar_estado(db, reparto, data.estado.upper())

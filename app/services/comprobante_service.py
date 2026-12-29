@@ -104,9 +104,13 @@ def generar_remito(db: Session, pedido: Pedido):
 
 def generar_consolidado(db: Session, reparto: Reparto):
     existente = consolidado_existente(db, reparto.id)
-    if existente:
-        return existente, None
     filas = consolidado_service.calcular(db, reparto.id, "producto")
+    if existente:
+        # Mismo número, contenido al día: el reparto pudo cambiar desde entonces.
+        pdf = documentos_pdf.consolidado_carga_pdf(reparto, filas)
+        existente.archivo_path = _guardar_archivo(pdf, "CONSOLIDADO_CARGA", existente.numero)
+        db.commit()
+        return existente, pdf
     return _crear(
         db, "CONSOLIDADO_CARGA",
         lambda numero: documentos_pdf.consolidado_carga_pdf(reparto, filas),
