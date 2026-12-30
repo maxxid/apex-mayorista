@@ -8,10 +8,11 @@ import { useBluetoothPrinter, medioLabel } from '@/composables/useBluetoothPrint
 import { formatCurrency as fc, formatCurrencyShort } from '@/composables/useUtils'
 import { useOverlayHistory } from '@/composables/useOverlayHistory'
 import { useBuscadorCodigo } from '@/composables/useBuscadorCodigo'
-import { coincideProducto, priorizarCodigoInterno } from '@/utils/busquedaProductos'
+import { priorizarCodigoInterno } from '@/utils/busquedaProductos'
 import ClientBar from '@/components/autoventa/ClientBar.vue'
 import ClientPickerSheet from '@/components/autoventa/ClientPickerSheet.vue'
 import ClientInfoSheet from '@/components/autoventa/ClientInfoSheet.vue'
+import ProductosPorCategoria from '@/components/ui/ProductosPorCategoria.vue'
 import ProductCard from '@/components/autoventa/ProductCard.vue'
 import CartSheet from '@/components/autoventa/CartSheet.vue'
 import PrinterSheet from '@/components/autoventa/PrinterSheet.vue'
@@ -45,16 +46,26 @@ function toggleVistaProductos() {
 
 // ── Conectividad / offline (estado en el store) ──────────────────────────
 const rootEl = ref(null)
-let scrollHost = null
+const headerEl = ref(null)
+const finLista = ref(null)
+// Alto del encabezado fijo (solo en celular): debajo queda el título de la solapa.
+const altoFijo = ref(0)
+let medidor = null
+
+function medirEncabezado() {
+  const el = headerEl.value
+  altoFijo.value = el && getComputedStyle(el).position === 'sticky' ? el.offsetHeight : 0
+}
 
 onMounted(() => {
-  // En mobile (bare) scrollea la ventana; dentro del shell desktop scrollea el
-  // contenedor de la app. Escuchamos al que corresponda para el scroll infinito.
-  scrollHost = rootEl.value?.closest('.overflow-y-auto') || window
-  scrollHost.addEventListener('scroll', onScrollVentana, { passive: true })
+  // Con `capture` llega el scroll de la ventana y el de cualquier contenedor.
+  window.addEventListener('scroll', onScrollVentana, { passive: true, capture: true })
+  medidor = new ResizeObserver(medirEncabezado)
+  medidor.observe(headerEl.value)
 })
 onUnmounted(() => {
-  scrollHost?.removeEventListener('scroll', onScrollVentana)
+  medidor?.disconnect()
+  window.removeEventListener('scroll', onScrollVentana, { capture: true })
   clearTimeout(buscaTimer)
 })
 
@@ -111,22 +122,36 @@ const impresoraUI = computed(() => ({
 
 const pendientesCount = computed(() => printer.pendientes.value.length)
 
-// ── Catálogo: rail + lista (server-side) ───────────────────────────────
-const rail = computed(() => {
-  const items = [{ key: 'todo', label: 'Todo' }]
-  if (store.habituales.length) items.push({ key: 'habituales', label: 'Habituales' })
-  for (const c of store.categorias) {
-    // La tira muestra solo categorías con productos activos.
-    if (Number(c.cantidad_productos || 0) <= 0) continue
-    items.push({ key: String(c.id), label: c.nombre, n: c.cantidad_productos, color: c.color })
+// ── Catálogo: solapas + lista (server-side) ─────────────────────────────
+const buscando = computed(() => Boolean(store.busqueda.trim()))
+const seccion = computed(() => buscando.value ? '' : store.categoriaActiva)
+const esHabituales = computed(() => seccion.value === 'habituales')
+const filtraProductos = computed(() =>
+  store.filtros.soloStock || store.filtros.stockBajo || Boolean(store.filtros.marca)
+)
+
+const secciones = computed(() => {
+  const items = []
+  if (store.habituales.length) {
+    items.push({ key: 'habituales', label: 'Habituales del cliente', n: store.habituales.length, icono: 'fa-fire text-amber-500' })
   }
-  return items
+  for (const c of store.categorias) {
+    // Solo categorías con productos activos.
+    if (Number(c.cantidad_productos || 0) <= 0) continue
+    items.push({ key: String(c.id), label: c.nombre, n: c.cantidad_productos, dot: dotColor(c.nombre) })
+  }
+  items.push({ key: 'todo', label: 'Todos los productos', n: store.catalogoCompleto, icono: 'fa-boxes-stacked text-slate-400' })
+  // Con filtros puestos la cantidad de la categoría no es la que se va a ver:
+  // se muestra solo la de la solapa abierta.
+  return items.map(i => {
+    if (i.key === seccion.value && !cargandoLista.value) return { ...i, n: resultadoCount.value }
+    return filtraProductos.value ? { ...i, n: null } : i
+  })
 })
 
-const esHabituales = computed(() => store.categoriaActiva === 'habituales')
 const categoriaActivaLabel = computed(() => {
-  const item = rail.value.find(i => i.key === store.categoriaActiva)
-  return item?.label || 'Todo'
+  if (buscando.value) return 'Búsqueda'
+  return secciones.value.find(i => i.key === seccion.value)?.label || 'Todo'
 })
 
 const lista = computed(() => {
@@ -163,9 +188,6 @@ const lista = computed(() => {
     base = base.filter(p => (p.marca || '') === store.filtros.marca)
   }
 
-  const q = store.busqueda.trim()
-  if (q) base = base.filter(p => coincideProducto(p, q))
-
   const orden = store.orden
   if (orden === 'nombre_desc') base = [...base].sort((a, b) => String(b.nombre).localeCompare(String(a.nombre)))
   else if (orden === 'precio_asc') base = [...base].sort((a, b) => (a.precio_unidad || 0) - (b.precio_unidad || 0))
@@ -173,10 +195,13 @@ const lista = computed(() => {
   else if (orden === 'stock_desc') base = [...base].sort((a, b) => (Number(b.disponible) ?? -1) - (Number(a.disponible) ?? -1))
   else base = [...base].sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)))
 
-  return priorizarCodigoInterno(base, q)
+  return base
 })
 
-const resultadoCount = computed(() => esHabituales.value ? lista.value.length : store.catalogoTotal)
+const resultadoCount = computed(() => {
+  if (esHabituales.value) return lista.value.length
+  return buscando.value || seccion.value ? store.catalogoTotal : (store.catalogoCompleto ?? 0)
+})
 
 function dotColor(nombre) {
   const colores = ['bg-brand-500', 'bg-emerald-500', 'bg-amber-500', 'bg-sky-500', 'bg-rose-500', 'bg-violet-500', 'bg-teal-500', 'bg-orange-500']
@@ -185,46 +210,58 @@ function dotColor(nombre) {
   return colores[hash % colores.length]
 }
 
+function cargarSeccion() {
+  if (buscando.value || (seccion.value && !esHabituales.value)) store.cargarCatalogo({ reset: true })
+}
+
 function setCategoria(key) {
-  if (store.categoriaActiva === key) return
   store.categoriaActiva = key
-  if (key !== 'habituales') store.cargarCatalogo({ reset: true })
+  cargarSeccion()
 }
 
 function cerrarFiltros() {
   showFiltros.value = false
-  if (!esHabituales.value) store.cargarCatalogo({ reset: true })
+  // Con todo cerrado, el resultado del filtro se ve en "Todos los productos".
+  if (!buscando.value && !seccion.value && filtraProductos.value) {
+    store.categoriaActiva = 'todo'
+    // Al cerrar el sheet, useOverlayHistory hace back() y el navegador repone el
+    // scroll anterior: el salto va después.
+    setTimeout(() => rootEl.value?.querySelector('[data-seccion="todo"]')?.scrollIntoView({ block: 'start' }), 250)
+  }
+  cargarSeccion()
 }
 
 function limpiarTodo() {
   store.busqueda = ''
-  store.categoriaActiva = 'todo'
+  store.categoriaActiva = store.seccionInicial()
   store.filtros.soloStock = false
   store.filtros.stockBajo = false
   store.filtros.marca = ''
   store.orden = 'nombre_asc'
-  store.cargarCatalogo({ reset: true })
 }
 
 // La búsqueda pega al backend con debounce: nunca filtra solo lo visible.
 let buscaTimer = null
-watch(() => store.busqueda, () => {
-  if (esHabituales.value) return
+const esperandoBusqueda = ref(false)
+const cargandoLista = computed(() =>
+  !esHabituales.value && (store.cargandoCatalogo || esperandoBusqueda.value)
+)
+watch(() => store.busqueda.trim(), () => {
   clearTimeout(buscaTimer)
-  buscaTimer = setTimeout(() => store.cargarCatalogo({ reset: true }), 300)
+  esperandoBusqueda.value = true
+  // El mejor resultado es el primero: tiene que verse sin desplazar.
+  if (buscando.value) rootEl.value?.scrollIntoView({ block: 'start' })
+  buscaTimer = setTimeout(() => {
+    esperandoBusqueda.value = false
+    cargarSeccion()
+  }, buscando.value ? 300 : 0)
 })
 
 function onScrollVentana() {
-  if (!store.cliente || esHabituales.value) return
+  if (!store.cliente || esHabituales.value || !finLista.value) return
   if (store.cargandoCatalogo || store.cargandoMasCatalogo || !store.catalogoHayMas) return
-  let cerca = false
-  if (scrollHost && scrollHost !== window) {
-    cerca = scrollHost.scrollTop + scrollHost.clientHeight >= scrollHost.scrollHeight - 700
-  } else {
-    const doc = document.documentElement
-    cerca = window.innerHeight + window.scrollY >= doc.scrollHeight - 700
-  }
-  if (cerca) store.cargarMasCatalogo()
+  // Debajo de la solapa abierta quedan las otras: cuenta el fin de la lista, no el de la página.
+  if (finLista.value.getBoundingClientRect().top <= window.innerHeight + 700) store.cargarMasCatalogo()
 }
 
 // ── Acciones ─────────────────────────────────────────────────────────────
@@ -585,7 +622,7 @@ useOverlayHistory(() => [
 <template>
   <div ref="rootEl" class="min-h-screen md:min-h-0 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
     <!-- ═══ HEADER ═══ -->
-    <header class="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 pt-[env(safe-area-inset-top)] shadow-sm md:static md:mb-4 md:rounded-2xl md:border md:pt-0 md:shadow-sm md:backdrop-blur-none">
+    <header ref="headerEl" class="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 pt-[env(safe-area-inset-top)] shadow-sm md:static md:mb-4 md:rounded-2xl md:border md:pt-0 md:shadow-sm md:backdrop-blur-none">
       <div class="max-w-3xl md:max-w-6xl mx-auto w-full px-3 md:px-4">
         <!-- Cabecera desktop (misma familia visual que Pipeline) -->
         <div class="hidden md:flex items-end justify-between gap-4 pt-4 pb-3 border-b border-slate-100 dark:border-slate-800 mb-3">
@@ -908,31 +945,6 @@ useOverlayHistory(() => [
           </button>
         </div>
 
-        <!-- Rail de categorías (segmentado estilo Pipeline) -->
-        <div class="-mx-3 px-3 mb-2 md:mx-0 md:px-0 md:mb-3">
-          <div class="flex gap-1 overflow-x-auto p-1 rounded-2xl bg-slate-100/80 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 snap-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            <button
-              v-for="item in rail"
-              :key="item.key"
-              type="button"
-              class="shrink-0 snap-start flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
-              :class="store.categoriaActiva === item.key
-                ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
-                : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'"
-              @click="setCategoria(item.key)"
-            >
-              <span
-                v-if="item.key !== 'todo' && item.key !== 'habituales'"
-                class="w-2 h-2 rounded-full"
-                :class="dotColor(item.label)"
-              ></span>
-              <i v-else-if="item.key === 'habituales'" class="fa-solid fa-fire text-[10px] text-amber-500"></i>
-              {{ item.label }}
-              <span v-if="item.n" class="text-[9px] font-mono-data opacity-70">{{ item.n }}</span>
-            </button>
-          </div>
-        </div>
-
         <!-- Barra de filtros -->
         <div class="flex items-center gap-2 mb-3">
           <button
@@ -957,7 +969,7 @@ useOverlayHistory(() => [
             <i class="fa-solid" :class="vistaProductos === 'grilla' ? 'fa-list' : 'fa-table-cells'" aria-hidden="true"></i>
             {{ vistaProductos === 'grilla' ? 'Lista' : 'Grilla' }}
           </button>
-          <span class="text-[11px] text-slate-400 ml-auto font-mono-data">
+          <span v-if="(buscando || seccion) && !cargandoLista" class="text-[11px] text-slate-400 ml-auto font-mono-data">
             <template v-if="esHabituales">{{ lista.length }} prod.</template>
             <template v-else>
               {{ store.catalogo.length }}<template v-if="store.catalogoTotal > store.catalogo.length"> de {{ store.catalogoTotal }}</template> prod.
@@ -965,75 +977,80 @@ useOverlayHistory(() => [
           </span>
         </div>
 
-        <!-- Estados -->
-        <div
-          v-if="store.cargandoCatalogo"
-          :class="vistaProductos === 'lista'
-            ? 'space-y-2'
-            : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 md:gap-3'"
+        <!-- Al buscar: resultados de todo el catálogo. Sin buscar: solapas. -->
+        <component
+          :is="buscando ? 'div' : ProductosPorCategoria"
+          v-bind="buscando ? {} : { secciones, abierta: seccion, topFijo: altoFijo, onAlternar: setCategoria }"
         >
           <div
-            v-for="i in 6"
-            :key="i"
-            class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden"
-            :class="vistaProductos === 'lista' ? 'flex items-center gap-2 p-2' : ''"
-          >
-            <div
-              class="bg-slate-200/70 dark:bg-slate-800 animate-pulse"
-              :class="vistaProductos === 'lista' ? 'w-16 h-16 rounded-xl shrink-0' : 'aspect-square'"
-            ></div>
-            <div :class="vistaProductos === 'lista' ? 'flex-1 space-y-1.5' : 'p-2 space-y-1.5'">
-              <div class="h-3 rounded bg-slate-200/70 dark:bg-slate-800 animate-pulse"></div>
-              <div class="h-3 w-2/3 rounded bg-slate-200/70 dark:bg-slate-800 animate-pulse"></div>
-            </div>
-          </div>
-        </div>
-
-        <template v-else>
-          <div
-            v-if="lista.length"
+            v-if="cargandoLista"
             :class="vistaProductos === 'lista'
               ? 'space-y-2'
               : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 md:gap-3'"
           >
-            <ProductCard
-              v-for="p in lista"
-              :key="p.id"
-              :producto="p"
-              :cantidad-unidad="store.cantidadDe(p.id, 'unidad')"
-              :cantidad-bulto="store.cantidadDe(p.id, 'bulto')"
-              :vista="vistaProductos"
-              @set="onSet(p, $event)"
-            />
-          </div>
-          <div v-else class="text-center py-16 space-y-3">
-            <span class="w-16 h-16 mx-auto rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-2xl">🔍</span>
-            <p class="text-sm font-bold text-slate-700 dark:text-slate-200">Sin resultados</p>
-            <p class="text-xs text-slate-400">Probá con otro término o limpiá los filtros.</p>
-            <button
-              type="button"
-              class="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
-              @click="limpiarTodo"
-            >Limpiar</button>
+            <div
+              v-for="i in 6"
+              :key="i"
+              class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden"
+              :class="vistaProductos === 'lista' ? 'flex items-center gap-2 p-2' : ''"
+            >
+              <div
+                class="bg-slate-200/70 dark:bg-slate-800 animate-pulse"
+                :class="vistaProductos === 'lista' ? 'w-16 h-16 rounded-xl shrink-0' : 'aspect-square'"
+              ></div>
+              <div :class="vistaProductos === 'lista' ? 'flex-1 space-y-1.5' : 'p-2 space-y-1.5'">
+                <div class="h-3 rounded bg-slate-200/70 dark:bg-slate-800 animate-pulse"></div>
+                <div class="h-3 w-2/3 rounded bg-slate-200/70 dark:bg-slate-800 animate-pulse"></div>
+              </div>
+            </div>
           </div>
 
-          <div v-if="!esHabituales && lista.length && store.catalogoHayMas" class="mt-3">
-            <button
-              type="button"
-              class="w-full py-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 text-xs font-bold hover:border-brand-300 dark:hover:border-brand-700 transition-colors disabled:opacity-50"
-              :disabled="store.cargandoMasCatalogo"
-              @click="store.cargarMasCatalogo()"
+          <template v-else>
+            <div
+              v-if="lista.length"
+              :class="vistaProductos === 'lista'
+                ? 'space-y-2'
+                : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 md:gap-3'"
             >
-              <i v-if="store.cargandoMasCatalogo" class="fa-solid fa-circle-notch animate-spin mr-1.5"></i>
-              <i v-else class="fa-solid fa-chevron-down mr-1.5"></i>
-              {{ store.cargandoMasCatalogo ? 'Cargando…' : 'Cargar más productos' }}
-            </button>
-          </div>
-          <p
-            v-else-if="!esHabituales && lista.length && !store.catalogoHayMas"
-            class="text-center text-[10px] text-slate-400 mt-3"
-          >{{ resultadoCount }} producto(s) en total</p>
-        </template>
+              <ProductCard
+                v-for="p in lista"
+                :key="p.id"
+                :producto="p"
+                :cantidad-unidad="store.cantidadDe(p.id, 'unidad')"
+                :cantidad-bulto="store.cantidadDe(p.id, 'bulto')"
+                :vista="vistaProductos"
+                @set="onSet(p, $event)"
+              />
+            </div>
+            <div v-else class="text-center py-16 space-y-3">
+              <span class="w-16 h-16 mx-auto rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-2xl">🔍</span>
+              <p class="text-sm font-bold text-slate-700 dark:text-slate-200">Sin resultados</p>
+              <p class="text-xs text-slate-400">Probá con otro término o limpiá los filtros.</p>
+              <button
+                type="button"
+                class="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                @click="limpiarTodo"
+              >Limpiar</button>
+            </div>
+
+            <div v-if="!esHabituales && lista.length && store.catalogoHayMas" ref="finLista" class="mt-3">
+              <button
+                type="button"
+                class="w-full py-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 text-xs font-bold hover:border-brand-300 dark:hover:border-brand-700 transition-colors disabled:opacity-50"
+                :disabled="store.cargandoMasCatalogo"
+                @click="store.cargarMasCatalogo()"
+              >
+                <i v-if="store.cargandoMasCatalogo" class="fa-solid fa-circle-notch animate-spin mr-1.5"></i>
+                <i v-else class="fa-solid fa-chevron-down mr-1.5"></i>
+                {{ store.cargandoMasCatalogo ? 'Cargando…' : 'Cargar más productos' }}
+              </button>
+            </div>
+            <p
+              v-else-if="!esHabituales && lista.length && !store.catalogoHayMas"
+              class="text-center text-[10px] text-slate-400 mt-3"
+            >{{ resultadoCount }} producto(s) en total</p>
+          </template>
+        </component>
       </template>
     </main>
 

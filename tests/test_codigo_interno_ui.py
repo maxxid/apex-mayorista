@@ -66,7 +66,7 @@ def test_pedido_nuevo_calculadora_solo_en_productos_y_busca_codigo_interno():
 def test_autoventa_y_store_filtran_por_codigo_interno():
     v = _texto("views/AutoventaView.vue")
     assert "useBuscadorCodigo" in v
-    assert "coincideProducto" in v and "priorizarCodigoInterno" in v
+    assert "priorizarCodigoInterno" in v
     assert 'aria-label="Buscar por código interno"' in v
     assert "fa-solid fa-calculator" in v
     assert "modoBusquedaNumerica ? 'numeric' : 'search'" in v

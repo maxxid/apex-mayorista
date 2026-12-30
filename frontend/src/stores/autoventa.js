@@ -74,6 +74,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
   const cliente = ref(null)
   const catalogo = ref([])
   const catalogoTotal = ref(0)
+  const catalogoCompleto = ref(null) // total sin búsqueda, filtros ni categoría
   const catalogoPagina = ref(1)
   const catalogoHayMas = ref(false)
   const cargandoCatalogo = ref(false)
@@ -85,7 +86,8 @@ export const useAutoventaStore = defineStore('autoventa', () => {
 
   // ── Navegación del catálogo (server-side, local si offline) ────────────
   const busqueda = ref('')
-  const categoriaActiva = ref('todo')
+  // Solapa abierta: '' (ninguna), 'habituales', 'todo' o el id de una categoría.
+  const categoriaActiva = ref('')
   const filtros = reactive({ soloStock: false, stockBajo: false, marca: '' })
   const orden = ref('nombre_asc')
   const hayFiltros = computed(() =>
@@ -526,6 +528,18 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     return cache
   }
 
+  // Al buscar se busca en todo el catálogo, no solo en la solapa abierta.
+  function _categoriaFiltro() {
+    if (busqueda.value.trim() || ['', 'todo', 'habituales'].includes(categoriaActiva.value)) return null
+    return Number(categoriaActiva.value)
+  }
+
+  function _anotarCompleto() {
+    if (busqueda.value.trim() || _categoriaFiltro() != null) return
+    if (filtros.marca || filtros.soloStock || filtros.stockBajo) return
+    catalogoCompleto.value = catalogoTotal.value
+  }
+
   function _catParams(page) {
     const params = {
       page,
@@ -535,9 +549,8 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     // Sin cliente, el backend devuelve los precios de la lista general.
     if (cliente.value?.id != null) params.cliente_id = cliente.value.id
     if (busqueda.value.trim()) params.search = busqueda.value.trim()
-    if (categoriaActiva.value !== 'todo' && categoriaActiva.value !== 'habituales') {
-      params.categoria_id = Number(categoriaActiva.value)
-    }
+    const categoriaId = _categoriaFiltro()
+    if (categoriaId != null) params.categoria_id = categoriaId
     if (filtros.marca) params.marca = filtros.marca
     if (filtros.soloStock) params.solo_stock = true
     if (filtros.stockBajo) params.stock_bajo = true
@@ -546,10 +559,8 @@ export const useAutoventaStore = defineStore('autoventa', () => {
 
   function _filtrarCatalogoLocal(rows) {
     let base = rows || []
-    if (categoriaActiva.value !== 'todo' && categoriaActiva.value !== 'habituales') {
-      const id = Number(categoriaActiva.value)
-      base = base.filter(p => Number(p.categoria_id) === id)
-    }
+    const categoriaId = _categoriaFiltro()
+    if (categoriaId != null) base = base.filter(p => Number(p.categoria_id) === categoriaId)
     if (filtros.marca) base = base.filter(p => (p.marca || '') === filtros.marca)
     if (filtros.soloStock) {
       base = base.filter(p => p.controla_stock === false || (Number(p.disponible) || 0) > 0)
@@ -568,11 +579,15 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     return priorizarCodigoInterno(base, q)
   }
 
-  async function _cargarCatalogoOffline(reset) {
+  // Si se cambia de solapa o de búsqueda, la respuesta anterior se descarta.
+  let pedidoCatalogo = 0
+
+  async function _cargarCatalogoOffline(reset, turno) {
     if (reset) cargandoCatalogo.value = true
     else cargandoMasCatalogo.value = true
     try {
       const cache = await _cacheCatalogoActual()
+      if (turno !== pedidoCatalogo) return
       if (!cache?.rows?.length) {
         catalogo.value = []
         catalogoTotal.value = 0
@@ -591,36 +606,44 @@ export const useAutoventaStore = defineStore('autoventa', () => {
         catalogoPagina.value += 1
       }
       catalogoTotal.value = filtrados.length
+      _anotarCompleto()
       catalogoHayMas.value = catalogo.value.length < filtrados.length
     } finally {
-      cargandoCatalogo.value = false
-      cargandoMasCatalogo.value = false
+      if (turno === pedidoCatalogo) {
+        cargandoCatalogo.value = false
+        cargandoMasCatalogo.value = false
+      }
     }
   }
 
   async function cargarCatalogo({ reset = true } = {}) {
+    if (!reset && (!catalogoHayMas.value || cargandoMasCatalogo.value)) return
+    const turno = ++pedidoCatalogo
     if (!online.value || esClienteLocal.value) {
-      return _cargarCatalogoOffline(reset)
+      return _cargarCatalogoOffline(reset, turno)
     }
     if (reset) {
       cargandoCatalogo.value = true
+      cargandoMasCatalogo.value = false
       catalogoPagina.value = 1
     } else {
-      if (!catalogoHayMas.value || cargandoMasCatalogo.value) return
       cargandoMasCatalogo.value = true
     }
     const page = reset ? 1 : catalogoPagina.value + 1
     try {
       const resp = await api.getFull('/api/pedidos/catalogo', _catParams(page))
+      if (turno !== pedidoCatalogo) return
       const filas = Array.isArray(resp?.data) ? resp.data : []
       catalogo.value = reset ? filas : [...catalogo.value, ...filas]
       catalogoPagina.value = page
       catalogoTotal.value = Number(resp?.total) || catalogo.value.length
+      _anotarCompleto()
       catalogoHayMas.value = catalogo.value.length < catalogoTotal.value
     } catch (e) {
+      if (turno !== pedidoCatalogo) return
       if (esErrorDeRed(e)) {
         _marcarSinRed()
-        await _cargarCatalogoOffline(reset)
+        await _cargarCatalogoOffline(reset, turno)
       } else {
         toast.error(e?.message || 'No se pudo cargar el catálogo')
         if (reset) {
@@ -630,8 +653,10 @@ export const useAutoventaStore = defineStore('autoventa', () => {
         }
       }
     } finally {
-      cargandoCatalogo.value = false
-      cargandoMasCatalogo.value = false
+      if (turno === pedidoCatalogo) {
+        cargandoCatalogo.value = false
+        cargandoMasCatalogo.value = false
+      }
     }
   }
 
@@ -698,10 +723,16 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     }
   }
 
+  // Lo que el cliente ya compra es lo primero que se ofrece.
+  function seccionInicial() {
+    return habituales.value.length ? 'habituales' : ''
+  }
+
   async function seleccionarCliente(c) {
     cliente.value = c
+    habituales.value = []
     busqueda.value = ''
-    categoriaActiva.value = 'todo'
+    categoriaActiva.value = ''
     orden.value = 'nombre_asc'
     filtros.soloStock = false
     filtros.stockBajo = false
@@ -710,7 +741,9 @@ export const useAutoventaStore = defineStore('autoventa', () => {
       cargarCategorias(),
       cargarMarcas(),
       cargarCatalogo({ reset: true }),
-      cargarHabituales(),
+      cargarHabituales().then(() => {
+        if (!categoriaActiva.value) categoriaActiva.value = seccionInicial()
+      }),
     ])
     await repreciar()
   }
@@ -720,7 +753,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     habituales.value = []
     carrito.value = []
     busqueda.value = ''
-    categoriaActiva.value = 'todo'
+    categoriaActiva.value = ''
     orden.value = 'nombre_asc'
     filtros.soloStock = false
     filtros.stockBajo = false
@@ -1622,7 +1655,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     ruta, cargandoRuta,
     cliente, catalogo, catalogoTotal, catalogoPagina, catalogoHayMas,
     cargandoCatalogo, cargandoMasCatalogo, categorias, marcas, listas, habituales,
-    busqueda, categoriaActiva, filtros, orden, hayFiltros,
+    busqueda, categoriaActiva, seccionInicial, catalogoCompleto, filtros, orden, hayFiltros,
     carrito, itemsCount, subtotal, descuentoBulto, detalleBulto, detalleOfertas, bonificaciones, total,
     entregaLineas, subtotalEntrega, descuentoBultoEntrega, detalleBultoEntrega, totalEntrega,
     hayPendiente,
