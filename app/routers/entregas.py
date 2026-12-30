@@ -15,7 +15,7 @@ from app.services import entrega_service
 
 router = APIRouter(prefix="/api/entregas", tags=["Entregas"])
 
-ROLES_ENTREGA = ("admin", "encargado", "repartidor")
+ROLES_ENTREGA = ("admin", "encargado", "repartidor", "preventista")
 
 
 class ItemEntregado(BaseModel):
@@ -60,7 +60,7 @@ def _rp_o_404(db: Session, reparto_pedido_id: int) -> RepartoPedido:
 
 
 def _autorizar(user: Usuario, rp: RepartoPedido) -> None:
-    if (user.rol or "").lower() == "repartidor" and rp.reparto.repartidor_id != user.id:
+    if (user.rol or "").lower() in ("repartidor", "preventista") and rp.reparto.repartidor_id != user.id:
         raise HTTPException(status_code=403, detail="Solo podés operar tus repartos")
 
 

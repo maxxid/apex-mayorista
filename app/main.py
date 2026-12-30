@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from app.config import settings
 from app.database import engine, Base
 from app.models import *  # noqa: F401, F403 — Registrar todos los modelos
-from app.routers import auth, productos, categorias, dashboard, caja, clientes, ventas, proveedores, compras, calendario, backups, usuarios, auditoria, licencia, catalogo, ofertas, facturacion, configuracion as config_router, pagos, lotes, denominaciones, reportes, recargas, etiquetas, ia as ia_router, sectores, recategorizar, notificaciones, avisos, permisos, listas_precios, zonas, pedidos, repartos, entregas, comprobantes, caja_reparto, subzonas, autoventa, grupos_bulto
+from app.routers import auth, productos, categorias, dashboard, caja, clientes, ventas, proveedores, compras, calendario, backups, usuarios, auditoria, licencia, catalogo, ofertas, facturacion, configuracion as config_router, pagos, lotes, denominaciones, reportes, recargas, etiquetas, ia as ia_router, sectores, recategorizar, notificaciones, avisos, permisos, listas_precios, zonas, pedidos, repartos, despacho, entregas, comprobantes, caja_reparto, subzonas, autoventa, grupos_bulto
 
 
 def crear_app() -> FastAPI:
@@ -54,6 +54,7 @@ def crear_app() -> FastAPI:
     app.include_router(subzonas.router)
     app.include_router(pedidos.router)
     app.include_router(repartos.router)
+    app.include_router(despacho.router)
     app.include_router(entregas.router)
     app.include_router(comprobantes.router)
     app.include_router(caja_reparto.router)

@@ -1,0 +1,515 @@
+<script setup>
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import api from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
+import { useToastStore } from '@/stores/toasts'
+import { formatCurrency as fc } from '@/composables/useUtils'
+import { confirmar } from '@/composables/useConfirmar'
+import { useOverlayHistory } from '@/composables/useOverlayHistory'
+import PedidoTarjeta from '@/components/despacho/PedidoTarjeta.vue'
+import EntregaHoja from '@/components/despacho/EntregaHoja.vue'
+import PosSheet from '@/components/ui/PosSheet.vue'
+
+const router = useRouter()
+const auth = useAuthStore()
+const toast = useToastStore()
+
+const SOLAPAS = [
+  { key: 'nuevos', label: 'Nuevos', estados: ['BORRADOR'], vacio: 'No hay pedidos sin confirmar.', ayuda: 'Los que confirmás al cargarlos van directo a Para armar.' },
+  { key: 'armar', label: 'Para armar', estados: ['CONFIRMADO'], vacio: 'No hay nada para armar.', ayuda: 'Los pedidos confirmados aparecen acá.' },
+  { key: 'entregar', label: 'Por entregar', estados: ['PREPARADO', 'REPROGRAMADO', 'EN_RUTA'], vacio: 'No hay nada por entregar.', ayuda: 'Los pedidos armados aparecen acá.' },
+]
+const TODAS = 'todas'
+const MIO = 'mio'
+const SIN_ZONA = 'sin_zona'
+
+const pedidos = ref([])
+const misRepartos = ref([])
+const hoy = ref('')
+const cargando = ref(true)
+const error = ref('')
+const ocupado = ref(false)
+const lugar = ref(null) // zona abierta: id, 'todas', 'sin_zona' o 'mio'
+const solapa = ref('nuevos')
+const abierto = ref(null)
+const elegidos = reactive(new Set())
+const aviso = ref(null) // { titulo, lineas }
+const lista = ref(null) // mercadería a juntar
+const entregando = ref(null)
+const caidos = ref(null) // rechazados y anulados
+
+useOverlayHistory(() => [
+  { key: 'lugar', abierto: lugar.value !== null, cerrar: () => { lugar.value = null } },
+  { key: 'lista', abierto: lista.value !== null, cerrar: () => { lista.value = null } },
+  { key: 'caidos', abierto: caidos.value !== null, cerrar: () => { caidos.value = null } },
+  { key: 'entrega', abierto: entregando.value !== null, cerrar: () => { entregando.value = null } },
+])
+
+// ── Datos ──────────────────────────────────────────────────────────────
+let carga = 0
+async function cargar(callado = false) {
+  const esta = ++carga
+  try {
+    const r = await api.get('/api/despacho')
+    if (esta !== carga) return
+    const data = r?.data?.pedidos ? r.data : r
+    pedidos.value = data.pedidos
+    misRepartos.value = data.mis_repartos
+    hoy.value = data.hoy
+    error.value = ''
+    const vivos = new Set(data.pedidos.map(p => p.id))
+    for (const id of elegidos) if (!vivos.has(id)) elegidos.delete(id)
+  } catch (e) {
+    if (esta === carga && !callado) error.value = e?.status ? (e.message || 'No se pudieron cargar los pedidos.') : 'No hay conexión. Probá de nuevo cuando tengas señal.'
+  } finally {
+    if (esta === carga) cargando.value = false
+  }
+}
+
+let refresco = null
+function refrescar() {
+  if (document.hidden || ocupado.value || entregando.value || cargando.value) return
+  cargar(true)
+}
+onMounted(() => {
+  cargar()
+  refresco = setInterval(refrescar, 45000)
+  document.addEventListener('visibilitychange', refrescar)
+})
+onUnmounted(() => {
+  clearInterval(refresco)
+  document.removeEventListener('visibilitychange', refrescar)
+})
+
+// ── Zonas y solapas ────────────────────────────────────────────────────
+const zonaDe = p => p.cliente_zona_id ?? SIN_ZONA
+const esMio = p => Boolean(p.reparto?.mio && p.reparto.estado === 'EN_RUTA')
+const enSolapa = (p, key) => SOLAPAS.find(s => s.key === key).estados.includes(p.estado)
+
+const zonas = computed(() => {
+  const mapa = new Map()
+  for (const p of pedidos.value) {
+    const id = zonaDe(p)
+    if (!mapa.has(id)) mapa.set(id, { id, nombre: p.cliente_zona_nombre || 'Sin zona', pedidos: [] })
+    mapa.get(id).pedidos.push(p)
+  }
+  const orden = [...mapa.values()].sort((a, b) => (a.id === SIN_ZONA) - (b.id === SIN_ZONA) || a.nombre.localeCompare(b.nombre, 'es'))
+  if (orden.length > 1) orden.unshift({ id: TODAS, nombre: 'Todas las zonas', pedidos: pedidos.value })
+  return orden.map(z => ({ ...z, cuentas: SOLAPAS.map(s => z.pedidos.filter(p => enSolapa(p, s.key)).length) }))
+})
+const nombreLugar = computed(() => lugar.value === MIO ? 'Los llevo yo' : zonas.value.find(z => z.id === lugar.value)?.nombre || 'Zona')
+const delLugar = computed(() => {
+  if (lugar.value === TODAS) return pedidos.value
+  if (lugar.value === MIO) return pedidos.value.filter(esMio)
+  return pedidos.value.filter(p => zonaDe(p) === lugar.value)
+})
+const cuenta = key => delLugar.value.filter(p => enSolapa(p, key)).length
+const actual = computed(() => SOLAPAS.find(s => s.key === solapa.value))
+const deLaSolapa = computed(() => lugar.value === MIO ? delLugar.value : delLugar.value.filter(p => enSolapa(p, solapa.value)))
+const mios = computed(() => deLaSolapa.value.filter(esMio))
+const libres = computed(() => deLaSolapa.value.filter(p => !p.reparto && p.estado !== 'EN_RUTA'))
+const ajenos = computed(() => deLaSolapa.value.filter(p => !esMio(p) && !libres.value.includes(p)))
+
+const todosMios = computed(() => pedidos.value.filter(esMio))
+const cobrado = computed(() => misRepartos.value.reduce((s, r) => s + r.caja.total, 0))
+const hechas = computed(() => misRepartos.value.flatMap(r => r.hechas))
+
+function abrirLugar(id) {
+  lugar.value = id
+  abierto.value = null
+  aviso.value = null
+  elegidos.clear()
+  if (id === MIO) { solapa.value = 'entregar'; return }
+  // Entra donde hay trabajo.
+  solapa.value = (SOLAPAS.find(s => s.key !== 'nuevos' && cuenta(s.key)) || SOLAPAS.find(s => cuenta(s.key)) || SOLAPAS[1]).key
+}
+function abrirSolapa(key) {
+  solapa.value = key
+  abierto.value = null
+  aviso.value = null
+  elegidos.clear()
+}
+
+const dia = iso => iso.split('-').reverse().slice(0, 2).join('/')
+const esFuturo = p => Boolean(p.dia_entrega && p.dia_entrega > hoy.value)
+function marcas(p) {
+  const m = []
+  if (p.cargandose) m.push({ texto: 'Se está cargando', tono: 'neutro' })
+  if (p.estado === 'REPROGRAMADO') m.push({ texto: 'Volver a llevar', tono: 'aviso' })
+  if (esFuturo(p)) m.push({ texto: `Para el ${dia(p.dia_entrega)}`, tono: 'neutro' })
+  else if (p.dia_pedido && p.dia_pedido < hoy.value) m.push({ texto: `Del ${dia(p.dia_pedido)}`, tono: 'aviso' })
+  if (p.reparto && !esMio(p)) {
+    m.push(p.reparto.estado === 'EN_RUTA'
+      ? { texto: `Lo lleva ${p.reparto.repartidor_nombre || 'otra persona'}`, tono: 'bien' }
+      : { texto: `En el reparto #${p.reparto.id}, sin salir`, tono: 'neutro' })
+  }
+  if (lugar.value === TODAS || lugar.value === MIO) m.push({ texto: p.cliente_zona_nombre || 'Sin zona', tono: 'neutro' })
+  return m
+}
+
+// Los botones masivos toman lo elegido o toda la solapa, salvo lo que es para
+// otro día y lo que alguien está cargando ahora.
+const marcados = computed(() => libres.value.filter(p => elegidos.has(p.id)))
+const paraMasivo = computed(() => marcados.value.length ? marcados.value : libres.value.filter(p => !esFuturo(p) && !p.cargandose))
+const cuantos = computed(() => {
+  const n = paraMasivo.value.length
+  if (marcados.value.length) return n === 1 ? '1 elegido' : `${n} elegidos`
+  return n === libres.value.length && n > 1 ? `todos (${n})` : `${n}`
+})
+function elegir(id) {
+  elegidos.has(id) ? elegidos.delete(id) : elegidos.add(id)
+}
+
+// ── Acciones ───────────────────────────────────────────────────────────
+const ids = ps => ps.map(p => p.id)
+async function hacer(ruta, cuerpo, exito) {
+  if (ocupado.value) return null
+  ocupado.value = true
+  aviso.value = null
+  try {
+    const r = await api.post(`/api/despacho/${ruta}`, cuerpo)
+    const data = r?.data?.hechos != null ? r.data : r
+    if (data.hechos) toast.success(exito(data.hechos))
+    const lineas = [...(data.omitidos || []).map(o => `${o.numero || 'Pedido'}: ${o.motivo}`), ...(data.avisos || [])]
+    if (lineas.length) aviso.value = { titulo: data.omitidos?.length ? (data.hechos ? 'Algunos no pasaron' : 'No pasó ninguno') : 'Para tener en cuenta', lineas }
+    elegidos.clear()
+    abierto.value = null
+    return data
+  } catch (e) {
+    toast.error(e?.message || 'No se pudo hacer. Probá de nuevo.')
+    return null
+  } finally {
+    await cargar(true)
+    ocupado.value = false
+  }
+}
+const plural = (n, uno, varios) => n === 1 ? `1 pedido ${uno}` : `${n} pedidos ${varios}`
+
+const confirmarPedidos = (ps, conStock = false) => hacer('confirmar', { pedido_ids: ids(ps), solo_con_stock: conStock }, n => plural(n, 'pasó a Para armar', 'pasaron a Para armar'))
+const armar = ps => hacer('armar', { pedido_ids: ids(ps) }, n => plural(n, 'pasó a Por entregar', 'pasaron a Por entregar'))
+const desarmar = p => hacer('desarmar', { pedido_ids: [p.id] }, () => 'Volvió a Para armar')
+const llevar = ps => hacer('llevar', { pedido_ids: ids(ps) }, n => plural(n, 'a tu nombre. Ya podés salir.', 'a tu nombre. Ya podés salir.'))
+const soltar = ps => hacer('soltar', { pedido_ids: ids(ps) }, n => plural(n, 'volvió a Por entregar', 'volvieron a Por entregar'))
+
+async function descartar(p) {
+  const ok = await confirmar({
+    titulo: `¿Descartar el pedido de ${p.cliente_nombre || 'este cliente'}?`,
+    texto: `Son ${fc(p.total)}. No se puede deshacer.`, aceptar: 'Descartar', peligro: true,
+  })
+  if (ok) hacer(`${p.id}/descartar`, {}, () => 'Pedido descartado')
+}
+
+const AVANCE = {
+  nuevos: { label: 'Confirmar', icon: 'fa-check', accion: confirmarPedidos },
+  armar: { label: 'Armado', icon: 'fa-box-open', accion: armar },
+  entregar: { label: 'Lo llevo yo', icon: 'fa-truck-fast', accion: llevar },
+}
+const avance = computed(() => AVANCE[solapa.value])
+function retroceso(p) {
+  if (p.estado === 'PREPARADO') return { label: 'A Para armar', icon: 'fa-rotate-left', accion: desarmar }
+  if (p.estado === 'REPROGRAMADO') return null
+  return { label: 'Descartar', icon: 'fa-trash-can', accion: descartar }
+}
+
+const puedeModificar = p => ['BORRADOR', 'CONFIRMADO'].includes(p.estado) && !p.reparto &&
+  (['admin', 'encargado'].includes(auth.currentUser?.rol) || (auth.currentUser?.rol === 'preventista' && p.preventista_id === auth.currentUser?.id))
+async function modificar(p) {
+  ocupado.value = true
+  try {
+    if (p.estado === 'CONFIRMADO') await api.post(`/api/pedidos/${p.id}/reabrir`)
+    router.push({ path: '/pedidos/nuevo', query: { pedido_id: p.id } })
+  } catch (e) {
+    toast.error(e?.message || 'No se pudo abrir el pedido')
+  } finally {
+    ocupado.value = false
+  }
+}
+
+async function verMercaderia() {
+  ocupado.value = true
+  try {
+    const r = await api.post('/api/despacho/mercaderia', { pedido_ids: ids(paraMasivo.value) })
+    lista.value = Array.isArray(r) ? r : r.data
+  } catch (e) {
+    toast.error(e?.message || 'No se pudo armar la lista')
+  } finally {
+    ocupado.value = false
+  }
+}
+async function verCaidos() {
+  if (ocupado.value) return
+  ocupado.value = true
+  try {
+    caidos.value = await api.get('/api/despacho/caidos')
+  } catch (e) {
+    toast.error(e?.message || 'No se pudieron cargar')
+  } finally {
+    ocupado.value = false
+  }
+}
+const porRubro = computed(() => {
+  const mapa = new Map()
+  for (const f of lista.value || []) mapa.set(f.rubro, [...(mapa.get(f.rubro) || []), f])
+  return [...mapa]
+})
+const numero = n => Number(n).toLocaleString('es-AR', { maximumFractionDigits: 2 })
+function cantidadLista(f) {
+  if (!f.cantidad_bultos) return `${numero(f.cantidad_unidades)} u.`
+  const bultos = `${f.cantidad_bultos} ${f.cantidad_bultos === 1 ? 'bulto' : 'bultos'}`
+  return f.unidades_sueltas ? `${bultos} + ${numero(f.unidades_sueltas)} u.` : bultos
+}
+
+async function imprimir(ps) {
+  if (ocupado.value || !ps.length) return
+  ocupado.value = true
+  try {
+    const blob = await api.request('POST', '/api/despacho/remitos', { pedido_ids: ids(ps) }, null, { responseType: 'blob' })
+    const url = URL.createObjectURL(blob)
+    const a = Object.assign(document.createElement('a'), { href: url, download: `remitos_${hoy.value}.pdf` })
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch {
+    toast.error('No se pudo generar el PDF')
+  } finally {
+    ocupado.value = false
+  }
+}
+
+async function alEntregar({ pedido, estado }) {
+  entregando.value = null
+  toast.success({ ENTREGADO: 'Entregado. Ya está en Ventas.', PARCIAL: 'Entregado en parte. El resto vuelve a Por entregar.', RECHAZADO: 'Anotado como rechazado.', REPROGRAMADO: 'Vuelve a Por entregar.' }[estado])
+  if (abierto.value === pedido.id) abierto.value = null
+  await cargar(true)
+}
+async function alFallar({ pedido, error: e }) {
+  await cargar(true)
+  const sigue = pedidos.value.find(p => p.id === pedido.id && esMio(p))
+  if (sigue || !e?.status) {
+    toast.error(e?.status ? e.message : 'No se pudo confirmar por falta de señal. Lo que cargaste sigue acá.')
+  } else {
+    entregando.value = null
+    toast.success('La entrega ya estaba registrada')
+  }
+}
+
+async function rendir() {
+  const ok = await confirmar({
+    titulo: cobrado.value ? 'Rendir la caja' : 'Terminar el reparto',
+    texto: cobrado.value ? `Entregás ${fc(cobrado.value)} a la caja central.` : 'No hay nada cobrado para rendir.',
+    aceptar: cobrado.value ? 'Rendir' : 'Terminar',
+  })
+  if (!ok || ocupado.value) return
+  ocupado.value = true
+  try {
+    for (const r of misRepartos.value) await api.post(`/api/caja-reparto/reparto/${r.id}/cerrar`, {})
+    toast.success('Listo, quedó rendido')
+    lugar.value = null
+  } catch (e) {
+    toast.error(e?.message || 'No se pudo rendir la caja')
+  } finally {
+    await cargar(true)
+    ocupado.value = false
+  }
+}
+const MEDIO = { efectivo: 'Efectivo', transferencia: 'Transferencia', cheque: 'Cheque' }
+const totales = computed(() => {
+  const t = {}
+  for (const r of misRepartos.value) for (const [m, v] of Object.entries(r.caja.totales_por_medio)) t[m] = (t[m] || 0) + v
+  return Object.entries(t)
+})
+const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Rechazado', REPROGRAMADO: 'Volver a llevar' }
+</script>
+
+<template>
+  <div class="despacho dark fixed inset-x-0 top-0 z-[45] flex flex-col text-slate-100 md:relative md:z-auto md:rounded-3xl md:overflow-hidden md:border md:border-white/10">
+    <header class="shrink-0 border-b border-white/[0.07] bg-slate-950/70 backdrop-blur-xl pt-[env(safe-area-inset-top)]">
+      <div class="mx-auto max-w-3xl w-full flex items-center gap-1 h-14 px-2">
+        <button type="button" class="icono" :class="lugar === null && 'md:!hidden'" :aria-label="lugar === null ? 'Volver al inicio' : 'Volver a las zonas'" @click="lugar === null ? router.push('/dashboard') : lugar = null"><i class="fa-solid fa-arrow-left"></i></button>
+        <h1 class="flex-1 min-w-0 truncate px-1.5 md:px-2.5 font-display text-lg font-extrabold !text-white">{{ lugar === null ? 'Despacho' : nombreLugar }}</h1>
+        <button type="button" class="icono" aria-label="Actualizar" :disabled="ocupado" @click="cargar()"><i class="fa-solid fa-rotate" :class="ocupado && 'fa-spin'"></i></button>
+      </div>
+      <nav v-if="lugar !== null && lugar !== MIO" class="mx-auto max-w-3xl w-full grid grid-cols-3 gap-1.5 px-3 pb-2.5" aria-label="Estado de los pedidos">
+        <button v-for="s in SOLAPAS" :key="s.key" type="button" class="pos-chip min-h-[44px] justify-center !gap-1.5 px-1 text-[13px] font-bold" :class="solapa === s.key && 'pos-chip-activo'" :aria-current="solapa === s.key ? 'page' : undefined" @click="abrirSolapa(s.key)">
+          {{ s.label }}<span class="font-mono-data text-xs tabular-nums" :class="solapa === s.key ? 'text-white' : 'text-slate-400'">{{ cuenta(s.key) }}</span>
+        </button>
+      </nav>
+    </header>
+
+    <main class="flex-1 min-h-0 overflow-y-auto overscroll-contain">
+      <div class="mx-auto max-w-3xl w-full px-3 py-3 space-y-2">
+        <div v-if="error" role="alert" class="rounded-2xl border border-red-400/25 bg-red-500/10 p-4 text-sm text-red-200">
+          <p>{{ error }}</p>
+          <button type="button" class="pos-btn-ghost mt-3 h-11 px-4 text-sm" @click="cargar()">Reintentar</button>
+        </div>
+        <template v-if="cargando">
+          <div v-for="i in 4" :key="i" class="h-[76px] rounded-2xl bg-white/[0.04] animate-pulse"></div>
+        </template>
+
+        <!-- Zonas -->
+        <template v-else-if="lugar === null">
+          <button v-if="misRepartos.length" type="button" class="zona zona-mia" @click="abrirLugar(MIO)">
+            <span class="flex-1 min-w-0">
+              <span class="block font-display text-base font-extrabold !text-white">Los llevo yo</span>
+              <span class="block mt-0.5 text-sm text-emerald-50">{{ todosMios.length ? `Te ${todosMios.length === 1 ? 'falta' : 'faltan'} ${todosMios.length}` : 'Terminaste' }} · Cobraste {{ fc(cobrado) }}</span>
+            </span>
+            <i class="fa-solid fa-chevron-right text-xs"></i>
+          </button>
+          <button v-for="z in zonas" :key="z.id" type="button" class="zona" @click="abrirLugar(z.id)">
+            <span class="flex-1 min-w-0">
+              <span class="block font-display text-base font-extrabold !text-white truncate">{{ z.nombre }}</span>
+              <span class="mt-1.5 grid grid-cols-3 gap-2">
+                <span v-for="(s, i) in SOLAPAS" :key="s.key" class="block">
+                  <span class="block font-mono-data text-xl leading-none font-bold tabular-nums" :class="z.cuentas[i] ? 'text-white' : 'text-slate-500'">{{ z.cuentas[i] }}</span>
+                  <span class="block mt-1 text-xs text-slate-400">{{ s.label }}</span>
+                </span>
+              </span>
+            </span>
+            <i class="fa-solid fa-chevron-right text-xs text-slate-400"></i>
+          </button>
+          <button v-if="!error" type="button" class="h-11 px-1 text-sm font-semibold text-slate-400 hover:text-white" @click="verCaidos">Rechazados y anulados</button>
+          <div v-if="!zonas.length && !error" class="py-14 text-center">
+            <p class="font-semibold text-slate-200">No hay pedidos pendientes</p>
+            <p class="mt-1 text-sm text-slate-400">Los que cargues aparecen acá, por zona.</p>
+            <button v-if="auth.currentUser?.rol !== 'repartidor'" type="button" class="pos-btn-primary mt-4 h-12 px-5 text-sm" @click="router.push('/pedidos/nuevo')">Cargar un pedido</button>
+          </div>
+        </template>
+
+        <!-- Pedidos -->
+        <template v-else>
+          <div v-if="aviso" role="status" class="flex items-start gap-2 rounded-2xl border border-amber-400/25 bg-amber-500/10 pl-4 py-2 pr-1 text-sm text-amber-100">
+            <div class="flex-1 min-w-0 py-1.5">
+              <p class="font-bold">{{ aviso.titulo }}</p>
+              <p v-for="l in aviso.lineas" :key="l" class="mt-1">{{ l }}</p>
+            </div>
+            <button type="button" class="icono" aria-label="Cerrar aviso" @click="aviso = null"><i class="fa-solid fa-xmark"></i></button>
+          </div>
+
+          <template v-if="mios.length">
+            <h2 v-if="lugar !== MIO" class="titulo">Los llevo yo</h2>
+            <PedidoTarjeta v-for="p in mios" :key="p.id" :pedido="p" :abierto="abierto === p.id" :marcas="marcas(p)" :ocupado="ocupado" @abrir="abierto = abierto === p.id ? null : p.id">
+              <template #acciones>
+                <button type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" @click="imprimir([p])"><i class="fa-solid fa-print"></i>Remito</button>
+                <button type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="soltar([p])">No lo llevo</button>
+              </template>
+              <div class="px-3 pb-3"><button type="button" class="pos-btn-success w-full h-12 text-sm" @click="entregando = p"><i class="fa-solid fa-box-open"></i>Entregar y cobrar</button></div>
+            </PedidoTarjeta>
+          </template>
+
+          <section v-if="lugar === MIO" class="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
+            <div class="flex items-baseline justify-between gap-3">
+              <h2 class="text-sm font-semibold text-slate-300">Cobraste</h2>
+              <p class="font-display text-2xl font-extrabold tabular-nums !text-white">{{ fc(cobrado) }}</p>
+            </div>
+            <p v-for="[m, v] in totales" :key="m" class="mt-1 flex justify-between text-sm text-slate-400"><span>{{ MEDIO[m] || m }}</span><span class="font-mono-data">{{ fc(v) }}</span></p>
+            <ul v-if="hechas.length" class="mt-3 border-t border-white/[0.07]">
+              <li v-for="h in hechas" :key="`${h.pedido_id}-${h.numero}-${h.estado_entrega}`" class="flex items-baseline gap-3 py-2 border-b border-white/[0.06] text-sm">
+                <span class="flex-1 min-w-0 truncate text-slate-100">{{ h.cliente_nombre }}</span>
+                <span class="text-xs text-slate-400">{{ ENTREGA[h.estado_entrega] }}</span>
+                <span class="font-mono-data text-slate-300">{{ fc(h.cobrado) }}</span>
+              </li>
+            </ul>
+            <button v-if="misRepartos.length && !todosMios.length" type="button" class="pos-btn-success mt-4 w-full h-14 text-base" :disabled="ocupado" @click="rendir">{{ cobrado ? 'Rendir la caja' : 'Terminar el reparto' }}</button>
+            <p v-else-if="misRepartos.length" class="mt-3 text-sm text-slate-400">Vas a poder rendir cuando termines de entregar.</p>
+            <button v-if="todosMios.length > 1" type="button" class="pos-btn-ghost mt-3 w-full h-11 text-sm" :disabled="ocupado" @click="soltar(todosMios)">No los llevo: devolver los {{ todosMios.length }}</button>
+          </section>
+
+          <h2 v-if="mios.length && libres.length" class="titulo">Sin tomar</h2>
+          <PedidoTarjeta
+            v-for="p in libres" :key="p.id" :pedido="p" :abierto="abierto === p.id" :marcas="marcas(p)" :ocupado="ocupado"
+            elegible :elegido="elegidos.has(p.id)" :derecha="avance" :izquierda="retroceso(p)"
+            @abrir="abierto = abierto === p.id ? null : p.id" @elegir="elegir(p.id)"
+            @derecha="avance.accion([p])" @izquierda="retroceso(p).accion(p)"
+          >
+            <template #acciones>
+              <button v-if="puedeModificar(p)" type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="modificar(p)"><i class="fa-solid fa-pen"></i>Modificar</button>
+              <button v-if="solapa !== 'nuevos'" type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="imprimir([p])"><i class="fa-solid fa-print"></i>Remito</button>
+              <button v-if="retroceso(p)" type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="retroceso(p).accion(p)"><i class="fa-solid" :class="retroceso(p).icon"></i>{{ retroceso(p).label }}</button>
+              <button type="button" class="pos-btn-primary h-11 px-4 text-sm" :disabled="ocupado" @click="avance.accion([p])"><i class="fa-solid" :class="avance.icon"></i>{{ avance.label }}</button>
+            </template>
+          </PedidoTarjeta>
+
+          <template v-if="ajenos.length">
+            <h2 class="titulo">Los llevan otros</h2>
+            <PedidoTarjeta v-for="p in ajenos" :key="p.id" :pedido="p" :abierto="abierto === p.id" :marcas="marcas(p)" @abrir="abierto = abierto === p.id ? null : p.id">
+              <template v-if="p.reparto?.estado === 'EN_RUTA' && ['admin', 'encargado'].includes(auth.currentUser?.rol)" #acciones>
+                <button type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="soltar([p])">Liberar</button>
+              </template>
+            </PedidoTarjeta>
+          </template>
+
+          <div v-if="!deLaSolapa.length && lugar !== MIO" class="py-14 text-center">
+            <p class="font-semibold text-slate-200">{{ actual.vacio }}</p>
+            <p class="mt-1 text-sm text-slate-400">{{ actual.ayuda }}</p>
+          </div>
+        </template>
+      </div>
+    </main>
+
+    <footer v-if="lugar !== null && lugar !== MIO && libres.length" class="shrink-0 border-t border-white/[0.07] bg-slate-950/85 backdrop-blur-xl pb-[env(safe-area-inset-bottom)]">
+      <div class="mx-auto max-w-3xl w-full px-3 py-3 space-y-2">
+        <div class="flex gap-2">
+          <button v-if="solapa === 'nuevos'" type="button" class="pos-btn-ghost flex-1 h-11 text-sm" :disabled="ocupado || !paraMasivo.length" @click="confirmarPedidos(paraMasivo, true)">Solo los que tienen stock</button>
+          <template v-else>
+            <button type="button" class="pos-btn-ghost flex-1 h-11 text-sm" :disabled="ocupado || !paraMasivo.length" @click="verMercaderia"><i class="fa-solid fa-list-check"></i>Mercadería</button>
+            <button type="button" class="pos-btn-ghost flex-1 h-11 text-sm" :disabled="ocupado || !paraMasivo.length" @click="imprimir(paraMasivo)"><i class="fa-solid fa-print"></i>Remitos</button>
+          </template>
+        </div>
+        <button type="button" class="pos-btn-primary w-full h-14 text-base" :disabled="ocupado || !paraMasivo.length" @click="avance.accion(paraMasivo)">
+          <i class="fa-solid" :class="avance.icon"></i>{{ { nuevos: 'Confirmar', armar: 'Ya armé', entregar: 'Los llevo yo:' }[solapa] }} {{ cuantos }}
+        </button>
+      </div>
+    </footer>
+
+    <PosSheet :model-value="lista !== null" titulo="Mercadería para juntar" @update:model-value="lista = null">
+      <div class="px-4 pb-5">
+        <section v-for="[rubro, filas] in porRubro" :key="rubro">
+          <h3 class="titulo pt-4">{{ rubro }}</h3>
+          <p v-for="f in filas" :key="f.producto_id" class="flex items-baseline gap-3 py-2.5 border-b border-white/[0.06]">
+            <span class="flex-1 min-w-0 text-sm text-slate-100">{{ f.producto_nombre }}<span v-if="f.faltante" class="block text-xs font-semibold text-rose-300">Faltan {{ numero(f.faltante) }} u. en stock</span></span>
+            <span class="shrink-0 font-mono-data text-sm font-bold text-white">{{ cantidadLista(f) }}</span>
+          </p>
+        </section>
+      </div>
+    </PosSheet>
+    <PosSheet :model-value="caidos !== null" titulo="Rechazados y anulados" @update:model-value="caidos = null">
+      <div class="px-4 pt-2 pb-5">
+        <p v-if="!caidos?.length" class="py-8 text-center text-sm text-slate-400">Ninguno en los últimos 7 días.</p>
+        <div v-for="p in caidos" :key="p.id" class="py-2.5 border-b border-white/[0.06]">
+          <p class="flex items-baseline gap-3 text-sm"><span class="flex-1 min-w-0 truncate font-semibold text-slate-100">{{ p.cliente_nombre || 'Sin cliente' }}</span><span class="font-mono-data text-slate-300">{{ fc(p.total) }}</span></p>
+          <p class="mt-0.5 text-xs text-slate-400">{{ p.estado === 'ANULADO' ? 'Anulado' : 'Rechazado' }} el {{ dia(p.dia) }} · {{ p.numero }}</p>
+          <p v-if="p.observaciones" class="mt-0.5 text-xs text-slate-400 whitespace-pre-line">{{ p.observaciones }}</p>
+        </div>
+      </div>
+    </PosSheet>
+    <EntregaHoja :pedido="entregando" @cerrar="entregando = null" @listo="alEntregar" @fallo="alFallar" />
+  </div>
+</template>
+
+<style scoped>
+.despacho {
+  height: 100dvh;
+  background-color: #05070f;
+  background-image:
+    radial-gradient(ellipse 60% 42% at 10% -5%, rgba(5, 150, 105, 0.2), transparent 65%),
+    radial-gradient(ellipse 55% 45% at 96% 102%, rgba(13, 148, 136, 0.15), transparent 65%);
+}
+@media (min-width: 768px) { .despacho { height: calc(100dvh - 9.5rem); min-height: 560px; } }
+.icono { @apply w-11 h-11 shrink-0 rounded-xl flex items-center justify-center text-slate-300 active:bg-white/10; }
+.titulo { @apply pt-2 px-1 font-sans text-sm font-bold text-slate-300; letter-spacing: 0; }
+.zona {
+  @apply w-full flex items-center gap-3 rounded-2xl border border-white/10 bg-slate-900/60 px-4 py-3.5 text-left;
+  box-shadow: 0 10px 24px -18px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms;
+}
+.zona:active { transform: scale(0.99); }
+.zona-mia { border-color: transparent; background-image: linear-gradient(135deg, #059669 0%, #047857 55%, #0f766e 100%); }
+.icono:focus-visible, .zona:focus-visible, .pos-chip:focus-visible { outline: none; box-shadow: 0 0 0 2px #05070f, 0 0 0 4px #34d399; }
+@media (hover: hover) {
+  .icono:hover { @apply bg-white/[0.08] text-white; }
+  .zona:hover { border-color: rgba(52, 211, 153, 0.4); }
+}
+@media (prefers-reduced-motion: reduce) { .zona { transition: none; } .zona:active { transform: none; } }
+</style>

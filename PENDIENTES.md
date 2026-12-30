@@ -111,6 +111,12 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Despacho: del pedido a la entrega en una pantalla (30/12/2026)
+- `/despacho`: se entra por zona y hay tres solapas (Nuevos, Para armar, Por entregar) con deslizar, botones masivos, lista de mercadería y remitos. Tocar un pedido abre su detalle.
+- "Los llevo yo" crea el reparto a nombre de quien toca y lo deja en la calle en un solo paso. Preventista y repartidor ven y llevan pedidos de cualquiera; entregar y rendir, solo lo propio.
+- Usa los mismos repartos, entregas y caja de siempre. Pipeline, Repartos y Hoja de Ruta siguen igual.
+- **Falta:** recorrido y ruta, y decidir qué pestañas viejas se ocultan cuando Despacho esté probado.
+
 ### UI alineada con Apex Minorista (29/12/2026)
 
 - **Movimiento compartido:** `main.css` suma las transiciones de ventanas (`.ventana-*`), filas de tablas/listas (`.fila-*`) y datos que aparecen (`.datos-listos`), con respeto por `prefers-reduced-motion`. `App.vue` transiciona páginas (con opacidad en pantallas completas) y ya no tapa la pantalla con el velo “Cargando…”.

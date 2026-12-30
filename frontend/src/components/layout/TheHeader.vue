@@ -23,6 +23,7 @@ const routeNames = {
   pos: 'POS de Ventas',
   autoventa: 'Autoventa',
   'pedido-nuevo': 'Nuevo Pedido',
+  despacho: 'Despacho',
   pipeline: 'Pipeline',
   repartos: 'Repartos',
   'hoja-ruta': 'Hoja de Ruta',

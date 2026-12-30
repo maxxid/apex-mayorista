@@ -13,7 +13,7 @@ from app.services import auditoria_service, caja_reparto_service
 router = APIRouter(prefix="/api/caja-reparto", tags=["Caja de Reparto"])
 
 ROLES_GESTION = ("admin", "encargado", "cajero")
-ROLES = ROLES_GESTION + ("repartidor",)
+ROLES = ROLES_GESTION + ("repartidor", "preventista")
 
 
 def _reparto_o_404(db: Session, reparto_id: int) -> Reparto:
@@ -24,7 +24,7 @@ def _reparto_o_404(db: Session, reparto_id: int) -> Reparto:
 
 
 def _autorizar(user: Usuario, reparto: Reparto) -> None:
-    if (user.rol or "").lower() == "repartidor" and reparto.repartidor_id != user.id:
+    if (user.rol or "").lower() in ("repartidor", "preventista") and reparto.repartidor_id != user.id:
         raise HTTPException(status_code=403, detail="Solo podés operar tus repartos")
 
 

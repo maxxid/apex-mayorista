@@ -23,6 +23,7 @@ const routes = [
   { path: '/zonas', name: 'zonas', component: () => import('@/views/ZonasView.vue'), meta: { roles: ['admin', 'encargado'] } },
   { path: '/pipeline', name: 'pipeline', component: () => import('@/views/PipelineView.vue'), meta: { roles: ['admin', 'encargado', 'preventista', 'administrativo'] } },
   { path: '/pedidos/nuevo', name: 'pedido-nuevo', component: () => import('@/views/PedidoNuevoView.vue'), meta: { sinBarraMovil: true, roles: ['admin', 'encargado', 'preventista', 'administrativo'] } },
+  { path: '/despacho', name: 'despacho', component: () => import('@/views/DespachoView.vue'), meta: { bare: true, mobile: true, shellOnDesktop: true, roles: ['admin', 'encargado', 'preventista', 'repartidor'] } },
   { path: '/pedidos/colgados', name: 'pedidos-colgados', component: () => import('@/views/PedidosColgadosView.vue'), meta: { roles: ['admin', 'encargado'] } },
   { path: '/repartos', name: 'repartos', component: () => import('@/views/RepartosView.vue'), meta: { roles: ['admin', 'encargado'] } },
   { path: '/hoja-ruta', name: 'hoja-ruta', component: () => import('@/views/HojaRutaView.vue'), meta: { roles: ['admin', 'encargado', 'repartidor'] } },

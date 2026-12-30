@@ -1,0 +1,166 @@
+"""Despacho del día: el que está trabajando toma pedidos armados y los lleva.
+
+Junta en un solo paso lo que en Repartos son varios (crear, asignar, cargar y
+salir). Usa los mismos repartos y la misma caja: entregar y rendir siguen las
+reglas de siempre.
+"""
+
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional, Tuple
+
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
+
+from app.models.caja_reparto import CajaReparto
+from app.models.comprobante import Comprobante
+from app.models.pedido import Pedido
+from app.models.reparto import Reparto, RepartoPedido
+from app.models.usuario import Usuario
+from app.services import caja_reparto_service, reparto_service
+
+ESTADOS_PARA_LLEVAR = ("PREPARADO", "REPROGRAMADO")
+
+
+def _hoy_ar() -> datetime:
+    ahora = datetime.now(timezone.utc) - timedelta(hours=3)
+    return ahora.replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def repartos_en_la_calle(db: Session, usuario_id: int) -> List[Reparto]:
+    return (
+        db.query(Reparto)
+        .filter(
+            Reparto.repartidor_id == usuario_id,
+            Reparto.estado == "EN_RUTA",
+            or_(Reparto.origen.is_(None), Reparto.origen != "AUTOVENTA"),
+        )
+        .order_by(Reparto.id)
+        .all()
+    )
+
+
+def _bloquear(db: Session, pedido_ids: List[int]) -> List[Pedido]:
+    """Toma los pedidos y los relee: otro que quiera los mismos espera acá."""
+    db.query(Pedido).filter(Pedido.id.in_(pedido_ids)).update(
+        {"updated_at": datetime.now(timezone.utc)}, synchronize_session=False
+    )
+    db.expire_all()
+    por_id = {p.id: p for p in db.query(Pedido).filter(Pedido.id.in_(pedido_ids)).all()}
+    return [por_id[i] for i in pedido_ids if i in por_id]
+
+
+def _reparto_para(db: Session, usuario: Usuario, pedidos: List[Pedido]) -> Optional[Reparto]:
+    """El reparto que la persona ya tiene en la calle, si admite estos pedidos."""
+    ids = [p.id for p in pedidos]
+    for reparto in repartos_en_la_calle(db, usuario.id):
+        # Un pedido entregado a medias ya tiene su cobro anotado en esa parada.
+        con_entrega = any(
+            rp.pedido_id in ids and rp.estado_entrega != "REPROGRAMADO" for rp in reparto.pedidos
+        )
+        if not con_entrega:
+            return reparto
+    return None
+
+
+def llevar(
+    db: Session, usuario: Usuario, pedido_ids: List[int]
+) -> Tuple[Optional[Reparto], List[Pedido], List[dict]]:
+    """Deja los pedidos a nombre de la persona y en la calle.
+
+    Devuelve (reparto, tomados, omitidos). Los que ya tomó otro se informan y no
+    frenan al resto.
+    """
+    try:
+        ids = list(dict.fromkeys(pedido_ids))
+        pedidos = _bloquear(db, ids)
+        ocupados = reparto_service._pedidos_en_repartos_activos(db, ids)
+        tomados, omitidos = [], []
+        for pedido in pedidos:
+            if pedido.id in ocupados:
+                parada = reparto_service.reparto_activo_de_pedido(db, pedido.id)
+                quien = parada.reparto.repartidor
+                motivo = f"Lo lleva {quien.nombre}" if quien else f"Está en el reparto #{parada.reparto_id}"
+            elif pedido.estado not in ESTADOS_PARA_LLEVAR:
+                motivo = "Ya no está por entregar"
+            else:
+                tomados.append(pedido)
+                continue
+            omitidos.append({"pedido_id": pedido.id, "numero": pedido.numero, "motivo": motivo})
+        if not tomados:
+            db.rollback()
+            return None, [], omitidos
+
+        zonas = {p.cliente.zona_id if p.cliente else None for p in tomados}
+        reparto = _reparto_para(db, usuario, tomados)
+        if reparto is None:
+            reparto = reparto_service.crear(db, _hoy_ar(), repartidor=usuario, commit=False)
+            reparto.estado = "EN_RUTA"
+            reparto.zona_id = next(iter(zonas)) if len(zonas) == 1 else None
+        elif zonas != {reparto.zona_id}:
+            # Con varias zonas no sirve para aprender el recorrido de ninguna.
+            reparto.zona_id = None
+
+        paradas = {rp.pedido_id: rp for rp in reparto.pedidos}
+        orden = max((rp.orden or 0 for rp in reparto.pedidos), default=0)
+        for pedido in tomados:
+            orden += 1
+            parada = paradas.get(pedido.id)
+            if parada is None:
+                db.add(RepartoPedido(
+                    reparto_id=reparto.id, pedido_id=pedido.id, orden=orden,
+                    estado_entrega="PENDIENTE",
+                ))
+            else:  # no se pudo entregar antes y se vuelve a llevar
+                parada.estado_entrega = "PENDIENTE"
+                parada.entregado_en = None
+                parada.orden = orden
+            pedido.estado = "EN_RUTA"
+        db.flush()
+        # Va al final porque guarda: sale todo junto, nunca en la calle sin caja.
+        caja_reparto_service.asegurar_abierta(db, reparto)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    db.refresh(reparto)
+    return reparto, tomados, omitidos
+
+
+def soltar(db: Session, usuario: Usuario, pedido_ids: List[int], de_cualquiera: bool = False) -> List[Pedido]:
+    """Devuelve a Por entregar pedidos que se habían tomado y no se entregaron."""
+    try:
+        sueltos, repartos = [], {}
+        for pedido in _bloquear(db, list(dict.fromkeys(pedido_ids))):
+            parada = reparto_service.reparto_activo_de_pedido(db, pedido.id)
+            if parada is None or parada.reparto.estado != "EN_RUTA":
+                raise ValueError(f"El pedido {pedido.numero} no está en la calle")
+            if parada.reparto.repartidor_id != usuario.id and not de_cualquiera:
+                raise ValueError(f"El pedido {pedido.numero} lo lleva otra persona")
+            repartos[parada.reparto_id] = parada.reparto
+            entregado = any(float(i.cantidad_entregada or 0) > 0 for i in pedido.items)
+            pedido.estado = "REPROGRAMADO" if entregado else "PREPARADO"
+            db.delete(parada)
+            sueltos.append(pedido)
+        db.flush()
+        for reparto in repartos.values():
+            db.expire(reparto, ["pedidos"])
+            if not reparto.pedidos:
+                _borrar_vacio(db, reparto)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return sueltos
+
+
+def _borrar_vacio(db: Session, reparto: Reparto) -> None:
+    caja = db.query(CajaReparto).filter(CajaReparto.reparto_id == reparto.id).first()
+    if caja is not None:
+        if caja.monto_inicial or any(float(v or 0) for v in (caja.totales_por_medio or {}).values()):
+            return
+        db.delete(caja)
+    db.query(Comprobante).filter(Comprobante.reparto_id == reparto.id).update(
+        {"reparto_id": None}, synchronize_session=False
+    )
+    db.flush()
+    db.delete(reparto)
