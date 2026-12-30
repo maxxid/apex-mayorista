@@ -2,7 +2,7 @@
 // así cada deploy cambia los bytes del SW y el browser lo instala solo
 // (limpia los caches viejos en activate y deja de servir un index.html
 // obsoleto que pedía chunks hasheados que ya no existen).
-const CACHE_VERSION = 'apex-erp-1ed5476f'
+const CACHE_VERSION = 'apex-erp-03245044'
 const STATIC_CACHE = `${CACHE_VERSION}-static`
 const DATA_CACHE = `${CACHE_VERSION}-data`
 
@@ -93,7 +93,8 @@ self.addEventListener('fetch', (event) => {
   // referenciando chunks hasheados borrados del server y la app se trababa.
   if (event.request.mode === 'navigate' || url.pathname === '/app/' || url.pathname === '/app/index.html') {
     event.respondWith(
-      fetch(event.request)
+      // no-cache: que el navegador no conteste con una página vieja guardada.
+      fetch(event.request.url, { cache: 'no-cache', credentials: 'same-origin', redirect: 'manual' })
         .then((response) => {
           if (response && response.status === 200) {
             const clone = response.clone()

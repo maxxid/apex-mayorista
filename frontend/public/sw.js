@@ -93,7 +93,8 @@ self.addEventListener('fetch', (event) => {
   // referenciando chunks hasheados borrados del server y la app se trababa.
   if (event.request.mode === 'navigate' || url.pathname === '/app/' || url.pathname === '/app/index.html') {
     event.respondWith(
-      fetch(event.request)
+      // no-cache: que el navegador no conteste con una página vieja guardada.
+      fetch(event.request.url, { cache: 'no-cache', credentials: 'same-origin', redirect: 'manual' })
         .then((response) => {
           if (response && response.status === 200) {
             const clone = response.clone()

@@ -6,7 +6,7 @@ import { useCajaStore } from '@/stores/caja'
 import { useNotificacionesStore } from '@/stores/notificaciones'
 import { useCalculadoraStore } from '@/stores/calculadora'
 import { POS_HABILITADO, CALCULADORA_HABILITADA } from '@/config/features'
-import { pageLoading } from '@/router'
+import { pageLoading, fallaCarga, reintentarCarga } from '@/router'
 import router from '@/router'
 import api from '@/services/api'
 import TheSidebar from '@/components/layout/TheSidebar.vue'
@@ -251,6 +251,15 @@ function configurarServiceWorker() {
 
 watch(() => router.currentRoute.value.fullPath, () => { menuAbierto.value = false })
 
+// Con la app ya abierta no se tapa la pantalla: alcanza con avisar.
+watch(fallaCarga, (motivo) => {
+  if (!motivo || !rutasListas.value) return
+  toast.warning(motivo === 'sin-red'
+    ? 'Esa pantalla no está guardada en este equipo. Abrila cuando tengas señal.'
+    : 'No se pudo abrir esa pantalla. Cerrá la app y volvé a abrirla.')
+  fallaCarga.value = ''
+})
+
 watch(() => auth.authenticated, (val) => {
   if (val) {
     cajaStore.fetchEstado()
@@ -275,7 +284,13 @@ onMounted(async () => {
   document.addEventListener('visibilitychange', onVisibilityChange)
   configurarServiceWorker()
   await auth.ensureInitialized()
-  await router.isReady()
+  try {
+    await router.isReady()
+  } catch (e) {
+    // router.onError ya decidió: recargar o mostrar el aviso con "Reintentar".
+    console.warn('No se pudo abrir la primera pantalla', e)
+    return
+  }
   rutasListas.value = true
   if (auth.authenticated) {
     cajaStore.fetchEstado()
@@ -327,7 +342,21 @@ onUnmounted(() => {
     >
       <!-- Loading inicial mientras verifica licencia -->
       <div v-if="auth.initializing || !rutasListas" key="loading" class="fixed inset-0 bg-slate-950 z-50 flex items-center justify-center">
-        <div class="flex flex-col items-center gap-4">
+        <div v-if="fallaCarga" role="alert" class="flex flex-col items-center gap-4 px-6 max-w-xs text-center">
+          <i :class="['fa-solid text-brand-500 text-4xl', fallaCarga === 'sin-red' ? 'fa-wifi' : 'fa-arrows-rotate']"></i>
+          <p class="text-white font-bold">{{ fallaCarga === 'sin-red' ? 'Sin señal' : 'Hay que actualizar la app' }}</p>
+          <p class="text-slate-400 text-sm">
+            {{ fallaCarga === 'sin-red'
+              ? 'Esta pantalla no está guardada en este equipo. Probá de nuevo cuando tengas señal.'
+              : 'Quedó una versión vieja guardada en este equipo. Lo que tengas pendiente de enviar no se borra.' }}
+          </p>
+          <button
+            type="button"
+            class="min-h-[44px] px-6 rounded-xl bg-brand-600 text-white text-sm font-bold hover:bg-brand-700 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
+            @click="reintentarCarga"
+          >{{ fallaCarga === 'sin-red' ? 'Reintentar' : 'Actualizar' }}</button>
+        </div>
+        <div v-else class="flex flex-col items-center gap-4">
           <i class="fa-solid fa-cubes-stacked text-brand-500 text-4xl animate-pulse"></i>
           <span class="text-slate-400 text-sm">Verificando...</span>
         </div>

@@ -4,6 +4,9 @@ import { useAuthStore } from '@/stores/auth'
 import { POS_HABILITADO } from '@/config/features'
 
 export const pageLoading = ref(false)
+// '' | 'sin-red' | 'version': por qué no se pudo abrir una pantalla.
+export const fallaCarga = ref('')
+const FLAG_RECARGA = 'apex-reload-post-deploy'
 let loadTimer = null
 
 const routes = [
@@ -88,21 +91,69 @@ router.afterEach((to, from, failure) => {
   pageLoading.value = false
   // Navegación exitosa: si veníamos de un reload post-deploy, liberar el
   // flag para que la próxima actualización también pueda recuperarse.
-  if (!failure) sessionStorage.removeItem('apex-reload-post-deploy')
+  if (!failure) {
+    sessionStorage.removeItem(FLAG_RECARGA)
+    fallaCarga.value = ''
+  }
 })
 
+// Con wifi pero sin internet, navigator.onLine dice que hay red: se pregunta al
+// servidor. Alcanza con que conteste, no importa qué.
+async function hayServidor() {
+  if (!navigator.onLine) return false
+  try {
+    await fetch('/api/licencia/estado', { cache: 'no-store' })
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function recargarSinCopiaVieja(ruta) {
+  const url = `/app${ruta || '/'}`
+  try {
+    await fetch(url, { cache: 'reload' })
+  } catch (e) {
+    console.warn('No se pudo refrescar la página antes de recargar', e)
+  }
+  window.location.assign(url)
+}
+
+// Botón "Reintentar": tira los archivos guardados de la app y la baja de nuevo.
+// No toca las ventas pendientes ni los datos offline (IndexedDB, localStorage y
+// los caches "-data").
+export async function reintentarCarga() {
+  sessionStorage.removeItem(FLAG_RECARGA)
+  if ('caches' in window && (await hayServidor())) {
+    try {
+      const claves = await caches.keys()
+      await Promise.all(claves.filter(k => k.startsWith('apex-erp-') && k.endsWith('-static')).map(k => caches.delete(k)))
+    } catch (e) {
+      console.warn('No se pudieron borrar los archivos guardados', e)
+    }
+  }
+  await recargarSinCopiaVieja(window.location.pathname.replace(/^\/app/, '') + window.location.search)
+}
+
 // Si un chunk lazy ya no existe (deploy nuevo con el index.html viejo
-// cacheado), recargamos una sola vez para levantar el shell actualizado.
-router.onError((error, to) => {
+// cacheado), recargamos una sola vez para levantar el shell actualizado. Si
+// tampoco alcanza, se avisa: antes quedaba en "Verificando..." para siempre.
+router.onError(async (error, to) => {
   clearTimeout(loadTimer)
   pageLoading.value = false
   const msg = String(error?.message || error || '')
   const esChunkPerdido = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Unable to preload CSS/i.test(msg)
   if (!esChunkPerdido) return
-  const flag = 'apex-reload-post-deploy'
-  if (sessionStorage.getItem(flag)) return
-  sessionStorage.setItem(flag, '1')
-  window.location.assign(`/app${to?.fullPath || '/'}`)
+  if (!(await hayServidor())) {
+    fallaCarga.value = 'sin-red'
+    return
+  }
+  if (sessionStorage.getItem(FLAG_RECARGA)) {
+    fallaCarga.value = 'version'
+    return
+  }
+  sessionStorage.setItem(FLAG_RECARGA, '1')
+  recargarSinCopiaVieja(to?.fullPath)
 })
 
 export default router

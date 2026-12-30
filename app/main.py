@@ -5,6 +5,8 @@ FastAPI + SQLAlchemy + JWT.
 Arranca con: uvicorn app.main:app --reload
 """
 
+import os
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -107,29 +109,46 @@ def crear_app() -> FastAPI:
         )
 
     # Servir el frontend Vue 3 (producción)
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    frontend_dist = os.path.realpath(os.path.join(raiz, "frontend", "dist"))
+    # El navegador puede guardar la página, pero siempre pregunta si cambió: con una
+    # vieja pediría archivos que el último deploy ya borró.
+    revisar_siempre = {"Cache-Control": "no-cache"}
+
+    def _pagina_principal():
+        index_path = os.path.join(frontend_dist, "index.html")
+        if not os.path.exists(index_path):
+            index_path = os.path.join(raiz, "index.html")  # viejo index.html
+        return FileResponse(index_path, headers=revisar_siempre)
+
     @app.get("/app")
     async def serve_frontend():
-        import os
-        frontend_dist = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend", "dist")
-        index_path = os.path.join(frontend_dist, "index.html")
-        if os.path.exists(index_path):
-            return FileResponse(index_path)
-        # Fallback al viejo index.html
-        fallback = os.path.join(os.path.dirname(os.path.dirname(__file__)), "index.html")
-        return FileResponse(fallback)
+        return _pagina_principal()
 
     # SPA fallback: todas las rutas bajo /app/ sirven el index.html de Vue
     @app.get("/app/{full_path:path}")
     async def serve_vue_spa(full_path: str):
-        import os
-        frontend_dist = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend", "dist")
-        file_path = os.path.join(frontend_dist, full_path)
-        if os.path.exists(file_path) and os.path.isfile(file_path):
-            return FileResponse(file_path)
-        index_path = os.path.join(frontend_dist, "index.html")
-        if os.path.exists(index_path):
-            return FileResponse(index_path)
-        return FileResponse(os.path.join(os.path.dirname(os.path.dirname(__file__)), "index.html"))
+        # Nunca salir de dist: "../" o una ruta absoluta entregaban cualquier
+        # archivo del servidor (configuración, base de datos).
+        try:
+            file_path = os.path.realpath(os.path.join(frontend_dist, full_path))
+            adentro = os.path.commonpath([frontend_dist, file_path]) == frontend_dist
+        except ValueError:  # otra unidad (Windows) o caracteres nulos
+            adentro = False
+        if not adentro:
+            raise HTTPException(status_code=404, detail="No encontrado")
+
+        es_asset = full_path.startswith("assets/")
+        if os.path.isfile(file_path):
+            headers = (
+                {"Cache-Control": "public, max-age=31536000, immutable"}
+                if es_asset else revisar_siempre
+            )
+            return FileResponse(file_path, headers=headers)
+        if es_asset:
+            # Sin esto el navegador recibía la página en lugar del archivo y la guardaba.
+            raise HTTPException(status_code=404, detail="No encontrado")
+        return _pagina_principal()
 
     @app.get("/movil")
     async def serve_movil():
