@@ -135,7 +135,8 @@
         </div>
 
         <!-- Chips + buscador -->
-        <div class="flex gap-1.5 overflow-x-auto py-2">
+        <div class="flex items-center gap-1.5">
+        <div class="flex gap-1.5 overflow-x-auto py-2 flex-1 min-w-0">
           <button
             v-for="ch in chips"
             :key="ch.key"
@@ -144,6 +145,14 @@
             :class="chip === ch.key ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'"
             @click="cambiarChip(ch.key)"
           >{{ ch.label }}<span v-if="ch.key === 'carrito'" class="ml-1">{{ itemsCarrito.length }}</span></button>
+        </div>
+          <button
+            type="button"
+            class="shrink-0 h-10 min-w-10 px-2.5 flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-600 dark:text-slate-300"
+            :aria-label="enLista ? 'Ver en grilla' : 'Ver en lista'"
+            :title="enLista ? 'Ver en grilla' : 'Ver en lista'"
+            @click="cambiarVista"
+          ><i :class="enLista ? 'fa-solid fa-table-cells' : 'fa-solid fa-list'"></i><span class="hidden sm:inline">{{ enLista ? 'Grilla' : 'Lista' }}</span></button>
         </div>
         <input
           v-if="chip !== 'habitual'"
@@ -160,6 +169,17 @@
           <p class="text-sm text-slate-500">Este cliente no tiene historial.</p>
           <button type="button" class="mt-2 text-brand-600 text-xs font-bold" @click="cambiarChip('todo')">Buscar en Todo</button>
         </div>
+        <template v-if="enLista">
+          <ProductoFila
+            v-for="p in habitualFilas"
+            :key="p.id"
+            v-bind="datosFila(p)"
+            @agregar="(prod, unidad) => agregar(prod.id, unidad)"
+            @restar="restar"
+            @detalle="abrirDetalle"
+          />
+        </template>
+        <template v-else>
         <div
           v-for="p in habitual"
           :key="p.producto_id"
@@ -189,9 +209,23 @@
             </div>
           </div>
         </div>
+        </template>
       </div>
 
-      <!-- Todo / Promos -->
+      <!-- Todo / Promos en lista -->
+      <div v-else-if="enLista" class="space-y-1.5">
+        <ProductoFila
+          v-for="p in productosGrid"
+          :key="p.id"
+          v-bind="datosFila(p)"
+          @agregar="(prod, unidad) => agregar(prod.id, unidad)"
+          @restar="restar"
+          @detalle="abrirDetalle"
+        />
+        <p v-if="!productosGrid.length" class="text-center text-xs text-slate-400 py-10">{{ cargandoCatalogo ? 'Cargando productos…' : 'Sin productos.' }}</p>
+      </div>
+
+      <!-- Todo / Promos en grilla -->
       <div v-else class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
         <div
           v-for="p in productosGrid"
@@ -418,6 +452,7 @@ import { useToastStore } from '@/stores/toasts'
 import { useAuthStore } from '@/stores/auth'
 import { usePedidoNuevoStore, lineaDesdeProducto, recalcularPedidoLocal, claveListaCliente, codigoOffline, nuevaKey } from '@/stores/pedidoNuevo'
 import { formatCurrency as fc } from '@/composables/useUtils'
+import ProductoFila from '@/components/pedido/ProductoFila.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -552,6 +587,70 @@ function vendeBultoProducto(p) {
   if (p?.venta_bulto === false) return false
   const factor = Number(p?.unidades_por_bulto) || 1
   return factor > 1 || !vendeUnidadProducto(p)
+}
+
+// ── Vista de lista ─────────────────────────────────────────────────────
+const CLAVE_VISTA = 'apex-pedido-vista'
+function leerVista() {
+  try { return localStorage.getItem(CLAVE_VISTA) === 'lista' } catch { return false }
+}
+const enLista = ref(leerVista())
+function cambiarVista() {
+  enLista.value = !enLista.value
+  try { localStorage.setItem(CLAVE_VISTA, enLista.value ? 'lista' : 'grilla') } catch { /* sin almacenamiento */ }
+}
+
+const habitualFilas = computed(() => habitual.value.map(p => ({ ...p, id: p.producto_id, nombre: p.producto_nombre })))
+
+// Los toques que todavía no contestó el servidor: la cantidad se ve al instante.
+const enCamino = ref({})
+function anotar(productoId, unidad, delta) {
+  const clave = `${productoId}|${unidad}`
+  enCamino.value[clave] = (enCamino.value[clave] || 0) + delta
+  return () => { enCamino.value[clave] -= delta }
+}
+
+function productoDe(id) {
+  return catalogo.value.find(p => p.id === id) || habitual.value.find(p => p.producto_id === id) || null
+}
+
+// Los bultos que se combinan se guardan como unidades sueltas (ver agregar_item).
+function seCombina(p) { return !!p?.grupo_bulto_id && vendeBultoProducto(p) }
+function enLinea(p, unidad, cantidad) {
+  return unidad === 'bulto' && seCombina(p)
+    ? ['unidad', cantidad * (Number(p.unidades_por_bulto) || 1)]
+    : [unidad, cantidad]
+}
+
+const cantidadesPorLinea = computed(() => {
+  const suma = { ...enCamino.value }
+  for (const i of itemsCarrito.value) {
+    if (i.es_bonificacion) continue
+    const clave = `${i.producto_id}|${i.unidad_pedido}`
+    suma[clave] = (suma[clave] || 0) + (Number(i.cantidad) || 0)
+  }
+  return suma
+})
+
+function cantidadesDe(p) {
+  const unidades = Math.max(0, r2(cantidadesPorLinea.value[`${p.id}|unidad`]))
+  const bultos = Math.max(0, r2(cantidadesPorLinea.value[`${p.id}|bulto`]))
+  if (!seCombina(p)) return { unidades, bultos }
+  // Se guardó todo en unidades: se muestra como bultos completos más sueltas.
+  const factor = Number(p.unidades_por_bulto) || 1
+  if (!vendeUnidadProducto(p)) return { unidades: 0, bultos: r2(bultos + unidades / factor) }
+  const completos = Math.floor(unidades / factor)
+  return { unidades: r2(unidades - completos * factor), bultos: r2(bultos + completos) }
+}
+
+function datosFila(p) {
+  return {
+    producto: p,
+    ...cantidadesDe(p),
+    vendeUnidad: vendeUnidadProducto(p),
+    vendeBulto: vendeBultoProducto(p),
+    promo: textoOferta(p),
+  }
 }
 
 function _lista(resp) { return Array.isArray(resp) ? resp : (resp?.data || []) }
@@ -988,6 +1087,7 @@ function agregar(productoId, unidad = 'unidad', cantidad = 1) {
     agregarLocal(productoId, unidad, cantidad)
     return Promise.resolve()
   }
+  const liberar = anotar(productoId, ...enLinea(productoDe(productoId), unidad, cantidad))
   return enFila(async () => {
     try {
       if (!pedido.value) {
@@ -1003,20 +1103,25 @@ function agregar(productoId, unidad = 'unidad', cantidad = 1) {
       offline.marcarSinRed()
       pasarALocal()
       agregarLocal(productoId, unidad, cantidad)
-    }
+    } finally { liberar() }
   }, 'No se pudo agregar')
 }
 
-function _fijarCantidad(itemId, calcular) {
+// `buscar` encuentra el renglón al llegar el turno: si recién se agregó, al
+// tocar todavía no existe.
+function _fijarCantidad(buscar, calcular, liberar = () => {}) {
   if (modoLocal.value || !offline.online) {
-    fijarCantidadLocal(itemId, calcular)
+    liberar()
+    fijarCantidadLocal(buscar()?.id, calcular)
     return Promise.resolve(true)
   }
   return enFila(async () => {
+    let itemId = null
     try {
       // Se calcula al llegar el turno, sobre la última cantidad guardada.
-      const actual = itemsCarrito.value.find(i => i.id === itemId)
+      const actual = buscar()
       if (!actual) return
+      itemId = actual.id
       const cantidad = calcular(Number(actual.cantidad))
       pedido.value = _obj(cantidad > 0
         ? await api.put(`/api/pedidos/items/${itemId}`, { cantidad })
@@ -1025,19 +1130,30 @@ function _fijarCantidad(itemId, calcular) {
       if (!esErrorDeRed(e)) throw e
       offline.marcarSinRed()
       pasarALocal()
-      fijarCantidadLocal(itemId, calcular)
-    }
+      fijarCantidadLocal(buscar()?.id ?? itemId, calcular)
+    } finally { liberar() }
   }, 'No se pudo actualizar')
 }
 
-function sumar(item, delta) { return _fijarCantidad(item.id, (n) => n + delta) }
-function quitar(item) { return _fijarCantidad(item.id, () => 0) }
+const _porId = (id) => () => itemsCarrito.value.find(i => i.id === id)
+function sumar(item, delta) { return _fijarCantidad(_porId(item.id), (n) => n + delta) }
+function quitar(item) { return _fijarCantidad(_porId(item.id), () => 0) }
+
+function restar(p, unidad) {
+  const visible = cantidadesDe(p)[unidad === 'bulto' ? 'bultos' : 'unidades']
+  if (!(visible > 0)) return
+  // Con "medio bulto" cargado, restar quita lo que hay y no más.
+  const [linea, delta] = enLinea(p, unidad, Math.min(1, visible))
+  const buscar = () => itemsCarrito.value.filter(i => !i.es_bonificacion && i.producto_id === p.id && i.unidad_pedido === linea).pop()
+  const local = modoLocal.value || !offline.online
+  return _fijarCantidad(buscar, (n) => r2(n - delta), local ? undefined : anotar(p.id, linea, -delta))
+}
 
 async function escribirCantidad(item, evento) {
   const campo = evento.target
   const cantidad = Number(String(campo.value).replace(',', '.'))
   const ok = campo.value !== '' && Number.isFinite(cantidad) && cantidad >= 0
-    && await _fijarCantidad(item.id, () => cantidad)
+    && await _fijarCantidad(_porId(item.id), () => cantidad)
   if (!ok) campo.value = item.cantidad
 }
 
