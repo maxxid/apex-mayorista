@@ -27,6 +27,7 @@ const routeNames = {
   pipeline: 'Pipeline',
   repartos: 'Repartos',
   'hoja-ruta': 'Hoja de Ruta',
+  mapa: 'Mapa de Clientes',
   products: 'Productos',
   'grupos-bulto': 'Grupos de Bulto',
   'listas-precios': 'Listas de Precios',

@@ -34,6 +34,7 @@ const routes = [
   { path: '/precios-online', name: 'precios-online', component: () => import('@/views/PreciosOnlineView.vue'), meta: { roles: ['admin', 'encargado', 'repositor'] } },
   { path: '/proveedores', name: 'proveedores', component: () => import('@/views/ProveedoresView.vue'), meta: { roles: ['admin', 'encargado', 'repositor'] } },
   { path: '/clientes', name: 'clientes', component: () => import('@/views/ClientesView.vue'), meta: { roles: ['admin', 'encargado'] } },
+  { path: '/mapa', name: 'mapa', component: () => import('@/views/MapaClientesView.vue'), meta: { roles: ['admin', 'encargado', 'preventista'] } },
   { path: '/reportes', name: 'reportes', component: () => import('@/views/ReportesView.vue'), meta: { roles: ['admin', 'encargado'] } },
   { path: '/usuarios', name: 'usuarios', component: () => import('@/views/UsuariosView.vue'), meta: { roles: ['admin'] } },
   { path: '/licencias', name: 'licencias', component: () => import('@/views/LicenciasView.vue'), meta: { roles: ['admin'] } },

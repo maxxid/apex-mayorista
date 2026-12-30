@@ -15,7 +15,7 @@ SIDEBAR = RAIZ / "frontend" / "src" / "components" / "layout" / "TheSidebar.vue"
 
 # Visibles hoy (POS_HABILITADO=false y HIDDEN_MVP_LINKS), por sección y en orden.
 GRUPOS_ESPERADOS = [
-    ("Comercial", ["/autoventa", "/pedidos/nuevo", "/pipeline", "/pedidos/colgados", "/clientes"]),
+    ("Comercial", ["/autoventa", "/pedidos/nuevo", "/pipeline", "/pedidos/colgados", "/clientes", "/mapa"]),
     ("Reparto", ["/repartos", "/hoja-ruta", "/zonas"]),
     ("Catálogo y stock", ["/products", "/grupos-bulto", "/listas-precios", "/compras", "/proveedores"]),
     ("Caja y facturación", ["/caja", "/ventas", "/facturacion"]),

@@ -15,6 +15,10 @@
           <i :class="syncing ? 'fa-solid fa-circle-notch animate-spin' : 'fa-solid fa-sync'"></i>
           {{ syncing ? 'Sincronizando...' : 'Sincronizar' }}
         </BaseButton>
+        <BaseButton variant="secondary" size="sm" @click="$router.push('/mapa')">
+          <i class="fa-solid fa-map"></i>
+          Mapa
+        </BaseButton>
         <BaseButton variant="primary" size="sm" @click="openCreateModal">
           <i class="fa-solid fa-plus text-sm"></i>
           Nuevo cliente

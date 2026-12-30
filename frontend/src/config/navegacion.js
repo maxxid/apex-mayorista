@@ -22,6 +22,7 @@ export const LINK_META = {
   '/compras': { icon: 'fa-truck-ramp-box', label: 'Compras / Stock', roles: ['admin', 'encargado', 'repositor'] },
   '/proveedores': { icon: 'fa-industry', label: 'Proveedores', roles: ['admin', 'encargado', 'repositor'] },
   '/clientes': { icon: 'fa-address-book', label: 'Clientes y Ctas. Ctes', roles: ['admin', 'encargado'] },
+  '/mapa': { icon: 'fa-map', label: 'Mapa de Clientes', roles: ['admin', 'encargado', 'preventista'] },
   '/backups': { icon: 'fa-cloud-arrow-up', label: 'Respaldos', roles: ['admin', 'encargado'], muted: true },
   '/facturacion': { icon: 'fa-file-invoice', label: 'Facturación', roles: ['admin', 'encargado'] },
   '/usuarios': { icon: 'fa-users-gear', label: 'Usuarios', roles: ['admin'], muted: true },
@@ -53,6 +54,7 @@ export const DEFAULT_BLOCKS = [
   { type: 'link', to: '/pedidos/colgados' },
   { type: 'link', to: '/calendario' },
   { type: 'link', to: '/clientes' },
+  { type: 'link', to: '/mapa' },
 
   { type: 'subtitle', text: 'Reparto' },
   { type: 'link', to: '/repartos' },
