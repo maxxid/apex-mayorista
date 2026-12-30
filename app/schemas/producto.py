@@ -8,6 +8,7 @@ from datetime import datetime
 class ProductoBase(BaseModel):
     """Campos compartidos por create y update."""
     codigo_barras: Optional[str] = Field(None, max_length=50)
+    codigo_interno: Optional[str] = Field(None, max_length=50)
     nombre: str = Field(..., min_length=1, max_length=200)
     marca: Optional[str] = None
     descripcion: Optional[str] = None
@@ -48,6 +49,7 @@ class ProductoUpdate(BaseModel):
     marca: Optional[str] = None
     descripcion: Optional[str] = None
     codigo_barras: Optional[str] = None
+    codigo_interno: Optional[str] = Field(None, max_length=50)
     precio_referencia: Optional[float] = None
     precio_costo: Optional[float] = None
     precio_venta: Optional[float] = None
@@ -83,6 +85,7 @@ class EdicionRapidaFila(BaseModel):
     id: int
     nombre: Optional[str] = Field(None, min_length=1, max_length=200)
     codigo_barras: Optional[str] = Field(None, max_length=50)
+    codigo_interno: Optional[str] = Field(None, max_length=50)
     marca: Optional[str] = None
     precio_costo: Optional[float] = Field(None, ge=0)
     precio_unidad: Optional[float] = Field(None, ge=0)

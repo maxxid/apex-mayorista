@@ -39,6 +39,9 @@ class Producto(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     codigo_barras = Column(String(50), unique=True, nullable=False, index=True)
+    # Codigo interno del comercio (ej. 11107). Opcional; lo usan los
+    # preventistas para buscar productos desde el teclado numerico.
+    codigo_interno = Column(String(50), nullable=True, index=True)
     nombre = Column(String(200), nullable=False)
     marca = Column(String(100), nullable=True)
     descripcion = Column(Text, nullable=True)

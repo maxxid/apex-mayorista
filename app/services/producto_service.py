@@ -40,6 +40,7 @@ def listar_productos(
             or_(
                 Producto.nombre.ilike(like),
                 Producto.codigo_barras.ilike(like),
+                Producto.codigo_interno.ilike(like),
                 Producto.marca.ilike(like),
             )
         )
@@ -322,10 +323,13 @@ def actualizar_producto(db: Session, producto: Producto, data: dict) -> Producto
     if "sector_id" in data:
         producto.sector_id = data["sector_id"]
 
-    # La imagen sí se puede quitar: null/"" la deja sin imagen.
+    # La imagen y el codigo interno se pueden quitar: null/"" los deja vacios.
     if "imagen_url" in data:
         valor = data.get("imagen_url")
         producto.imagen_url = str(valor).strip() if isinstance(valor, str) and valor.strip() else None
+    if "codigo_interno" in data:
+        valor = data.get("codigo_interno")
+        producto.codigo_interno = (str(valor).strip() or None) if valor is not None else None
 
     producto.stock_actual = _suma_lotes_activos(db, producto.id)
 

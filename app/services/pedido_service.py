@@ -13,7 +13,7 @@ Reglas:
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
-from sqlalchemy import func, or_
+from sqlalchemy import case, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -845,6 +845,7 @@ def _filtros_catalogo(
         query = query.filter(or_(
             Producto.nombre.ilike(like),
             Producto.codigo_barras.ilike(like),
+            Producto.codigo_interno.ilike(like),
             Producto.sku.ilike(like),
             Producto.marca.ilike(like),
         ))
@@ -893,6 +894,7 @@ def _catalogo_filas(db: Session, cliente: Optional[Cliente], productos) -> list:
             "marca": p.marca,
             "sku": p.sku,
             "codigo_barras": p.codigo_barras,
+            "codigo_interno": p.codigo_interno,
             "imagen_url": p.imagen_url,
             "categoria_id": p.categoria_id,
             "categoria_nombre": p.categoria.nombre if p.categoria else None,
@@ -987,7 +989,19 @@ def catalogo_para_cliente(
     elif orden == "nombre_desc":
         query = query.order_by(Producto.nombre.desc())
     else:
-        query = query.order_by(Producto.nombre.asc())
+        termino = str(search or "").strip().lower()
+        if termino:
+            # El codigo interno exacto (ej. 11107) va primero aunque otro
+            # producto tenga ese numero dentro del nombre o del codigo de barras.
+            prioridad = case(
+                (func.lower(func.coalesce(Producto.codigo_interno, "")) == termino, 0),
+                (func.lower(Producto.codigo_barras) == termino, 1),
+                (func.lower(func.coalesce(Producto.sku, "")) == termino, 2),
+                else_=3,
+            )
+            query = query.order_by(prioridad, Producto.nombre.asc())
+        else:
+            query = query.order_by(Producto.nombre.asc())
 
     productos = query.offset((page - 1) * page_size).limit(page_size).all()
     return _catalogo_filas(db, cliente, productos), total
@@ -1023,6 +1037,7 @@ def marcas_catalogo(
         query = query.filter(or_(
             Producto.nombre.ilike(like),
             Producto.codigo_barras.ilike(like),
+            Producto.codigo_interno.ilike(like),
             Producto.sku.ilike(like),
             Producto.marca.ilike(like),
         ))

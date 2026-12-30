@@ -175,6 +175,7 @@ def reporte_stock_por_lote(
         q_productos = q_productos.filter(or_(
             Producto.nombre.ilike(like),
             Producto.codigo_barras.ilike(like),
+            Producto.codigo_interno.ilike(like),
         ))
 
     total_productos = q_productos.count()

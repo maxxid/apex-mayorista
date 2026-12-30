@@ -418,6 +418,7 @@ def info_detallada_producto(
             "producto": {
                 "id": producto.id,
                 "codigo_barras": producto.codigo_barras,
+                "codigo_interno": producto.codigo_interno,
                 "nombre": producto.nombre,
                 "marca": producto.marca,
                 "precio_venta": producto.precio_venta,

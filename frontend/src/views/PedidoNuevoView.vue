@@ -1,7 +1,10 @@
 <template>
   <div class="max-w-3xl mx-auto pb-24">
     <div class="flex items-center gap-2 mb-2">
-      <button type="button" class="w-9 h-9 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-500 flex items-center justify-center" @click="volver">
+      <button type="button" aria-label="Abrir menú" class="md:hidden w-11 h-11 shrink-0 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center" @click="abrirMenu">
+        <i class="fa-solid fa-bars text-lg"></i>
+      </button>
+      <button type="button" aria-label="Volver" class="hidden md:flex w-9 h-9 shrink-0 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-500 items-center justify-center" @click="volver">
         <i class="fa-solid fa-arrow-left"></i>
       </button>
       <h1 class="text-lg font-bold text-slate-900 dark:text-white truncate">Nuevo pedido</h1>
@@ -149,7 +152,7 @@
             @click="cambiarVista"
           ><i :class="enLista ? 'fa-solid fa-table-cells' : 'fa-solid fa-list'"></i><span class="hidden sm:inline">{{ enLista ? 'Grilla' : 'Lista' }}</span></button>
         </div>
-        <BuscadorPedido v-if="chip !== 'habitual'" v-model="searchProducto" class="mb-1" placeholder="Buscar producto, marca o código" />
+        <BuscadorPedido v-if="chip !== 'habitual'" v-model="searchProducto" class="mb-1" placeholder="Buscar producto, marca o código" calculadora />
       </div>
 
       <!-- Habitual -->
@@ -406,7 +409,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, inject, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api, { esErrorDeRed } from '@/services/api'
 import { useToastStore } from '@/stores/toasts'
@@ -417,6 +420,7 @@ import { confirmar } from '@/composables/useConfirmar'
 import ProductoFila from '@/components/pedido/ProductoFila.vue'
 import CarritoPedido from '@/components/pedido/CarritoPedido.vue'
 import BuscadorPedido from '@/components/pedido/BuscadorPedido.vue'
+import { coincideProducto, priorizarCodigoInterno } from '@/utils/busquedaProductos'
 
 const route = useRoute()
 const router = useRouter()
@@ -515,13 +519,10 @@ const ofertaIds = computed(() => new Set(ofertas.value.map(o => o.producto_id)))
 const productosGrid = computed(() => {
   let lista = catalogo.value
   if (chip.value === 'promos') lista = lista.filter(p => ofertaIds.value.has(p.id))
-  const q = searchProducto.value.trim().toLowerCase()
+  const q = searchProducto.value.trim()
   if (q) {
-    lista = lista.filter(p =>
-      (p.nombre || '').toLowerCase().includes(q) ||
-      (p.marca || '').toLowerCase().includes(q) ||
-      (p.codigo_barras || '').toLowerCase().includes(q)
-    )
+    lista = lista.filter(p => coincideProducto(p, q))
+    lista = priorizarCodigoInterno(lista, q)
   }
   return lista
 })
@@ -1458,6 +1459,7 @@ function nuevoPedido() {
 }
 
 function volver() { router.back() }
+const abrirMenu = inject('abrirMenu', () => {})
 
 onMounted(async () => {
   offline.init(auth.currentUser?.id)

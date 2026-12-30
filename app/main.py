@@ -349,6 +349,12 @@ def _migrate_new_columns():
         if "ia_analizado" not in existentes_prod:
             conn.execute(sa.text("ALTER TABLE productos ADD COLUMN ia_analizado BOOLEAN DEFAULT 0"))
             conn.commit()
+        # Codigo interno del comercio para buscar productos desde el teclado
+        # numerico en pedidos (ej. 11107).
+        if "codigo_interno" not in existentes_prod:
+            conn.execute(sa.text("ALTER TABLE productos ADD COLUMN codigo_interno VARCHAR(50)"))
+        conn.execute(sa.text("CREATE INDEX IF NOT EXISTS ix_productos_codigo_interno ON productos (codigo_interno)"))
+        conn.commit()
         # Color por rubro. NULL = la pantalla usa el color por defecto del rubro.
         existentes_cat = [row[1] for row in conn.execute(sa.text("PRAGMA table_info(categorias)"))]
         if "color" not in existentes_cat:

@@ -56,4 +56,8 @@ def normalizar_producto_campos(data: dict) -> dict:
     for campo in ("nombre", "marca", "descripcion"):
         if campo in data and isinstance(data[campo], str):
             data[campo] = title_case_es(data[campo])
+    # El codigo interno se guarda tal cual lo escribio el comercio (sin Title
+    # Case) y vacio equivale a "sin codigo" (NULL), no a cadena vacia.
+    if "codigo_interno" in data and isinstance(data["codigo_interno"], str):
+        data["codigo_interno"] = data["codigo_interno"].strip() or None
     return data

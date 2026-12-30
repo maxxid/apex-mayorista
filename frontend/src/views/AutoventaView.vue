@@ -7,6 +7,8 @@ import { useToastStore } from '@/stores/toasts'
 import { useBluetoothPrinter, medioLabel } from '@/composables/useBluetoothPrinter'
 import { formatCurrency as fc, formatCurrencyShort } from '@/composables/useUtils'
 import { useOverlayHistory } from '@/composables/useOverlayHistory'
+import { useBuscadorCodigo } from '@/composables/useBuscadorCodigo'
+import { coincideProducto, priorizarCodigoInterno } from '@/utils/busquedaProductos'
 import ClientBar from '@/components/autoventa/ClientBar.vue'
 import ClientPickerSheet from '@/components/autoventa/ClientPickerSheet.vue'
 import ClientInfoSheet from '@/components/autoventa/ClientInfoSheet.vue'
@@ -27,6 +29,13 @@ const store = useAutoventaStore()
 const prefs = useUserPreferencesStore()
 const toast = useToastStore()
 const printer = useBluetoothPrinter()
+const {
+  campo: campoBusqueda,
+  modoNumerico: modoBusquedaNumerica,
+  buscarPorCodigo: enfocarBusquedaCodigo,
+  alSalirCampo: alSalirBusqueda,
+  limpiarCampo: limpiarModoBusqueda,
+} = useBuscadorCodigo()
 
 // Vista del catálogo (lista/grilla): preferencia guardada en el usuario.
 const vistaProductos = computed(() => prefs.prefs.autoventa_vista === 'lista' ? 'lista' : 'grilla')
@@ -121,13 +130,14 @@ const categoriaActivaLabel = computed(() => {
 })
 
 const lista = computed(() => {
-  if (!esHabituales.value) return store.catalogo
+  if (!esHabituales.value) return priorizarCodigoInterno(store.catalogo, store.busqueda)
 
   // Habituales es una lista acotada (productos que el cliente ya compró):
   // se filtra localmente sin depender de la paginación del catálogo.
   let base = store.habituales.map(h => ({
     id: h.producto_id,
     nombre: h.producto_nombre,
+    codigo_interno: h.codigo_interno,
     marca: h.marca,
     categoria_nombre: h.rubro,
     unidades_por_bulto: h.unidades_por_bulto,
@@ -153,12 +163,8 @@ const lista = computed(() => {
     base = base.filter(p => (p.marca || '') === store.filtros.marca)
   }
 
-  const q = store.busqueda.trim().toLowerCase()
-  if (q) {
-    base = base.filter(p =>
-      [p.nombre, p.marca, p.codigo_barras, p.sku].some(v => String(v || '').toLowerCase().includes(q))
-    )
-  }
+  const q = store.busqueda.trim()
+  if (q) base = base.filter(p => coincideProducto(p, q))
 
   const orden = store.orden
   if (orden === 'nombre_desc') base = [...base].sort((a, b) => String(b.nombre).localeCompare(String(a.nombre)))
@@ -167,7 +173,7 @@ const lista = computed(() => {
   else if (orden === 'stock_desc') base = [...base].sort((a, b) => (Number(b.disponible) ?? -1) - (Number(a.disponible) ?? -1))
   else base = [...base].sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)))
 
-  return base
+  return priorizarCodigoInterno(base, q)
 })
 
 const resultadoCount = computed(() => esHabituales.value ? lista.value.length : store.catalogoTotal)
@@ -331,6 +337,7 @@ function onSet(prod, { unidad, cantidad }) {
 
 function limpiarBusqueda() {
   store.busqueda = ''
+  limpiarModoBusqueda()
 }
 
 function irAlCarrito() {
@@ -760,23 +767,41 @@ useOverlayHistory(() => [
 
         <!-- Buscador + Cliente (siempre visibles) -->
         <div class="pb-2 md:pb-3 md:grid md:grid-cols-[1fr_1.1fr] md:gap-3 md:items-stretch">
-          <div class="relative">
-            <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
-            <input
-              v-model="store.busqueda"
-              type="text"
-              enterkeyhint="search"
-              autocomplete="off"
-              placeholder="Buscar producto, marca o código"
-              class="w-full h-full pl-10 pr-10 py-3 text-sm rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:border-brand-500 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-brand-500/30 transition-colors"
-            />
+          <div class="flex items-center gap-1.5">
+            <div class="relative flex-1 min-w-0">
+              <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-sm"></i>
+              <input
+                ref="campoBusqueda"
+                v-model="store.busqueda"
+                type="text"
+                :inputmode="modoBusquedaNumerica ? 'numeric' : 'search'"
+                :pattern="modoBusquedaNumerica ? '[0-9]*' : undefined"
+                enterkeyhint="search"
+                autocomplete="off"
+                placeholder="Buscar producto, marca o código"
+                class="w-full h-full pl-10 pr-10 py-3 text-sm rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:border-brand-500 focus:bg-white dark:focus:bg-slate-900 focus:ring-2 focus:ring-brand-500/30 transition-colors"
+                @blur="alSalirBusqueda"
+              />
+              <button
+                v-if="store.busqueda"
+                type="button"
+                aria-label="Limpiar búsqueda"
+                class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-700 transition-colors"
+                @click="limpiarBusqueda"
+              ><i class="fa-solid fa-xmark"></i></button>
+            </div>
             <button
-              v-if="store.busqueda"
               type="button"
-              aria-label="Limpiar búsqueda"
-              class="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-700 transition-colors"
-              @click="limpiarBusqueda"
-            ><i class="fa-solid fa-xmark"></i></button>
+              aria-label="Buscar por código interno"
+              title="Buscar por código interno (teclado numérico)"
+              class="shrink-0 w-11 self-stretch min-h-[44px] rounded-2xl border flex items-center justify-center transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+              :class="modoBusquedaNumerica
+                ? 'border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300'
+                : 'border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800 text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-white'"
+              @click="enfocarBusquedaCodigo"
+            >
+              <i class="fa-solid fa-calculator"></i>
+            </button>
           </div>
           <div class="mt-2 md:mt-0">
             <ClientBar class="md:h-full" :cliente="store.cliente" @elegir="showCliente = true" @cobrar-saldo="abrirCobroSaldo" @info="abrirInfoCliente()" />

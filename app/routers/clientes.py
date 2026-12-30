@@ -249,6 +249,7 @@ def _habitual_data(db: Session, cliente: Cliente, dias: int = 90) -> list:
         filas_salida.append({
             "producto_id": producto_id,
             "producto_nombre": producto.nombre,
+            "codigo_interno": producto.codigo_interno,
             "marca": producto.marca,
             "rubro": producto.categoria.nombre if producto.categoria else None,
             "venta_unidad": precio_service.venta_unidad_habilitada(producto),

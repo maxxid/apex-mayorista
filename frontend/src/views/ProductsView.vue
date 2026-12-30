@@ -294,6 +294,7 @@ const newSectorNombre = ref('')
 
 const defaultForm = () => ({
   codigo_barras: '',
+  codigo_interno: '',
   nombre: '',
   marca: '',
   precio_venta: 0,
@@ -619,6 +620,7 @@ const filteredProducts = computed(() => {
           return normalizeStr(p.nombre).includes(q)
               || normalizeStr(p.marca).includes(q)
               || normalizeStr(p.codigo_barras).includes(q)
+              || normalizeStr(p.codigo_interno).includes(q)
               || normalizeStr(p.categoria_nombre).includes(q)
               || normalizeStr(p.observaciones).includes(q)
         })
@@ -774,6 +776,7 @@ function openEditModal(product) {
   }
     Object.assign(form, {
     codigo_barras: barcode,
+    codigo_interno: product.codigo_interno || '',
     nombre: product.nombre,
     marca: product.marca,
     precio_venta: product.tipo_venta === 'kilo' ? (product.precio_por_kilo || product.precio_venta) : product.precio_venta,
@@ -937,6 +940,7 @@ async function saveProduct() {
   saving.value = true
   try {
     const payload = { ...form }
+    payload.codigo_interno = String(form.codigo_interno || '').trim() || null
     const esEdicion = !!editingProduct.value
     // BaseSelect emite string (o '' al elegir "Sin sector"): normalizar a int|null.
     payload.sector_id = form.sector_id === '' ? null : form.sector_id
@@ -1964,6 +1968,17 @@ function formatFecha(fechaStr) {
                     <p v-if="showBarcodeHint" class="text-[10px] text-brand-600 dark:text-brand-400 font-semibold flex items-center gap-1">
                       <i class="fa-solid fa-circle-info"></i> Código genérico. Si el producto tiene código real, reemplazalo acá.
                     </p>
+                    <BaseInput
+                      v-model="form.codigo_interno"
+                      label="Código interno"
+                      placeholder="Ej: 11107"
+                      input-class="font-mono-data"
+                      :input-attrs="{ maxlength: 50 }"
+                    >
+                      <template #hint>
+                        <span class="text-[10px] text-slate-400">Opcional. Los preventistas lo usan para buscar el producto con el botón calculadora del buscador de pedidos.</span>
+                      </template>
+                    </BaseInput>
                   </div>
                 </div>
                 <div class="pt-3 border-t border-slate-100 dark:border-slate-800">
@@ -2715,6 +2730,7 @@ function formatFecha(fechaStr) {
             </div>
             <div class="flex items-center gap-2 mt-1.5 flex-wrap">
               <span v-if="viewProduct.producto.codigo_barras" class="font-mono-data text-[11px] text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded">{{ viewProduct.producto.codigo_barras }}</span>
+              <span v-if="viewProduct.producto.codigo_interno" class="font-mono-data text-[11px] text-brand-700 dark:text-brand-300 bg-brand-50 dark:bg-brand-900/30 px-2 py-0.5 rounded" title="Código interno">Cód. int. {{ viewProduct.producto.codigo_interno }}</span>
               <BaseBadge v-if="viewProduct.producto.tipo_venta" variant="default" size="xs">{{ viewProduct.producto.tipo_venta }}</BaseBadge>
               <BaseBadge v-if="viewProduct.producto.controla_stock === false" variant="default" size="xs" title="No controla stock">s/ctrl stock</BaseBadge>
               <BaseBadge v-else-if="esStockBajo(viewProduct.producto)" variant="danger" size="xs">Stock bajo</BaseBadge>

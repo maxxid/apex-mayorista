@@ -4,6 +4,7 @@ import api, { esErrorDeRed } from '@/services/api'
 import { useToastStore } from '@/stores/toasts'
 import { offlineGet, offlineSet, offlineDel } from '@/services/offlineDb'
 import { calcularDescuentos, round2 as _round2 } from '@/utils/promos'
+import { coincideProducto, priorizarCodigoInterno } from '@/utils/busquedaProductos'
 
 const CLAVE_CARRITO = 'apex-autoventa-carrito'
 const CLAVE_COLA = 'apex-autoventa-cola'
@@ -546,19 +547,15 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     if (filtros.stockBajo) {
       base = base.filter(p => p.controla_stock !== false && (Number(p.disponible) || 0) > 0 && (Number(p.disponible) || 0) <= 10)
     }
-    const q = busqueda.value.trim().toLowerCase()
-    if (q) {
-      base = base.filter(p =>
-        [p.nombre, p.marca, p.codigo_barras, p.sku].some(v => String(v || '').toLowerCase().includes(q))
-      )
-    }
+    const q = busqueda.value.trim()
+    if (q) base = base.filter(p => coincideProducto(p, q))
     const ordenActual = orden.value
     if (ordenActual === 'nombre_desc') base = [...base].sort((a, b) => String(b.nombre).localeCompare(String(a.nombre)))
     else if (ordenActual === 'precio_asc') base = [...base].sort((a, b) => (a.precio_unidad || 0) - (b.precio_unidad || 0))
     else if (ordenActual === 'precio_desc') base = [...base].sort((a, b) => (b.precio_unidad || 0) - (a.precio_unidad || 0))
     else if (ordenActual === 'stock_desc') base = [...base].sort((a, b) => (Number(b.disponible) ?? -1) - (Number(a.disponible) ?? -1))
     else base = [...base].sort((a, b) => String(a.nombre).localeCompare(String(b.nombre)))
-    return base
+    return priorizarCodigoInterno(base, q)
   }
 
   async function _cargarCatalogoOffline(reset) {

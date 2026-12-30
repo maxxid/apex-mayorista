@@ -18,6 +18,7 @@ const POR_TANDA = 100
 const COLUMNAS = [
   { key: 'nombre', label: 'Nombre', ancho: 'min-w-[12rem]' },
   { key: 'codigo_barras', label: 'Código', ancho: 'min-w-[7.5rem]' },
+  { key: 'codigo_interno', label: 'Cód. interno', ancho: 'min-w-[6.5rem]' },
   { key: 'marca', label: 'Marca', ancho: 'min-w-[6.5rem]' },
   { key: 'precio_costo', label: 'Costo', num: true, ancho: 'min-w-[5.5rem]' },
   { key: 'precio_unidad', label: 'Precio unit.', num: true, ancho: 'min-w-[5.5rem]' },
@@ -317,7 +318,7 @@ defineExpose({ pendientes, guardando, guardar, descartar })
                 :aria-invalid="!!revisar(p, c.key).error"
                 :inputmode="c.num ? 'decimal' : undefined"
                 :list="c.key === 'marca' ? 'edicion-rapida-marcas' : undefined"
-                :maxlength="c.key === 'nombre' ? 200 : c.key === 'codigo_barras' ? 50 : undefined"
+                :maxlength="c.key === 'nombre' ? 200 : (['codigo_barras', 'codigo_interno'].includes(c.key) ? 50 : undefined)"
                 :disabled="deshabilitada(p, c.key)"
                 :title="motivo(p, c.key)"
                 :placeholder="deshabilitada(p, c.key) ? '—' : pista(p, c.key)"

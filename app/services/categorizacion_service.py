@@ -306,6 +306,7 @@ def _query_candidatos(db: Session, *, modo: str, q: str):
             | Producto.marca.ilike(like)
             | Producto.descripcion.ilike(like)
             | Producto.codigo_barras.ilike(like)
+            | Producto.codigo_interno.ilike(like)
         )
     return query
 

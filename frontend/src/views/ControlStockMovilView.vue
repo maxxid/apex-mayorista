@@ -178,7 +178,8 @@ const filteredProducts = computed(() => {
     list = list.filter(p =>
       (p.nombre || '').toLowerCase().includes(s) ||
       (p.marca || '').toLowerCase().includes(s) ||
-      (p.codigo_barras || '').toLowerCase().includes(s)
+      (p.codigo_barras || '').toLowerCase().includes(s) ||
+      (p.codigo_interno || '').toLowerCase().includes(s)
     )
   }
   return list.map(p => {

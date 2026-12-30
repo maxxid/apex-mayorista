@@ -152,7 +152,9 @@ def productos_del_grupo(
     if search:
         like = f"%{search.strip()}%"
         query = query.filter(
-            Producto.nombre.ilike(like) | Producto.codigo_barras.ilike(like)
+            Producto.nombre.ilike(like)
+            | Producto.codigo_barras.ilike(like)
+            | Producto.codigo_interno.ilike(like)
         )
     total = query.count()
     productos = (
