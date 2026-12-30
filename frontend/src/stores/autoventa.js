@@ -4,6 +4,7 @@ import api, { esErrorDeRed } from '@/services/api'
 import { NEGOCIO_POR_DEFECTO } from '@/config/marca'
 import { useToastStore } from '@/stores/toasts'
 import { offlineGet, offlineSet, offlineDel } from '@/services/offlineDb'
+import { inicioSemana, marcarVisita, masRecientePrimero, visitadoEstaSemana } from '@/utils/visitasSemana'
 import { calcularDescuentos, round2 as _round2 } from '@/utils/promos'
 import { coincideProducto, priorizarCodigoInterno } from '@/utils/busquedaProductos'
 
@@ -378,18 +379,20 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     }
   }
 
-  function _filtrarClientesLocales(clientes, { search = '', zonaId = '', sinZona = false } = {}) {
+  function _filtrarClientesLocales(clientes, { search = '', zonaId = '', sinZona = false, visitado = null } = {}) {
     const q = String(search || '').trim().toLowerCase()
     return clientes.filter(c => {
       if (sinZona && c.zona_id != null) return false
       if (!sinZona && zonaId && String(c.zona_id) !== String(zonaId)) return false
+      if (visitado !== null && visitadoEstaSemana(c) !== visitado) return false
       if (!q) return true
       return [c.nombre, c.codigo_cliente, c.numero_documento, c.telefono]
         .some(v => String(v || '').toLowerCase().includes(q))
     })
   }
 
-  async function buscarClientes({ search = '', zonaId = '', sinZona = false, page = 1, pageSize = 50 } = {}) {
+  // `visitado`: true = visitados esta semana, false = sin visitar, null = todos.
+  async function buscarClientes({ search = '', zonaId = '', sinZona = false, visitado = null, page = 1, pageSize = 50 } = {}) {
     const locales = cola.value
       .filter(o => o.tipo === 'cliente')
       .map(_clienteDesdeOp)
@@ -400,9 +403,14 @@ export const useAutoventaStore = defineStore('autoventa', () => {
         if (search) params.search = search
         if (sinZona) params.sin_zona = true
         else if (zonaId) params.zona_id = Number(zonaId)
+        if (visitado !== null) {
+          params.visitado = visitado
+          params.visitado_desde = inicioSemana().toISOString()
+          if (visitado) params.order_by = 'visita'
+        }
         const resp = await api.getFull('/api/clientes', params)
         if (page === 1 && locales.length) {
-          const extra = _filtrarClientesLocales(locales, { search, zonaId, sinZona })
+          const extra = _filtrarClientesLocales(locales, { search, zonaId, sinZona, visitado })
           resp.data = [...extra, ...(resp.data || [])]
           resp.total = (Number(resp.total) || 0) + extra.length
         }
@@ -422,7 +430,8 @@ export const useAutoventaStore = defineStore('autoventa', () => {
       vistos.add(key)
       return true
     })
-    const filtrados = _filtrarClientesLocales(unicos, { search, zonaId, sinZona })
+    const filtrados = _filtrarClientesLocales(unicos, { search, zonaId, sinZona, visitado })
+    if (visitado) filtrados.sort(masRecientePrimero)
     const start = (Math.max(1, page) - 1) * pageSize
     return {
       data: filtrados.slice(start, start + pageSize),
@@ -1147,6 +1156,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     }
 
     const cerrarVenta = (resultado) => {
+      marcarVisita(payload.cliente_id, fechaVisita)
       idempotencyKey.value = ''
       carrito.value = []
       persistirCarrito()
@@ -1201,6 +1211,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
   // Se registra en /api/pedidos/visitas con la hora real de la visita y una
   // clave de idempotencia. Offline se encola y se sincroniza al volver.
   function _encolarVisita(payload) {
+    marcarVisita(payload.cliente_id, payload.fecha)
     const op = {
       id: `op-${nuevaKey()}`,
       tipo: 'visita',
@@ -1239,6 +1250,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     }
     try {
       const data = _obj(await api.post('/api/pedidos/visitas', payload))
+      marcarVisita(payload.cliente_id, payload.fecha)
       return { offline: false, visita: data, pendiente: false }
     } catch (e) {
       if (esFallaTemporal(e)) {

@@ -50,7 +50,8 @@ def test_buscador_pedido_boton_calculadora_solo_icono():
     assert 'aria-label="Buscar por código interno"' in b
     assert "fa-solid fa-calculator" in b
     assert '@blur="alSalirCampo"' in b
-    assert '@click="buscarPorCodigo"' in b
+    assert '@click="alternarNumerico"' in b
+    assert '@mousedown.prevent' in b, "sin esto el botón no se puede apagar"
 
 
 def test_pedido_nuevo_calculadora_solo_en_productos_y_busca_codigo_interno():

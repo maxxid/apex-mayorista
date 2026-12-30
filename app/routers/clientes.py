@@ -5,7 +5,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import String, case, func, or_
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 from pydantic import BaseModel, Field
 from app.database import get_db
 from app.models.cliente import Cliente
@@ -13,6 +13,7 @@ from app.models.oferta import Oferta
 from app.models.pedido import Pedido, PedidoItem
 from app.models.producto import Producto
 from app.models.subzona import Subzona
+from app.models.visita_cliente import VisitaCliente
 from app.models.zona import Zona
 from app.schemas.common import RespuestaData, RespuestaLista
 from app.auth.dependencies import get_current_user, require_role
@@ -22,8 +23,22 @@ from app.services import auditoria_service, caja_service, cliente_historial_serv
 router = APIRouter(prefix="/api/clientes", tags=["Clientes"])
 
 
-def _cli_to_dict(c):
+def _ultimas_visitas(db: Session, ids) -> dict:
+    """Última visita de cada cliente (compró o no), hecha por cualquier usuario."""
+    return dict(
+        db.query(VisitaCliente.cliente_id, func.max(VisitaCliente.fecha))
+        .filter(VisitaCliente.cliente_id.in_(list(ids)))
+        .group_by(VisitaCliente.cliente_id)
+        .all()
+    )
+
+
+def _cli_to_dict(c, visitas=None):
     if not c: return None
+    if visitas is None:
+        db = object_session(c)
+        visitas = _ultimas_visitas(db, [c.id]) if db is not None else {}
+    ultima = visitas.get(c.id)
     return {
         "id": c.id, "nombre": c.nombre, "tipo_documento": c.tipo_documento,
         "numero_documento": c.numero_documento, "telefono": c.telefono,
@@ -41,7 +56,8 @@ def _cli_to_dict(c):
         "dia_visita": c.dia_visita,
         "frecuencia": c.frecuencia,
         "lat": c.lat, "lng": c.lng, "geo_precision": c.geo_precision,
-        "ultima_visita": c.ultima_visita.isoformat() if c.ultima_visita else None,
+        # Se guarda en UTC sin zona: la "Z" evita que el teléfono la lea como local.
+        "ultima_visita": f"{ultima.isoformat()}Z" if ultima else None,
         "tiene_geo": c.lat is not None and c.lng is not None,
         "notas": c.notas, "activo": c.activo,
         "created_at": c.created_at.isoformat() if c.created_at else None,
@@ -283,6 +299,8 @@ def listar(
     sin_zona: bool = False,
     dia_visita: Optional[int] = Query(None),
     lista_precio_id: Optional[int] = Query(None),
+    visitado: Optional[bool] = None,
+    visitado_desde: Optional[datetime] = None,
     order_by: str = "codigo",
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=1000),
@@ -330,9 +348,27 @@ def listar(
     if lista_precio_id is not None:
         query = query.filter(Cliente.lista_precio_id == lista_precio_id)
 
+    # Visitados o sin visitar desde una fecha (el teléfono manda el lunes).
+    visitas = db.query(
+        VisitaCliente.cliente_id, func.max(VisitaCliente.fecha).label("ultima")
+    )
+    if visitado_desde is not None:
+        if visitado_desde.tzinfo is not None:
+            visitado_desde = visitado_desde.astimezone(timezone.utc).replace(tzinfo=None)
+        visitas = visitas.filter(VisitaCliente.fecha >= visitado_desde)
+    visitas = visitas.group_by(VisitaCliente.cliente_id).subquery()
+    if visitado is not None or order_by == "visita":
+        query = query.outerjoin(visitas, visitas.c.cliente_id == Cliente.id)
+    if visitado is not None:
+        query = query.filter(
+            visitas.c.ultima.isnot(None) if visitado else visitas.c.ultima.is_(None)
+        )
+
     total = query.count()
 
-    if order_by == "nombre":
+    if order_by == "visita":
+        orden = (visitas.c.ultima.desc().nulls_last(), Cliente.nombre.asc())
+    elif order_by == "nombre":
         orden = (Cliente.nombre.asc(),)
     else:
         orden = (
@@ -348,8 +384,9 @@ def listar(
         .limit(page_size)
         .all()
     )
+    ultimas = _ultimas_visitas(db, [c.id for c in clientes])
     return RespuestaLista(
-        data=[_cli_to_dict(c) for c in clientes], total=total, page=page, page_size=page_size,
+        data=[_cli_to_dict(c, ultimas) for c in clientes], total=total, page=page, page_size=page_size,
         message=f"{total} cliente(s)"
     )
 

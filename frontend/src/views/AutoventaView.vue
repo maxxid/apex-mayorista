@@ -32,7 +32,7 @@ const printer = useBluetoothPrinter()
 const {
   campo: campoBusqueda,
   modoNumerico: modoBusquedaNumerica,
-  buscarPorCodigo: enfocarBusquedaCodigo,
+  alternarNumerico: alternarBusquedaCodigo,
   alSalirCampo: alSalirBusqueda,
   limpiarCampo: limpiarModoBusqueda,
 } = useBuscadorCodigo()
@@ -794,11 +794,13 @@ useOverlayHistory(() => [
               type="button"
               aria-label="Buscar por código interno"
               title="Buscar por código interno (teclado numérico)"
+              :aria-pressed="modoBusquedaNumerica"
               class="shrink-0 w-11 self-stretch min-h-[44px] rounded-2xl border flex items-center justify-center transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
               :class="modoBusquedaNumerica
                 ? 'border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300'
                 : 'border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800 text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-white'"
-              @click="enfocarBusquedaCodigo"
+              @mousedown.prevent
+              @click="alternarBusquedaCodigo"
             >
               <i class="fa-solid fa-calculator"></i>
             </button>

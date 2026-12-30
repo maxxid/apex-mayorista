@@ -9,7 +9,7 @@ defineProps({
   calculadora: { type: Boolean, default: false },
 })
 const emit = defineEmits(['update:modelValue'])
-const { campo, modoNumerico, buscarPorCodigo, alSalirCampo, limpiarCampo } = useBuscadorCodigo()
+const { campo, modoNumerico, alternarNumerico, alSalirCampo, limpiarCampo } = useBuscadorCodigo()
 
 function borrar() {
   emit('update:modelValue', '')
@@ -44,11 +44,13 @@ function borrar() {
       type="button"
       aria-label="Buscar por código interno"
       title="Buscar por código interno (teclado numérico)"
+      :aria-pressed="modoNumerico"
       class="shrink-0 w-11 h-11 rounded-xl border flex items-center justify-center transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
       :class="modoNumerico
         ? 'border-brand-500 bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300'
         : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-300 hover:text-slate-700 dark:hover:text-white'"
-      @click="buscarPorCodigo"
+      @mousedown.prevent
+      @click="alternarNumerico"
     >
       <i class="fa-solid fa-calculator"></i>
     </button>

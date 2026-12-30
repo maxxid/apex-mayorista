@@ -1,10 +1,12 @@
 <script setup>
-import { ref, computed, watch, nextTick } from 'vue'
+import { ref, reactive, computed, watch, nextTick } from 'vue'
 import api from '@/services/api'
 import { useScrollLock } from '@/composables/useScrollLock'
 import { useAuthStore } from '@/stores/auth'
 import { useAutoventaStore } from '@/stores/autoventa'
 import { useToastStore } from '@/stores/toasts'
+import ClientesPorVisita from '@/components/ui/ClientesPorVisita.vue'
+import { textoVisita } from '@/utils/visitasSemana'
 import { formatCurrency as fc } from '@/composables/useUtils'
 
 const props = defineProps({
@@ -33,12 +35,11 @@ const PAGE_SIZE = 50
 
 const busqueda = ref('')
 const filtroZona = ref('')
-const clientes = ref([])
-const total = ref(0)
-const pagina = ref(1)
-const hayMas = ref(false)
+const grupoVacio = () => ({ clientes: [], total: 0, pagina: 1, hayMas: false, cargandoMas: false })
+const grupos = reactive({ visitados: grupoVacio(), pendientes: grupoVacio() })
+const total = computed(() => grupos.visitados.total + grupos.pendientes.total)
 const cargando = ref(false)
-const cargandoMas = ref(false)
+let pedidoActual = 0
 
 const creando = ref(false)
 const enviando = ref(false)
@@ -74,8 +75,9 @@ async function cargarListas() {
   } catch { /* noop */ }
 }
 
-function _params(page) {
+function _params(key, page) {
   return {
+    visitado: key === 'visitados',
     search: busqueda.value.trim(),
     zonaId: filtroZona.value === 'sin_zona' ? '' : filtroZona.value,
     sinZona: filtroZona.value === 'sin_zona',
@@ -84,57 +86,80 @@ function _params(page) {
   }
 }
 
-async function cargarClientes({ reset = true } = {}) {
-  if (reset) {
-    cargando.value = true
-    pagina.value = 1
-  } else {
-    if (!hayMas.value || cargandoMas.value) return
-    cargandoMas.value = true
-  }
-  const page = reset ? 1 : pagina.value + 1
+async function cargarGrupo(key, page) {
+  const resp = await store.buscarClientes(_params(key, page))
+  const filas = Array.isArray(resp?.data) ? resp.data : []
+  const totalResp = Number(resp?.total)
+  return { filas, total: Number.isFinite(totalResp) ? totalResp : filas.length }
+}
+
+function aplicarGrupo(key, page, { filas, total: cuantos }) {
+  const g = grupos[key]
+  g.clientes = page === 1 ? filas : [...g.clientes, ...filas]
+  g.pagina = page
+  g.total = cuantos
+  g.hayMas = filas.length > 0 && g.clientes.length < cuantos
+}
+
+async function cargarClientes() {
+  const turno = ++pedidoActual
+  cargando.value = true
   try {
-    const resp = await store.buscarClientes(_params(page))
-    const filas = Array.isArray(resp?.data) ? resp.data : []
-    clientes.value = reset ? filas : [...clientes.value, ...filas]
-    pagina.value = page
-    const totalResp = Number(resp?.total)
-    total.value = Number.isFinite(totalResp) ? totalResp : clientes.value.length
-    hayMas.value = clientes.value.length < total.value
+    const [visitados, pendientes] = await Promise.all([cargarGrupo('visitados', 1), cargarGrupo('pendientes', 1)])
+    if (turno !== pedidoActual) return
+    aplicarGrupo('visitados', 1, visitados)
+    aplicarGrupo('pendientes', 1, pendientes)
   } catch (e) {
+    if (turno !== pedidoActual) return
     toast.error(e?.message || 'No se pudieron cargar los clientes')
-    if (reset) {
-      clientes.value = []
-      total.value = 0
-      hayMas.value = false
-    }
+    Object.assign(grupos, { visitados: grupoVacio(), pendientes: grupoVacio() })
   } finally {
-    cargando.value = false
-    cargandoMas.value = false
+    if (turno === pedidoActual) cargando.value = false
+  }
+}
+
+async function cargarMas(key) {
+  const g = grupos[key]
+  if (!g.hayMas || g.cargandoMas || cargando.value) return
+  const turno = pedidoActual
+  g.cargandoMas = true
+  try {
+    const page = g.pagina + 1
+    const datos = await cargarGrupo(key, page)
+    if (turno === pedidoActual) aplicarGrupo(key, page, datos)
+  } catch (e) {
+    toast.error(e?.message || 'No se pudieron cargar más clientes')
+  } finally {
+    g.cargandoMas = false
+  }
+}
+
+function actualizarCliente(id, datos) {
+  for (const g of Object.values(grupos)) {
+    const idx = g.clientes.findIndex(c => String(c.id) === String(id))
+    if (idx !== -1) g.clientes[idx] = { ...g.clientes[idx], ...datos }
   }
 }
 
 function programarBusqueda() {
   clearTimeout(buscaTimer)
-  buscaTimer = setTimeout(() => cargarClientes({ reset: true }), 300)
+  buscaTimer = setTimeout(cargarClientes, 300)
 }
 
 function limpiarBusqueda() {
   busqueda.value = ''
   clearTimeout(buscaTimer)
-  cargarClientes({ reset: true })
+  cargarClientes()
 }
 
 function onZonaChange() {
-  cargarClientes({ reset: true })
+  clearTimeout(buscaTimer)
+  cargarClientes()
 }
 
-function onListaScroll(e) {
+function onListaScroll(e, key) {
   const el = e.target
-  if (!hayMas.value || cargando.value || cargandoMas.value) return
-  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 200) {
-    cargarClientes({ reset: false })
-  }
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 200) cargarMas(key)
 }
 
 watch(() => props.open, async (abierto) => {
@@ -145,7 +170,7 @@ watch(() => props.open, async (abierto) => {
   creando.value = false
   errorForm.value = ''
   await Promise.all([
-    cargarClientes({ reset: true }),
+    cargarClientes(),
     zonas.value.length ? Promise.resolve() : cargarZonas(),
     listas.value.length ? Promise.resolve() : cargarListas(),
   ])
@@ -162,22 +187,15 @@ function verInfo(c) {
 
 watch(() => props.ultimoCobro, (cobro) => {
   if (!cobro?.id) return
-  const idx = clientes.value.findIndex(c => String(c.id) === String(cobro.id))
-  if (idx !== -1) {
-    clientes.value[idx] = {
-      ...clientes.value[idx],
-      saldo_cta_corriente: Number(cobro.saldo_cta_corriente ?? cobro.saldo ?? 0),
-    }
-  }
+  actualizarCliente(cobro.id, {
+    saldo_cta_corriente: Number(cobro.saldo_cta_corriente ?? cobro.saldo ?? 0),
+  })
 })
 
 watch(() => props.ultimaEdicion, (cambio) => {
   if (!cambio?.id) return
-  const idx = clientes.value.findIndex(c => String(c.id) === String(cambio.id))
-  if (idx !== -1) {
-    const { warnings, ts, ...datos } = cambio
-    clientes.value[idx] = { ...clientes.value[idx], ...datos }
-  }
+  const { warnings, ts, ...datos } = cambio
+  actualizarCliente(cambio.id, datos)
 })
 
 function abrirForm() {
@@ -308,17 +326,24 @@ async function guardar() {
             </div>
           </div>
 
-          <!-- Lista -->
-          <div class="flex-1 overflow-y-auto overscroll-contain px-3 pb-4 space-y-1.5" @scroll.passive="onListaScroll">
-            <div v-if="cargando" class="space-y-1.5">
-              <div v-for="i in 6" :key="i" class="h-12 rounded-xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse"></div>
-            </div>
-
-            <template v-else>
+          <!-- Visitados esta semana / sin visitar -->
+          <div v-if="cargando && !total" class="flex-1 px-3 space-y-1.5">
+            <div v-for="i in 6" :key="i" class="h-12 rounded-xl bg-slate-200/70 dark:bg-slate-800/70 animate-pulse"></div>
+          </div>
+          <ClientesPorVisita
+            v-else
+            class="flex-1 px-3 pb-3"
+            :visitados="grupos.visitados.total"
+            :pendientes="grupos.pendientes.total"
+            :buscando="!!busqueda.trim()"
+            :cargando="cargando"
+            @scroll="onListaScroll"
+          >
+            <template #default="{ grupo }">
               <div
-                v-for="c in clientes"
+                v-for="c in grupos[grupo].clientes"
                 :key="c.id"
-                class="w-full flex items-center gap-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-2.5 transition-colors hover:border-brand-300 dark:hover:border-brand-700"
+                class="w-full flex items-center gap-2.5 px-3 py-2.5 border-b border-slate-100 dark:border-slate-800 last:border-b-0"
               >
                 <button
                   type="button"
@@ -344,6 +369,7 @@ async function guardar() {
                   </span>
                   <span class="block text-[10px] text-slate-500 dark:text-slate-400 truncate">
                     {{ c.zona_nombre || c.subzona_nombre || 'Sin zona' }}
+                    <span v-if="grupo === 'visitados' && textoVisita(c)" class="font-semibold text-emerald-700 dark:text-emerald-400"> · {{ textoVisita(c) }}</span>
                     <span v-if="c.lista_precio_nombre"> · {{ c.lista_precio_nombre }}</span>
                     <span v-if="Number(c.saldo_cta_corriente) > 0"> · Saldo {{ fc(c.saldo_cta_corriente) }}</span>
                   </span>
@@ -351,23 +377,22 @@ async function guardar() {
                 <i class="fa-solid fa-chevron-right text-[10px] text-slate-300 pointer-events-none"></i>
               </div>
 
-              <div v-if="hayMas" class="pt-1">
+              <div v-if="grupos[grupo].hayMas" class="p-2">
                 <button
                   type="button"
-                  class="w-full py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-500 dark:text-slate-400 hover:border-brand-300 dark:hover:border-brand-700 transition-colors disabled:opacity-50"
-                  :disabled="cargandoMas"
-                  @click="cargarClientes({ reset: false })"
+                  class="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-500 dark:text-slate-400 disabled:opacity-50"
+                  :disabled="grupos[grupo].cargandoMas"
+                  @click="cargarMas(grupo)"
                 >
-                  <i v-if="cargandoMas" class="fa-solid fa-circle-notch animate-spin mr-1"></i>
-                  {{ cargandoMas ? 'Cargando…' : `Cargar más (${clientes.length} de ${total})` }}
+                  <i v-if="grupos[grupo].cargandoMas" class="fa-solid fa-circle-notch animate-spin mr-1"></i>
+                  {{ grupos[grupo].cargandoMas ? 'Cargando…' : `Cargar más (${grupos[grupo].clientes.length} de ${grupos[grupo].total})` }}
                 </button>
               </div>
-
-              <p v-if="!clientes.length" class="text-center text-xs text-slate-400 py-8">
-                No hay clientes que coincidan.
+              <p v-if="!grupos[grupo].clientes.length" class="px-3 py-8 text-center text-xs text-slate-400">
+                {{ busqueda.trim() || filtroZona ? 'No hay clientes que coincidan.' : grupo === 'visitados' ? 'Todavía no visitaste clientes esta semana.' : 'No quedan clientes sin visitar esta semana.' }}
               </p>
             </template>
-          </div>
+          </ClientesPorVisita>
 
           <!-- Footer: alta de cliente -->
           <div class="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">

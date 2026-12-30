@@ -39,4 +39,6 @@ def test_sheets_de_cliente_y_autoventa_usan_scroll_lock():
         t = _texto(COMPONENTES / nombre)
         assert "import { useScrollLock } from '@/composables/useScrollLock'" in t, nombre
         assert "useScrollLock(() => props.open)" in t, nombre
-        assert "overscroll-contain" in t, nombre
+        # La lista del selector de cliente se desplaza dentro de ClientesPorVisita.
+        lista = _texto(COMPONENTES.parent / "ui" / "ClientesPorVisita.vue") if "<ClientesPorVisita" in t else t
+        assert "overscroll-contain" in lista, nombre

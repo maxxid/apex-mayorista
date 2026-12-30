@@ -67,32 +67,55 @@
     <!-- Selector de cliente -->
     <div v-if="!cliente" class="space-y-2">
       <BuscadorPedido v-model="busquedaCliente" placeholder="Buscar por código, nombre, dirección, zona o documento" />
-      <button
-        v-if="visitaHoy"
-        type="button"
-        class="px-3 py-1.5 rounded-full text-xs font-bold border transition"
-        :class="soloHoy ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'"
-        :aria-pressed="soloHoy"
-        @click="soloHoy = !soloHoy"
-      >Visita de hoy ({{ visitaHoy }})</button>
-      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 max-h-[75vh] overflow-y-auto">
+      <div class="flex items-center gap-2">
+        <div class="relative flex-1 min-w-0">
+          <select
+            v-model="filtroZona"
+            aria-label="Filtrar por zona"
+            class="w-full h-11 appearance-none pl-3 pr-9 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none focus:border-brand-500"
+          >
+            <option value="">Todas las zonas</option>
+            <option v-for="z in zonasClientes" :key="z.id" :value="z.id">{{ z.nombre }}</option>
+            <option v-if="haySinZona" value="sin_zona">Sin zona</option>
+          </select>
+          <i class="fa-solid fa-chevron-down absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-[10px] pointer-events-none"></i>
+        </div>
         <button
-          v-for="c in clientesFiltrados"
-          :key="c.id"
+          v-if="visitaHoy"
           type="button"
-          class="w-full flex items-center gap-3 px-3 py-2.5 text-left active:bg-slate-50 dark:active:bg-slate-800"
-          @click="elegirCliente(c)"
-        >
-          <span class="font-mono-data font-bold text-sm text-brand-600 dark:text-brand-400 w-14 shrink-0">{{ c.codigo_cliente }}</span>
-          <span class="min-w-0 flex-1">
-            <span class="block text-sm font-medium text-slate-800 dark:text-slate-100 truncate">{{ c.nombre }}</span>
-            <span class="block text-[11px] text-slate-400 truncate">{{ c.zona_nombre || 'Sin zona' }}<template v-if="c.direccion"> · {{ c.direccion }}</template></span>
-            <span v-if="sinTerminar[c.id]" class="block text-[11px] font-semibold text-amber-700 dark:text-amber-300">Pedido sin confirmar · {{ fc(sinTerminar[c.id].total) }}</span>
-          </span>
-          <i class="fa-solid fa-chevron-right text-slate-300 text-xs"></i>
-        </button>
-        <p v-if="!clientesFiltrados.length" class="px-3 py-8 text-center text-xs text-slate-400">{{ cargandoClientes ? 'Cargando clientes…' : 'Sin resultados.' }}</p>
+          class="shrink-0 h-11 px-3 rounded-xl text-xs font-bold border transition"
+          :class="soloHoy ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'"
+          :aria-pressed="soloHoy"
+          @click="soloHoy = !soloHoy"
+        >Visita de hoy ({{ visitaHoy }})</button>
       </div>
+      <ClientesPorVisita
+        class="max-h-[75vh]"
+        :visitados="clientesPorVisita.visitados.length"
+        :pendientes="clientesPorVisita.pendientes.length"
+        :buscando="!!busquedaCliente.trim()"
+        :cargando="cargandoClientes"
+      >
+        <template #default="{ grupo }">
+          <button
+            v-for="c in clientesPorVisita[grupo]"
+            :key="c.id"
+            type="button"
+            class="w-full flex items-center gap-3 px-3 py-2.5 text-left border-b border-slate-100 dark:border-slate-800 last:border-b-0 active:bg-slate-50 dark:active:bg-slate-800"
+            @click="elegirCliente(c)"
+          >
+            <span class="font-mono-data font-bold text-sm text-brand-600 dark:text-brand-400 w-14 shrink-0">{{ c.codigo_cliente }}</span>
+            <span class="min-w-0 flex-1">
+              <span class="block text-sm font-medium text-slate-800 dark:text-slate-100 truncate">{{ c.nombre }}</span>
+              <span class="block text-[11px] text-slate-400 truncate">{{ c.zona_nombre || 'Sin zona' }}<template v-if="c.direccion"> · {{ c.direccion }}</template></span>
+              <span v-if="grupo === 'visitados'" class="block text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">{{ textoVisita(c) }}</span>
+              <span v-if="sinTerminar[c.id]" class="block text-[11px] font-semibold text-amber-700 dark:text-amber-300">Pedido sin confirmar · {{ fc(sinTerminar[c.id].total) }}</span>
+            </span>
+            <i class="fa-solid fa-chevron-right text-slate-300 text-xs"></i>
+          </button>
+          <p v-if="!clientesPorVisita[grupo].length" class="px-3 py-8 text-center text-xs text-slate-400">{{ textoSinClientes(grupo) }}</p>
+        </template>
+      </ClientesPorVisita>
     </div>
 
     <template v-else>
@@ -420,6 +443,8 @@ import { confirmar } from '@/composables/useConfirmar'
 import ProductoFila from '@/components/pedido/ProductoFila.vue'
 import CarritoPedido from '@/components/pedido/CarritoPedido.vue'
 import BuscadorPedido from '@/components/pedido/BuscadorPedido.vue'
+import ClientesPorVisita from '@/components/ui/ClientesPorVisita.vue'
+import { marcarVisita, masRecientePrimero, textoVisita, visitadoEstaSemana } from '@/utils/visitasSemana'
 import { coincideProducto, priorizarCodigoInterno } from '@/utils/busquedaProductos'
 
 const route = useRoute()
@@ -463,6 +488,7 @@ const waMensajeError = ref('')
 const motivoNoCompra = ref('sin_plata')
 const motivoTexto = ref('')
 const soloHoy = ref(false)
+const filtroZona = ref('')
 const cargandoClientes = ref(false)
 const cargandoCatalogo = ref(false)
 const sinTerminar = ref({})
@@ -504,7 +530,10 @@ const HOY = (new Date().getDay() + 6) % 7
 const visitaHoy = computed(() => clientes.value.filter(c => c.dia_visita === HOY).length)
 const clientesFiltrados = computed(() => {
   const q = busquedaCliente.value.trim().toLowerCase()
-  const base = soloHoy.value ? clientes.value.filter(c => c.dia_visita === HOY) : clientes.value
+  const base = clientes.value.filter(c =>
+    (!soloHoy.value || c.dia_visita === HOY) &&
+    (!filtroZona.value || (filtroZona.value === 'sin_zona' ? c.zona_id == null : c.zona_id === filtroZona.value))
+  )
   if (!q) return base
   return base.filter(c =>
     String(c.codigo_cliente || '').toLowerCase().includes(q) ||
@@ -514,6 +543,23 @@ const clientesFiltrados = computed(() => {
     String(c.numero_documento || '').toLowerCase().includes(q)
   )
 })
+
+const zonasClientes = computed(() => {
+  const mapa = new Map()
+  for (const c of clientes.value) if (c.zona_id != null) mapa.set(c.zona_id, c.zona_nombre || 'Zona')
+  return [...mapa].map(([id, nombre]) => ({ id, nombre })).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
+})
+const haySinZona = computed(() => clientes.value.some(c => c.zona_id == null))
+const clientesPorVisita = computed(() => {
+  const visitados = [], pendientes = []
+  for (const c of clientesFiltrados.value) (visitadoEstaSemana(c) ? visitados : pendientes).push(c)
+  return { visitados: visitados.sort(masRecientePrimero), pendientes }
+})
+function textoSinClientes(grupo) {
+  if (cargandoClientes.value) return 'Cargando clientes…'
+  if (busquedaCliente.value.trim() || filtroZona.value || soloHoy.value) return 'No hay clientes que coincidan.'
+  return grupo === 'visitados' ? 'Todavía no visitaste clientes esta semana.' : 'No quedan clientes sin visitar esta semana.'
+}
 
 const ofertaIds = computed(() => new Set(ofertas.value.map(o => o.producto_id)))
 const productosGrid = computed(() => {
@@ -1297,6 +1343,7 @@ async function doConfirmarLocal() {
       const resp = _obj(await api.post('/api/pedidos/offline', payload))
       const ped = resp?.pedido
       if (!ped?.id) throw new Error('El servidor no devolvió el pedido')
+      marcarVisita(payload.cliente_id, payload.fecha_visita)
       pedido.value = ped
       borrarBorradorLocal()
       modoLocal.value = false
@@ -1315,6 +1362,7 @@ async function doConfirmarLocal() {
       offline.marcarSinRed()
     }
   }
+  marcarVisita(payload.cliente_id, payload.fecha_visita)
   offline.encolarPedido({
     idempotency_key: key,
     numero_local: numero,
@@ -1368,6 +1416,7 @@ async function doConfirmar() {
     const coords = await _ubicacion()
     const resp = _obj(await api.post(`/api/pedidos/${pedido.value.id}/confirmar`, coords))
     pedido.value = resp?.pedido || pedido.value
+    marcarVisita(cliente.value?.id)
     showWarnings.value = false
     showCarrito.value = false
     pedidoOffline.value = false
@@ -1413,6 +1462,7 @@ async function registrarNoCompro() {
         toast.success(mensajeOffline)
       }
     }
+    marcarVisita(payload.cliente_id, payload.fecha)
     showNoCompro.value = false
     motivoNoCompra.value = 'sin_plata'
     motivoTexto.value = ''
