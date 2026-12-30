@@ -1,8 +1,9 @@
 <script setup>
 import { computed } from 'vue'
 import CampoCantidad from './CampoCantidad.vue'
+import ProductoImagen from '@/components/ui/ProductoImagen.vue'
 
-// Un renglón de la vista de lista de Nuevo Pedido, adaptado del POS 2 del
+// Un renglón de la vista de lista de Nuevo Pedido y Autoventa, adaptado del POS 2 del
 // minorista. Allá hay un solo precio; acá cada forma de venta tiene su tramo:
 // tocarlo suma, y en lugar del botón queda la cantidad pedida.
 const props = defineProps({
@@ -12,6 +13,9 @@ const props = defineProps({
   vendeUnidad: { type: Boolean, default: true },
   vendeBulto: { type: Boolean, default: false },
   promo: { type: String, default: '' },
+  nota: { type: String, default: '' },
+  conImagen: { type: Boolean, default: false },
+  conDetalle: { type: Boolean, default: true },
 })
 const emit = defineEmits(['agregar', 'restar', 'cantidad', 'detalle'])
 
@@ -60,14 +64,22 @@ function etiqueta(t) {
 
 <template>
   <article class="fila" :class="{ 'en-pedido': enPedido }">
-    <button type="button" class="info" :aria-label="`Ver detalle de ${producto.nombre}`" @click="emit('detalle', producto)">
-      <span class="block text-[13px] leading-[1.3] font-semibold text-slate-800 dark:text-slate-100 break-words">{{ producto.nombre }}</span>
-      <span class="mt-0.5 flex flex-wrap gap-x-2 text-[11px] leading-4">
-        <span v-if="producto.marca || producto.categoria_nombre || producto.rubro" class="text-slate-500 dark:text-slate-400">{{ producto.marca || producto.categoria_nombre || producto.rubro }}</span>
-        <span :class="stock.clase">{{ stock.texto }}</span>
-        <span v-if="promo" class="font-semibold text-amber-700 dark:text-amber-300"><i class="fa-solid fa-tag text-[9px]"></i> {{ promo }}</span>
-      </span>
-    </button>
+    <div class="cabecera">
+      <ProductoImagen v-if="conImagen" :producto="producto" class="imagen" />
+      <component
+        :is="conDetalle ? 'button' : 'div'"
+        v-bind="conDetalle ? { type: 'button', 'aria-label': `Ver detalle de ${producto.nombre}`, onClick: () => emit('detalle', producto) } : {}"
+        class="info"
+      >
+        <span class="block text-[13px] leading-[1.3] font-semibold text-slate-800 dark:text-slate-100 break-words">{{ producto.nombre }}</span>
+        <span class="mt-0.5 flex flex-wrap gap-x-2 text-[11px] leading-4">
+          <span v-if="producto.marca || producto.categoria_nombre || producto.rubro" class="text-slate-500 dark:text-slate-400">{{ producto.marca || producto.categoria_nombre || producto.rubro }}</span>
+          <span :class="stock.clase">{{ stock.texto }}</span>
+          <span v-if="promo" class="font-semibold text-amber-700 dark:text-amber-300"><i class="fa-solid fa-tag text-[9px]"></i> {{ promo }}</span>
+          <span v-if="nota" class="font-semibold text-brand-700 dark:text-brand-300">{{ nota }}</span>
+        </span>
+      </component>
+    </div>
 
     <div class="tramos" :class="{ unico: tramos.length === 1 }">
       <div v-for="t in tramos" :key="t.unidad" class="tramo" :class="[t.unidad, { activo: t.cantidad > 0 }]" :data-tramo="t.unidad">
@@ -106,7 +118,9 @@ function etiqueta(t) {
   @apply border-brand-400 dark:border-brand-500/70;
   box-shadow: 0 12px 26px -18px rgba(5, 150, 105, 0.7);
 }
-.info { @apply block w-full px-1.5 py-1 text-left rounded-lg sm:flex-1 sm:min-w-0 sm:self-center; }
+.cabecera { @apply flex items-center gap-1.5 sm:flex-1 sm:min-w-0; }
+.imagen { @apply shrink-0 w-14 h-14 rounded-xl text-2xl; }
+.info { @apply block flex-1 min-w-0 px-1.5 py-1 text-left rounded-lg; }
 .tramos { @apply mt-1.5 grid grid-cols-2 gap-1.5 sm:mt-0 sm:w-[21rem] sm:shrink-0; }
 .tramos.unico { @apply grid-cols-1; }
 

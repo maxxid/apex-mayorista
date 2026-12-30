@@ -42,19 +42,25 @@ def test_vista_autoventa_tiene_boton_lista_grilla_al_lado_de_filtrar():
     assert "fa-list" in t and "fa-table-cells" in t
     assert "vistaProductos === 'grilla' ? 'Lista' : 'Grilla'" in t
 
-    assert ':vista="vistaProductos"' in t
-    assert "vistaProductos === 'lista'\n              ? 'space-y-2'" in t
+    assert "vistaProductos === 'lista'" in t
     assert "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4" in t
 
 
-def test_product_card_tiene_modo_lista_compacto():
-    t = _texto(COMPONENTES / "ProductCard.vue")
-    assert "vista: { type: String, default: 'grilla' }" in t
-    assert "vista === 'lista' ? 'flex-row items-center' : 'flex-col'" in t
-    assert "vista === 'lista' ? 'w-16 h-16 sm:w-20 sm:h-20 m-2 mr-0 rounded-xl' : 'h-28 sm:h-32'" in t
-    assert "vista === 'lista' ? 'flex items-center gap-2 py-2 pr-2' : 'p-2 flex flex-col gap-1'" in t
-    assert "vista === 'lista' ? 'w-24' : ''" in t
-    assert "vista === 'lista' ? 'px-3 text-[11px] whitespace-nowrap' : 'w-full text-xs'" in t
+def test_lista_usa_la_fila_de_nuevo_pedido_con_imagen():
+    t = _texto(VISTA)
+    assert 'v-bind="datosFila(p)"' in t and "conImagen: true" in t
+    fila = _texto(RAIZ / "frontend/src/components/pedido/ProductoFila.vue")
+    assert '<ProductoImagen v-if="conImagen"' in fila
+    # Nuevo Pedido sigue sin imagen.
+    assert "conImagen" not in _texto(RAIZ / "frontend/src/views/PedidoNuevoView.vue")
+
+
+def test_habituales_llevan_imagen_y_ofertas_al_carrito():
+    t = _texto(VISTA)
+    bloque = t[t.index("store.habituales.map(h =>"):t.index("if (store.filtros.soloStock)")]
+    assert "imagen_url: h.imagen_url" in bloque
+    assert "ofertas: h.ofertas" in bloque
+    assert '"imagen_url": producto.imagen_url' in _texto(RAIZ / "app/routers/clientes.py")
 
 
 def test_backend_expone_preferencias_del_usuario_autenticado():

@@ -15,6 +15,7 @@ import ClientPickerSheet from '@/components/autoventa/ClientPickerSheet.vue'
 import ClientInfoSheet from '@/components/autoventa/ClientInfoSheet.vue'
 import ProductosPorCategoria from '@/components/ui/ProductosPorCategoria.vue'
 import ProductCard from '@/components/autoventa/ProductCard.vue'
+import ProductoFila from '@/components/pedido/ProductoFila.vue'
 import CartSheet from '@/components/autoventa/CartSheet.vue'
 import PrinterSheet from '@/components/autoventa/PrinterSheet.vue'
 import TicketPreview from '@/components/autoventa/TicketPreview.vue'
@@ -165,6 +166,8 @@ const lista = computed(() => {
     nombre: h.producto_nombre,
     codigo_interno: h.codigo_interno,
     marca: h.marca,
+    imagen_url: h.imagen_url,
+    ofertas: h.ofertas || [],
     categoria_nombre: h.rubro,
     unidades_por_bulto: h.unidades_por_bulto,
     precio_unidad: h.precio_unidad,
@@ -364,6 +367,47 @@ function onSet(prod, { unidad, cantidad }) {
     return
   }
   store.setCantidad(prod, unidad, cantidad)
+}
+
+// ── Vista de lista: misma fila que Nuevo Pedido, con la imagen ───────────
+const factorDe = (p) => Math.max(1, Number(p.unidades_por_bulto) || 1)
+const vendeUnidad = (p) => p.venta_unidad !== false
+const vendeBulto = (p) => p.venta_bulto !== false && (factorDe(p) > 1 || !vendeUnidad(p))
+// Los bultos que se combinan se guardan como unidades sueltas (ver setCantidad).
+const seCombina = (p) => Boolean(p.grupo_bulto_id) && vendeBulto(p)
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100
+
+function cantidadesFila(p) {
+  const unidades = store.cantidadDe(p.id, 'unidad')
+  const bultos = store.cantidadDe(p.id, 'bulto')
+  if (!seCombina(p)) return { unidades, bultos }
+  if (!vendeUnidad(p)) return { unidades: 0, bultos: r2(unidades / factorDe(p)) }
+  const completos = Math.floor(unidades / factorDe(p))
+  return { unidades: r2(unidades - completos * factorDe(p)), bultos: completos }
+}
+
+function datosFila(p) {
+  return {
+    producto: p,
+    ...cantidadesFila(p),
+    vendeUnidad: vendeUnidad(p),
+    vendeBulto: vendeBulto(p),
+    promo: (p.ofertas || []).map(o => o.texto).join(' · '),
+    nota: p.grupo_bulto_id && p.venta_bulto !== false ? `Mixto ${p.grupo_bulto_nombre || ''} · ${p.grupo_bulto_unidades || factorDe(p)} u.` : '',
+    conImagen: true,
+    conDetalle: false,
+  }
+}
+
+function fijarEnFila(p, unidad, cantidad) {
+  if (!seCombina(p)) return onSet(p, { unidad, cantidad })
+  const actual = { ...cantidadesFila(p), [unidad === 'bulto' ? 'bultos' : 'unidades']: cantidad }
+  onSet(p, { unidad: 'bulto', cantidad: actual.bultos + actual.unidades / factorDe(p) })
+}
+
+function sumarEnFila(p, unidad, delta) {
+  const { unidades, bultos } = cantidadesFila(p)
+  fijarEnFila(p, unidad, Math.max(0, r2((unidad === 'bulto' ? bultos : unidades) + delta)))
 }
 
 function limpiarBusqueda() {
@@ -979,7 +1023,7 @@ useOverlayHistory(() => [
           <div
             v-if="cargandoLista"
             :class="vistaProductos === 'lista'
-              ? 'space-y-2'
+              ? 'space-y-1.5'
               : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 md:gap-3'"
           >
             <div
@@ -990,7 +1034,7 @@ useOverlayHistory(() => [
             >
               <div
                 class="bg-slate-200/70 dark:bg-slate-800 animate-pulse"
-                :class="vistaProductos === 'lista' ? 'w-16 h-16 rounded-xl shrink-0' : 'aspect-square'"
+                :class="vistaProductos === 'lista' ? 'w-14 h-14 rounded-xl shrink-0' : 'aspect-square'"
               ></div>
               <div :class="vistaProductos === 'lista' ? 'flex-1 space-y-1.5' : 'p-2 space-y-1.5'">
                 <div class="h-3 rounded bg-slate-200/70 dark:bg-slate-800 animate-pulse"></div>
@@ -1000,19 +1044,23 @@ useOverlayHistory(() => [
           </div>
 
           <template v-else>
-            <div
-              v-if="lista.length"
-              :class="vistaProductos === 'lista'
-                ? 'space-y-2'
-                : 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 md:gap-3'"
-            >
+            <div v-if="lista.length && vistaProductos === 'lista'" class="space-y-1.5">
+              <ProductoFila
+                v-for="p in lista"
+                :key="p.id"
+                v-bind="datosFila(p)"
+                @agregar="(prod, unidad) => sumarEnFila(prod, unidad, 1)"
+                @restar="(prod, unidad) => sumarEnFila(prod, unidad, -1)"
+                @cantidad="fijarEnFila"
+              />
+            </div>
+            <div v-else-if="lista.length" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 md:gap-3">
               <ProductCard
                 v-for="p in lista"
                 :key="p.id"
                 :producto="p"
                 :cantidad-unidad="store.cantidadDe(p.id, 'unidad')"
                 :cantidad-bulto="store.cantidadDe(p.id, 'bulto')"
-                :vista="vistaProductos"
                 @set="onSet(p, $event)"
               />
             </div>

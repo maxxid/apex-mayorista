@@ -1,37 +1,16 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { formatCurrency as fc } from '@/composables/useUtils'
+import ProductoImagen from '@/components/ui/ProductoImagen.vue'
 import QuantityStepper from '@/components/autoventa/QuantityStepper.vue'
 
 const props = defineProps({
   producto: { type: Object, required: true },
   cantidadUnidad: { type: Number, default: 0 },
   cantidadBulto: { type: Number, default: 0 },
-  vista: { type: String, default: 'grilla' }, // grilla | lista
 })
 
 const emit = defineEmits(['set'])
-
-const TILE_COLORS = [
-  'bg-indigo-100 dark:bg-indigo-900/40 text-indigo-500 dark:text-indigo-300',
-  'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-500 dark:text-emerald-300',
-  'bg-amber-100 dark:bg-amber-900/40 text-amber-500 dark:text-amber-300',
-  'bg-sky-100 dark:bg-sky-900/40 text-sky-500 dark:text-sky-300',
-  'bg-rose-100 dark:bg-rose-900/40 text-rose-500 dark:text-rose-300',
-  'bg-violet-100 dark:bg-violet-900/40 text-violet-500 dark:text-violet-300',
-  'bg-teal-100 dark:bg-teal-900/40 text-teal-500 dark:text-teal-300',
-  'bg-orange-100 dark:bg-orange-900/40 text-orange-500 dark:text-orange-300',
-]
-
-const EMOJIS = [
-  ['gase', '🥤'], ['beb', '🥤'], ['agua', '💧'], ['cerve', '🍺'],
-  ['lact', '🥛'], ['ques', '🧀'], ['pan', '🥐'], ['galle', '🍪'],
-  ['dulc', '🍫'], ['golos', '🍬'], ['alfaj', '🍫'], ['snack', '🍿'],
-  ['fide', '🍝'], ['arroz', '🍚'], ['aceit', '🫒'], ['conserv', '🥫'],
-  ['congel', '🧊'], ['lamimp', '🧽'], ['limpi', '🧽'], ['deterg', '🧴'],
-  ['perfu', '🧴'], ['jabon', '🧼'], ['carn', '🥩'], ['verd', '🥬'],
-  ['fruta', '🍎'], ['anim', '🐾'], ['tabac', '🚬'], ['papel', '🧻'],
-]
 
 const vendeUnidad = computed(() => props.producto.venta_unidad !== false)
 const vendeBulto = computed(() => props.producto.venta_bulto !== false)
@@ -44,29 +23,15 @@ const muestraGrupo = computed(() => vendeBulto.value && esGrupo.value)
 
 const unidadInicial = () => (!vendeUnidad.value && hayBulto.value ? 'bulto' : 'unidad')
 const unidadSel = ref(unidadInicial())
-const imgError = ref(false)
 watch(
   () => [props.producto.id, props.producto.venta_unidad, props.producto.venta_bulto, factor.value],
-  () => { unidadSel.value = unidadInicial(); imgError.value = false },
+  () => { unidadSel.value = unidadInicial() },
   { immediate: true }
 )
 
 const cantidadSel = computed(() =>
   unidadSel.value === 'bulto' ? props.cantidadBulto : props.cantidadUnidad
 )
-
-const tileColor = computed(() => {
-  const clave = props.producto.categoria_nombre || props.producto.marca || props.producto.nombre || ''
-  let hash = 0
-  for (const ch of String(clave)) hash = (hash * 31 + ch.codePointAt(0)) % 997
-  return TILE_COLORS[hash % TILE_COLORS.length]
-})
-
-const emoji = computed(() => {
-  const n = `${props.producto.categoria_nombre || ''} ${props.producto.nombre || ''}`.toLowerCase()
-  for (const [k, e] of EMOJIS) if (n.includes(k)) return e
-  return '📦'
-})
 
 const controla = computed(() => props.producto.controla_stock !== false)
 const disponible = computed(() => Number(props.producto.disponible))
@@ -96,47 +61,26 @@ function set(unidad, cantidad) {
 
 <template>
   <div
-    class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex shadow-sm transition-all hover:border-brand-300 dark:hover:border-brand-700 hover:shadow-md active:scale-[0.99]"
-    :class="vista === 'lista' ? 'flex-row items-center' : 'flex-col'"
+    class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex shadow-sm transition-all hover:border-brand-300 dark:hover:border-brand-700 hover:shadow-md active:scale-[0.99] flex-col"
   >
     <!-- Visual -->
-    <div
-      class="relative overflow-hidden shrink-0"
-      :class="[tileColor, vista === 'lista' ? 'w-16 h-16 sm:w-20 sm:h-20 m-2 mr-0 rounded-xl' : 'h-28 sm:h-32']"
-    >
-      <img
-        v-if="producto.imagen_url && !imgError"
-        :src="producto.imagen_url"
-        :alt="producto.nombre"
-        loading="lazy"
-        class="absolute inset-0 w-full h-full object-cover"
-        @error="imgError = true"
-      />
-      <span
-        v-else
-        class="absolute inset-0 flex items-center justify-center leading-none select-none"
-        :class="vista === 'lista' ? 'text-2xl' : 'text-3xl'"
-      >{{ emoji }}</span>
+    <ProductoImagen :producto="producto" class="shrink-0 h-28 sm:h-32 text-3xl">
       <span
         v-if="!tieneStock"
-        class="absolute font-bold rounded bg-red-500 text-white"
-        :class="vista === 'lista' ? 'top-1 left-1 text-[7px] px-1 py-0.5' : 'top-1.5 left-1.5 text-[9px] px-1.5 py-0.5'"
+        class="absolute font-bold rounded bg-red-500 text-white top-1.5 left-1.5 text-[9px] px-1.5 py-0.5"
       >SIN STOCK</span>
       <span
         v-if="totalEnCarrito > 0"
-        class="absolute px-1 flex items-center justify-center rounded-full bg-brand-600 text-white font-bold font-mono-data shadow"
-        :class="vista === 'lista' ? 'top-1 right-1 min-w-[1.2rem] h-4 text-[9px]' : 'top-1.5 right-1.5 min-w-[1.4rem] h-5 text-[10px]'"
+        class="absolute px-1 flex items-center justify-center rounded-full bg-brand-600 text-white font-bold font-mono-data shadow top-1.5 right-1.5 min-w-[1.4rem] h-5 text-[10px]"
       >{{ totalEnCarrito }}</span>
       <span
         v-if="muestraGrupo"
-        class="absolute font-bold rounded bg-white/80 dark:bg-slate-900/80 text-brand-700 dark:text-brand-300 backdrop-blur"
-        :class="vista === 'lista' ? 'bottom-1 left-1 text-[7px] px-1 py-0.5' : 'bottom-1.5 left-1.5 text-[8px] px-1.5 py-0.5'"
+        class="absolute font-bold rounded bg-white/80 dark:bg-slate-900/80 text-brand-700 dark:text-brand-300 backdrop-blur bottom-1.5 left-1.5 text-[8px] px-1.5 py-0.5"
       >MIXTO</span>
-    </div>
+    </ProductoImagen>
 
     <div
-      class="flex-1 min-w-0"
-      :class="vista === 'lista' ? 'flex items-center gap-2 py-2 pr-2' : 'p-2 flex flex-col gap-1'"
+      class="flex-1 min-w-0 p-2 flex flex-col gap-1"
     >
       <div class="min-w-0 flex-1 space-y-1">
         <div class="min-w-0">
@@ -173,13 +117,12 @@ function set(unidad, cantidad) {
       </div>
 
       <div
-        :class="vista === 'lista' ? 'shrink-0 flex flex-col items-end gap-1.5' : 'mt-auto pt-1 space-y-1.5'"
+        class="mt-auto pt-1 space-y-1.5"
       >
         <!-- Selector de unidad: solo si se puede vender de las dos formas -->
         <div
           v-if="hayBulto && vendeUnidad"
           class="flex rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 text-[10px] font-bold"
-          :class="vista === 'lista' ? 'w-24' : ''"
         >
           <button
             type="button"
@@ -211,8 +154,7 @@ function set(unidad, cantidad) {
         <button
           v-else
           type="button"
-          class="h-8 rounded-xl bg-brand-600 text-white font-bold hover:bg-brand-700 active:bg-brand-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 flex items-center justify-center gap-1.5"
-          :class="vista === 'lista' ? 'px-3 text-[11px] whitespace-nowrap' : 'w-full text-xs'"
+          class="h-8 rounded-xl bg-brand-600 text-white font-bold hover:bg-brand-700 active:bg-brand-800 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40 flex items-center justify-center gap-1.5 w-full text-xs"
           @click="set(unidadSel, 1)"
         >
           <i class="fa-solid fa-plus text-[10px]"></i>
