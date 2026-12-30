@@ -53,8 +53,8 @@
             </ul>
           </div>
 
-          <div class="p-3 bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-100 dark:border-indigo-800 rounded-xl">
-            <h4 class="font-bold text-indigo-700 dark:text-indigo-300 text-sm mb-2"><i class="fa-solid fa-magnifying-glass mr-1"></i> Fuentes de Búsqueda</h4>
+          <div class="p-3 bg-brand-50 dark:bg-brand-900/20 border border-brand-100 dark:border-brand-800 rounded-xl">
+            <h4 class="font-bold text-brand-700 dark:text-brand-300 text-sm mb-2"><i class="fa-solid fa-magnifying-glass mr-1"></i> Fuentes de Búsqueda</h4>
             <div class="grid grid-cols-2 gap-1 text-[11px]">
               <div><strong>Carrefour</strong> — API VTEX</div>
               <div><strong>Vea</strong> — Scraping HTML</div>

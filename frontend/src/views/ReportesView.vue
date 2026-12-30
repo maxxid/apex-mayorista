@@ -29,8 +29,8 @@
       <BaseCard class="space-y-4">
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-2.5">
-            <div class="w-8 h-8 rounded-lg bg-indigo-100 flex items-center justify-center">
-              <i class="fa-solid fa-calendar-week text-indigo-600 text-sm"></i>
+            <div class="w-8 h-8 rounded-lg bg-brand-100 dark:bg-brand-900/30 flex items-center justify-center">
+              <i class="fa-solid fa-calendar-week text-brand-600 dark:text-brand-400 text-sm"></i>
             </div>
             <h2 class="font-semibold text-slate-900">Semanal</h2>
           </div>

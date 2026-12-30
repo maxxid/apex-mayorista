@@ -224,7 +224,7 @@ async function copyMachineId() {
       <section class="login-card relative grid overflow-hidden rounded-[28px] border border-white/10 bg-slate-900/70 shadow-[0_35px_90px_-25px_rgba(0,0,0,0.9)] backdrop-blur-2xl lg:grid-cols-[1.02fr_1fr]">
         <aside class="relative hidden flex-col justify-between overflow-hidden border-r border-white/10 bg-gradient-to-br from-brand-600/25 via-slate-950/40 to-slate-950/70 p-10 lg:flex">
           <div class="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-brand-500/25 blur-3xl"></div>
-          <div class="pointer-events-none absolute -left-24 bottom-0 h-64 w-64 rounded-full bg-fuchsia-500/15 blur-3xl"></div>
+          <div class="pointer-events-none absolute -left-24 bottom-0 h-64 w-64 rounded-full bg-teal-500/15 blur-3xl"></div>
 
           <div class="relative">
             <div class="flex items-center gap-3">
@@ -242,7 +242,7 @@ async function copyMachineId() {
 
             <p class="mt-14 font-display text-4xl font-bold leading-[1.08] text-white">
               Tu distribución,<br>
-              <span class="bg-gradient-to-r from-brand-300 via-indigo-200 to-fuchsia-300 bg-clip-text text-transparent">en orden.</span>
+              <span class="bg-gradient-to-r from-brand-300 via-emerald-200 to-teal-300 bg-clip-text text-transparent">en orden.</span>
             </p>
             <p class="mt-4 max-w-xs text-sm leading-relaxed text-slate-300">
               Preventa, Autoventa, reparto y caja en un solo lugar. Entrás y seguís despachando.
@@ -529,7 +529,7 @@ async function copyMachineId() {
   height: 430px;
   left: -130px;
   top: -150px;
-  background: radial-gradient(circle, #4f46e5 0%, rgba(79, 70, 229, 0) 68%);
+  background: radial-gradient(circle, #059669 0%, rgba(5, 150, 105, 0) 68%);
   animation: flotarA 16s ease-in-out infinite alternate;
 }
 .login-orb-b {
@@ -537,7 +537,7 @@ async function copyMachineId() {
   height: 540px;
   right: -190px;
   bottom: -230px;
-  background: radial-gradient(circle, #7c3aed 0%, rgba(124, 58, 237, 0) 68%);
+  background: radial-gradient(circle, #0d9488 0%, rgba(13, 148, 136, 0) 68%);
   animation: flotarB 21s ease-in-out infinite alternate;
 }
 .login-orb-c {
@@ -566,7 +566,7 @@ async function copyMachineId() {
   z-index: 1;
   border-radius: inherit;
   padding: 1px;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0) 32%, rgba(129, 140, 248, 0.28) 100%);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0) 32%, rgba(52, 211, 153, 0.28) 100%);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -597,8 +597,8 @@ async function copyMachineId() {
 
 .btn-ingresar {
   position: relative;
-  background: linear-gradient(135deg, #4f46e5 0%, #6366f1 48%, #7c3aed 100%);
-  box-shadow: 0 14px 32px -12px rgba(99, 102, 241, 0.75);
+  background: linear-gradient(135deg, #10b981 0%, #059669 48%, #047857 100%);
+  box-shadow: 0 14px 32px -12px rgba(16, 185, 129, 0.75);
 }
 .btn-ingresar::after {
   content: '';
@@ -613,7 +613,7 @@ async function copyMachineId() {
   transform: translateX(130%);
 }
 .btn-ingresar:hover {
-  box-shadow: 0 18px 40px -12px rgba(99, 102, 241, 0.9);
+  box-shadow: 0 18px 40px -12px rgba(16, 185, 129, 0.9);
 }
 
 .animate-shake {

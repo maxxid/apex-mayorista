@@ -122,6 +122,6 @@ def test_marca_sidebar_header_e_index():
     assert "fixed left-3 right-3 top-[4.5rem] sm:absolute" in campana
 
     index = _texto(RAIZ / "frontend" / "index.html")
-    assert 'name="theme-color" content="#6366f1"' in index
+    assert 'name="theme-color" content="#059669"' in index
     # Se mantiene el registro sin caché HTTP del service worker.
     assert "updateViaCache: 'none'" in index
