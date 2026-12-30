@@ -1334,11 +1334,11 @@ function formatFecha(fechaStr) {
 
 <template>
   <div class="space-y-6">
-    <div class="flex items-center justify-between">
+    <div class="encabezado-vista">
       <div>
         <p class="text-sm text-slate-500 dark:text-slate-400">Catálogo de productos</p>
       </div>
-      <div class="flex items-center gap-3">
+      <div class="encabezado-acciones">
         <BaseButton variant="secondary" size="sm" :loading="syncing" @click="syncProducts">
           <i :class="syncing ? 'fa-solid fa-circle-notch fa-spin' : 'fa-solid fa-arrows-rotate'"></i>
           {{ syncing ? 'Sincronizando...' : 'Sincronizar' }}

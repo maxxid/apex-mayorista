@@ -78,7 +78,7 @@ onMounted(fetchFacturas)
 
 <template>
   <div class="space-y-6">
-    <div class="flex items-center justify-between">
+    <div class="encabezado-vista">
       <div>
         <p class="text-sm text-slate-500 dark:text-slate-400">Emisión y gestión de facturas electrónicas</p>
       </div>

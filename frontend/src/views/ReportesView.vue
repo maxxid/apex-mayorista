@@ -1,11 +1,11 @@
 <template>
   <div class="space-y-6">
-    <div class="flex items-center justify-between">
+    <div class="encabezado-vista">
       <div>
         <p class="text-sm text-slate-500 dark:text-slate-400">Reportes y análisis del negocio</p>
         <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">Análisis de ventas y rendimiento por período</p>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="encabezado-acciones">
         <BaseButton
           variant="secondary"
           size="md"

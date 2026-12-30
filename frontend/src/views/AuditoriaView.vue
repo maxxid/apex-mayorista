@@ -1,6 +1,6 @@
 <template>
   <div class="space-y-6">
-    <div class="flex items-center justify-between">
+    <div class="encabezado-vista">
       <div class="flex items-center gap-3">
         <div>
           <p class="text-sm text-slate-500 dark:text-slate-400">Registro de actividad y cambios en el sistema</p>
@@ -14,7 +14,7 @@
           {{ suspiciousToday }} sospechoso{{ suspiciousToday !== 1 ? 's' : '' }} hoy
         </BaseBadge>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="encabezado-acciones">
         <BaseButton
           :variant="autoRefresh ? 'success' : 'secondary'"
           size="sm"

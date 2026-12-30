@@ -1,10 +1,10 @@
 <template>
   <div class="space-y-6">
-    <div class="flex items-center justify-between">
+    <div class="encabezado-vista">
       <div>
         <p class="text-sm text-slate-500 dark:text-slate-400">Órdenes de compra y stock</p>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="encabezado-acciones">
         <BaseButton variant="secondary" size="sm" :disabled="syncing" @click="syncData">
           <i :class="syncing ? 'fa-solid fa-circle-notch animate-spin' : 'fa-solid fa-arrows-rotate'"></i>
           {{ syncing ? 'Sincronizando...' : 'Sincronizar' }}

@@ -1,10 +1,10 @@
 <template>
   <div class="space-y-6">
-    <div class="flex items-center justify-between gap-3 flex-wrap">
+    <div class="encabezado-vista">
       <div>
         <p class="text-sm text-slate-500 dark:text-slate-400">Gestión de usuarios del sistema</p>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="encabezado-acciones">
         <BaseButton variant="secondary" size="md" @click="abrirMatriz">
           <i class="fa-solid fa-shield-halved text-sm"></i>
           Qué puede hacer cada rol

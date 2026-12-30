@@ -379,11 +379,11 @@ async function executeConfirm() {
 
 <template>
   <div class="space-y-6">
-    <div class="flex items-center justify-between">
+    <div class="encabezado-vista">
       <div>
         <p class="text-sm text-slate-500 dark:text-slate-400">Historial de ventas</p>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="encabezado-acciones">
         <BaseButton variant="secondary" size="sm" :loading="syncing" @click="syncData">
           <i :class="syncing ? 'fa-solid fa-circle-notch fa-spin' : 'fa-solid fa-arrows-rotate'"></i>
           {{ syncing ? 'Sincronizando...' : 'Sincronizar' }}
@@ -444,18 +444,18 @@ async function executeConfirm() {
         >
       </div>
 
-      <div class="flex items-center gap-2 ml-auto">
+      <div class="flex w-full items-center gap-2 sm:ml-auto sm:w-auto">
         <span class="text-[10px] text-slate-400">Desde</span>
         <input
           v-model="filtroFecha"
           type="date"
-          class="px-2 py-1.5 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 focus:border-brand-500"
+          class="min-w-0 flex-1 sm:flex-none px-2 py-1.5 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 focus:border-brand-500"
         >
         <span class="text-[10px] text-slate-400">Hasta</span>
         <input
           v-model="filtroFechaHasta"
           type="date"
-          class="px-2 py-1.5 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 focus:border-brand-500"
+          class="min-w-0 flex-1 sm:flex-none px-2 py-1.5 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900 focus:border-brand-500"
         >
       </div>
     </div>

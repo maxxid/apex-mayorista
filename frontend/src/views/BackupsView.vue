@@ -1,10 +1,10 @@
 <template>
   <div class="space-y-6">
-    <div class="flex items-center justify-between">
+    <div class="encabezado-vista">
       <div>
         <p class="text-sm text-slate-500 dark:text-slate-400">Respaldos y restauración de datos</p>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="encabezado-acciones">
         <BaseButton variant="secondary" @click="openR2Config">
           <i class="fa-solid fa-cloud text-slate-500"></i>
           Configurar R2

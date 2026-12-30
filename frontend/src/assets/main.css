@@ -155,6 +155,22 @@
     @apply bg-clip-text text-transparent bg-gradient-to-r from-brand-600 to-brand-400;
   }
 
+  /* Encabezado de cada pantalla: descripción + botones. En el celular los botones
+     van abajo, a lo ancho, y pasan de fila si no entran (antes se cortaban). */
+  .encabezado-vista {
+    @apply flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between;
+  }
+
+  .encabezado-acciones {
+    @apply flex flex-wrap items-center gap-2;
+  }
+
+  @media (max-width: 639px) {
+    .encabezado-vista .btn-base {
+      @apply min-h-[40px] grow whitespace-nowrap;
+    }
+  }
+
   .btn-base {
     @apply inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-medium;
     @apply transition-all duration-200 ease-out-expo;
