@@ -72,3 +72,11 @@ def test_entrega_en_el_dia_por_defecto():
     assert "const fechaEntrega = ref(hoyLocal())" in VISTA
     assert "return dia > hoy ? dia : hoy" in VISTA
     assert "fecha_entrega: fechaEntrega.value })))" in VISTA
+
+
+def test_en_celular_sin_barra_y_con_menu():
+    app = (RAIZ / "frontend/src/App.vue").read_text(encoding="utf-8")
+    rutas = (RAIZ / "frontend/src/router/index.js").read_text(encoding="utf-8")
+    assert "PedidoNuevoView.vue'), meta: { sinBarraMovil: true" in rutas
+    assert "provide('abrirMenu'" in app and 'v-if="!ocultarBarra"' in app
+    assert 'aria-label="Abrir menú"' in VISTA and "inject('abrirMenu'" in VISTA

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, onMounted, onUnmounted, computed } from 'vue'
+import { ref, watch, onMounted, onUnmounted, computed, provide } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toasts'
 import { useCajaStore } from '@/stores/caja'
@@ -91,6 +91,11 @@ const usarShell = computed(() => {
   if (!r.meta?.bare) return true
   return Boolean(r.meta.shellOnDesktop) && !esMovil.value
 })
+
+// Las pantallas que lo piden usan todo el alto del celular: sin barra superior,
+// con su propio botón para abrir el menú lateral.
+const ocultarBarra = computed(() => esMovil.value && Boolean(router.currentRoute.value.meta?.sinBarraMovil))
+provide('abrirMenu', () => { menuAbierto.value = true })
 
 watch([() => router.currentRoute.value.fullPath, usarShell], () => {
   transicionPagina.value = usarShell.value ? TRANSICION_COMPLETA : TRANSICION_OPACIDAD
@@ -362,6 +367,7 @@ onUnmounted(() => {
           />
           <main class="flex-1 flex flex-col min-w-0 overflow-hidden">
             <TheHeader
+              v-if="!ocultarBarra"
               :api-mode="apiMode"
               :network-active="networkActive"
               @toggle-api-mode="toggleApiMode"
