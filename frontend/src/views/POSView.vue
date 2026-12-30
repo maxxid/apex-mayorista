@@ -1349,6 +1349,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useToastStore } from '@/stores/toasts'
 import { useProductosStore } from '@/stores/productos'
 import { formatCurrency as fc, formatTimeShort, fechaLocalAR } from '@/composables/useUtils'
+import { confirmar } from '@/composables/useConfirmar'
 import { MEDIOS_CUENTA } from '@/composables/cajaCuentas'
 import api from '@/services/api'
 import { useCajaStore } from '@/stores/caja'
@@ -1615,31 +1616,45 @@ function confirmarRenombre() {
   editandoNombre.value = false
 }
 
-function eliminarCarrito(id) {
+async function eliminarCarrito(id) {
   const c = carritoStore.carritos.find(x => x.id === id)
   if (!c) return
   if (carritoStore.cantidadCarritos <= 1) {
     toast.warning('Siempre tiene que quedar al menos un carrito')
     return
   }
-  const detalle = c.items.length ? ` con ${c.items.length} producto(s) por ${fc(c.total)}` : ''
-  if (!confirm(`Eliminar el carrito "${c.nombre}"${detalle}?`)) return
+  if (!await confirmar({
+    titulo: `¿Eliminar el carrito "${c.nombre}"?`,
+    texto: c.items.length ? `Tiene ${c.items.length} producto(s) por ${fc(c.total)}.` : 'Está vacío.',
+    aceptar: 'Eliminar carrito',
+    peligro: true,
+  })) return
   carritoStore.eliminar(id)
   toast.info(`Carrito "${c.nombre}" eliminado`)
 }
 
-function cerrarCarrito(id) {
+async function cerrarCarrito(id) {
   const c = carritoStore.carritos.find(x => x.id === id)
   if (!c) return
   if (!c.items.length) { toast.warning('Ese carrito ya esta vacio'); return }
-  if (!confirm(`Cerrar "${c.nombre}" y vaciar sus ${c.items.length} producto(s)?`)) return
+  if (!await confirmar({
+    titulo: `¿Cerrar "${c.nombre}"?`,
+    texto: `Se vacían sus ${c.items.length} producto(s) por ${fc(c.total)}.`,
+    aceptar: 'Cerrar y vaciar',
+    peligro: true,
+  })) return
   carritoStore.cerrar(id)
   toast.info(`Carrito "${c.nombre}" cerrado`)
 }
 
-function cerrarCarritoActual() {
+async function cerrarCarritoActual() {
   if (!cart.items.length) { toast.warning('El carrito esta vacio'); return }
-  if (!confirm(`Vaciar el carrito "${carritoStore.activo.nombre}"?`)) return
+  if (!await confirmar({
+    titulo: `¿Vaciar el carrito "${carritoStore.activo.nombre}"?`,
+    texto: `Tiene ${cart.items.length} producto(s) por ${fc(cart.total)}.`,
+    aceptar: 'Vaciar carrito',
+    peligro: true,
+  })) return
   carritoStore.cerrar()
   toast.info(`Carrito "${carritoStore.activo.nombre}" vaciado`)
 }
@@ -2686,10 +2701,18 @@ function updateCartImporte(idx, value) {
   recalcCart()
 }
 
-function removeFromCart(idx) {
+async function removeFromCart(idx) {
   const item = cart.items[idx]
-  if (item && !confirm(`¿Eliminar "${item.nombre || item.producto_nombre || 'producto'}" (${fc(item.precio_venta * item.cantidad)}) del carrito?`)) return
-  cart.items.splice(idx, 1)
+  if (!item) return
+  if (!await confirmar({
+    titulo: `¿Quitar "${item.nombre || item.producto_nombre || 'producto'}"?`,
+    texto: `Son ${fc(item.precio_venta * item.cantidad)} del carrito.`,
+    aceptar: 'Quitar producto',
+    peligro: true,
+  })) return
+  const pos = cart.items.indexOf(item)
+  if (pos === -1) return
+  cart.items.splice(pos, 1)
   recalcCart()
 }
 

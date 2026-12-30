@@ -15,7 +15,8 @@ export const useToastStore = defineStore('toasts', () => {
       duration,
       progress: 100,
       paused: false,
-      persistent: options.persistent || false
+      persistent: options.persistent || false,
+      action: options.action || null
     }
     toasts.value.push(toast)
     if (!toast.persistent) {

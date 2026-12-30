@@ -34,7 +34,9 @@ export const useAuthStore = defineStore('auth', () => {
   const licenseKey = ref('')
   const licenseError = ref('')
   const licenseOk = ref('')
+  const activatingLicense = ref(false)
   const machineId = ref('')
+  let inicializacion = null
 
   function usarLicenciaCache(cache) {
     hasLicense.value = Boolean(cache.hasLicense)
@@ -81,6 +83,18 @@ export const useAuthStore = defineStore('auth', () => {
       await checkAutoLogin()
     }
     initializing.value = false
+  }
+
+  // Una sola inicialización (licencia + auto-login) compartida por el guard del
+  // router y App: el primer render no decide la ruta con la sesión todavía en false.
+  function ensureInitialized() {
+    if (!inicializacion) {
+      inicializacion = checkLicense().catch(() => {
+        licenseChecked.value = true
+        initializing.value = false
+      })
+    }
+    return inicializacion
   }
 
   async function checkAutoLogin() {
@@ -131,9 +145,14 @@ export const useAuthStore = defineStore('auth', () => {
   async function activateLicense() {
     licenseError.value = ''
     licenseOk.value = ''
-    if (!licenseKey.value) return
+    const clave = (licenseKey.value || '').trim()
+    if (!clave) {
+      licenseError.value = 'Ingresá la clave de licencia.'
+      return
+    }
+    activatingLicense.value = true
     try {
-      const resp = await api.post('/api/licencia/activar', { clave: licenseKey.value })
+      const resp = await api.post('/api/licencia/activar', { clave })
       if (resp) {
         licenseOk.value = resp.message || 'Licencia activada'
         hasLicense.value = true
@@ -142,6 +161,8 @@ export const useAuthStore = defineStore('auth', () => {
       }
     } catch (e) {
       licenseError.value = e.message || 'Clave inválida'
+    } finally {
+      activatingLicense.value = false
     }
   }
 
@@ -178,6 +199,8 @@ export const useAuthStore = defineStore('auth', () => {
     // Cerrar sesión es una decisión: no se puede volver a entrar a la fuerza
     // sin red, así que se borra también lo cacheado.
     try { localStorage.removeItem(CLAVE_SESION) } catch {}
+    loginForm.value.password = ''
+    loginError.value = ''
     authenticated.value = false
     currentUser.value = null
   }
@@ -193,8 +216,8 @@ export const useAuthStore = defineStore('auth', () => {
 
   return {
     authenticated, currentUser, loginForm, loginError, loggingIn, offline,
-    licenseChecked, hasLicense, licenseValid, licenseKey, licenseError, licenseOk, machineId,
-    checkLicense, checkAutoLogin, activateLicense, handleLogin, logout, revalidar,
+    licenseChecked, hasLicense, licenseValid, licenseKey, licenseError, licenseOk, activatingLicense, machineId,
+    checkLicense, ensureInitialized, checkAutoLogin, activateLicense, handleLogin, logout, revalidar,
     tienePermiso, isAdmin, isEncargado, isCajero, isRepositor
   }
 })

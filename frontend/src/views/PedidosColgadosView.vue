@@ -59,6 +59,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { confirmar } from '@/composables/useConfirmar'
 import api from '@/services/api'
 import { useToastStore } from '@/stores/toasts'
 import { formatCurrency as fc } from '@/composables/useUtils'
@@ -98,7 +99,12 @@ function alternarTodos() {
 
 async function anularSeleccionados() {
   if (!seleccionados.value.length) return
-  if (!confirm(`¿Anular ${seleccionados.value.length} pedido(s)? Se libera el stock comprometido.`)) return
+  if (!await confirmar({
+    titulo: seleccionados.value.length === 1 ? '¿Anular el pedido seleccionado?' : `¿Anular ${seleccionados.value.length} pedidos?`,
+    texto: 'Se libera el stock comprometido.',
+    aceptar: 'Anular pedidos',
+    peligro: true,
+  })) return
   anulando.value = true
   try {
     const resp = await api.post('/api/pedidos/colgados/anular', {

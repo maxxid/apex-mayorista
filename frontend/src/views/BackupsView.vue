@@ -192,6 +192,7 @@ import { ref, reactive, onMounted } from 'vue'
 import api, { getToken } from '@/services/api'
 import { useToastStore } from '@/stores/toasts'
 import { formatDateTime } from '@/composables/useUtils'
+import { confirmar } from '@/composables/useConfirmar'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseModal from '@/components/ui/BaseModal.vue'
@@ -383,7 +384,13 @@ async function downloadFromR2(backup) {
 }
 
 async function deleteBackup(backup) {
-  if (!confirm(`¿Eliminar "${backup.name}" (${backup.size}) del equipo local? Esta acción no se puede deshacer.`)) return
+  if (!await confirmar({
+    titulo: '¿Eliminar este backup del equipo local?',
+    detalle: [{ etiqueta: backup.name, valor: backup.size }],
+    texto: 'No se puede deshacer.',
+    aceptar: 'Eliminar backup',
+    peligro: true,
+  })) return
   deletingFile.value[backup.name] = true
   try {
     const resp = await api.delete(`/api/backups/local/${encodeURIComponent(backup.name)}`)
@@ -396,7 +403,13 @@ async function deleteBackup(backup) {
 }
 
 async function deleteR2Backup(backup) {
-  if (!confirm(`¿Eliminar "${backup.name}" (${backup.size}) de la nube R2? Esta acción no se puede deshacer.`)) return
+  if (!await confirmar({
+    titulo: '¿Eliminar este backup de la nube R2?',
+    detalle: [{ etiqueta: backup.name, valor: backup.size }],
+    texto: 'No se puede deshacer.',
+    aceptar: 'Eliminar backup',
+    peligro: true,
+  })) return
   deletingR2File.value[backup.name] = true
   try {
     const resp = await api.delete(`/api/backups/r2/${encodeURIComponent(backup.name)}`)

@@ -23,11 +23,17 @@ const badgeClass = computed(() => {
   }
   return map[props.badgeVariant] || map.default
 })
+
+function onClick(e, navigate) {
+  emit('navigate')
+  navigate(e)
+}
 </script>
 
 <template>
-  <router-link :to="to" custom v-slot="{ navigate, isActive, isExactActive }">
+  <router-link :to="to" custom v-slot="{ navigate, isActive, isExactActive, href }">
     <a
+      :href="href"
       :aria-current="isActive ? 'page' : undefined"
       :title="collapsed ? label : undefined"
       class="group relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 ease-out-expo outline-none focus-visible:ring-2 focus-visible:ring-brand-500/50"
@@ -38,7 +44,7 @@ const badgeClass = computed(() => {
         muted && !(isActive || isExactActive) ? 'text-slate-500' : '',
         collapsed ? 'justify-center px-2' : ''
       ]"
-      @click.prevent="emit('navigate'); navigate()"
+      @click="onClick($event, navigate)"
     >
       <span
         v-if="isActive || isExactActive"

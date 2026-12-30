@@ -40,7 +40,6 @@ const emit = defineEmits(['action'])
       @click="emit('action')"
     >
       {{ actionText }}
-      <i class="fa-solid fa-arrow-right ml-1 text-xs"></i>
     </button>
   </div>
 </template>

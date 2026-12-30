@@ -48,8 +48,10 @@ const router = createRouter({
   routes
 })
 
-router.beforeEach((to, from) => {
+router.beforeEach(async (to, from) => {
   const auth = useAuthStore()
+
+  if (auth.initializing || !auth.licenseChecked) await auth.ensureInitialized()
 
   if (!auth.authenticated && !to.meta.guest) {
     return { path: '/login', query: { redirect: to.fullPath } }
@@ -73,14 +75,16 @@ router.beforeEach((to, from) => {
   }
 
   if (from.name && to.name !== from.name) {
-    pageLoading.value = true
+    // Solo si tarda: en una página ya descargada la barra sería un parpadeo.
+    clearTimeout(loadTimer)
+    loadTimer = setTimeout(() => { pageLoading.value = true }, 150)
   }
   return
 })
 
 router.afterEach((to, from, failure) => {
   clearTimeout(loadTimer)
-  loadTimer = setTimeout(() => { pageLoading.value = false }, 300)
+  pageLoading.value = false
   // Navegación exitosa: si veníamos de un reload post-deploy, liberar el
   // flag para que la próxima actualización también pueda recuperarse.
   if (!failure) sessionStorage.removeItem('apex-reload-post-deploy')
@@ -89,6 +93,8 @@ router.afterEach((to, from, failure) => {
 // Si un chunk lazy ya no existe (deploy nuevo con el index.html viejo
 // cacheado), recargamos una sola vez para levantar el shell actualizado.
 router.onError((error, to) => {
+  clearTimeout(loadTimer)
+  pageLoading.value = false
   const msg = String(error?.message || error || '')
   const esChunkPerdido = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Unable to preload CSS/i.test(msg)
   if (!esChunkPerdido) return

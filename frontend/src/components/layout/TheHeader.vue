@@ -22,7 +22,16 @@ const showSettings = ref(false)
 const routeNames = {
   dashboard: 'Dashboard',
   pos: 'POS de Ventas',
+  autoventa: 'Autoventa',
+  'pedido-nuevo': 'Nuevo Pedido',
+  pipeline: 'Pipeline',
+  repartos: 'Repartos',
+  'hoja-ruta': 'Hoja de Ruta',
   products: 'Productos',
+  'grupos-bulto': 'Grupos de Bulto',
+  'listas-precios': 'Listas de Precios',
+  zonas: 'Zonas',
+  'pedidos-colgados': 'Pedidos Colgados',
   caja: 'Caja y Arqueos',
   ventas: 'Ventas',
   calendario: 'Calendario',
@@ -119,29 +128,6 @@ function saveSettings() {
         <span>Buscar</span>
         <kbd class="ml-1 px-1.5 py-0.5 rounded bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-[10px] font-medium">Ctrl K</kbd>
       </button>
-
-      <div class="hidden sm:flex items-center bg-slate-100 dark:bg-slate-800 rounded-lg p-0.5 border border-slate-200 dark:border-slate-700">
-        <button
-          type="button"
-          :class="apiMode === 'mock'
-            ? 'bg-white dark:bg-slate-700 text-slate-800 dark:text-white shadow-sm'
-            : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'"
-          class="px-2.5 py-1 rounded-md text-[11px] font-semibold uppercase tracking-wide transition-all duration-200"
-          @click="toggleApiMode('mock')"
-        >
-          Simulador
-        </button>
-        <button
-          type="button"
-          :class="apiMode === 'real'
-            ? 'bg-brand-600 text-white shadow-sm shadow-brand-500/25'
-            : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'"
-          class="px-2.5 py-1 rounded-md text-[11px] font-semibold uppercase tracking-wide transition-all duration-200"
-          @click="toggleApiMode('real')"
-        >
-          API Real
-        </button>
-      </div>
 
       <div
         class="hidden sm:block w-2 h-2 rounded-full transition-all duration-200"

@@ -5,6 +5,7 @@ import { useProductosStore } from '@/stores/productos'
 import api from '@/services/api'
 import { colorDeCategoria } from '@/services/categorias'
 import { formatCurrency as fc } from '@/composables/useUtils'
+import { confirmar } from '@/composables/useConfirmar'
 import { LINK_META, DEFAULT_BLOCKS, esLinkOculto, prepararBloques } from '@/config/navegacion'
 import { POS_HABILITADO, CALCULADORA_HABILITADA } from '@/config/features'
 import BaseCard from '@/components/ui/BaseCard.vue'
@@ -732,7 +733,12 @@ async function guardarDenominaciones() {
 }
 
 async function restaurarDefaultsDenominaciones() {
-  if (!confirm('¿Restaurar las denominaciones por defecto? Se pierden los valores, tipos y estados actuales.')) return
+  if (!await confirmar({
+    titulo: '¿Restaurar la lista original de billetes y monedas?',
+    texto: 'Se reemplaza la lista actual y no se puede deshacer.',
+    aceptar: 'Restaurar lista',
+    peligro: true,
+  })) return
   guardandoDenoms.value = true
   try {
     await api.post('/api/denominaciones/restaurar-defaults')

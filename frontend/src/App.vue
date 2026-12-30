@@ -13,6 +13,7 @@ import TheSidebar from '@/components/layout/TheSidebar.vue'
 import TheHeader from '@/components/layout/TheHeader.vue'
 import TheFooter from '@/components/layout/TheFooter.vue'
 import TheBottomNav from '@/components/layout/TheBottomNav.vue'
+import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import ToastContainer from '@/components/layout/ToastContainer.vue'
 import CommandPalette from '@/components/layout/CommandPalette.vue'
 import OfflineIndicator from '@/components/layout/OfflineIndicator.vue'
@@ -33,6 +34,8 @@ const networkActive = ref(false)
 const shortcutsModalOpen = ref(false)
 const menuAbierto = ref(false)
 const swUpdateDisponible = ref(false)
+const rutasListas = ref(false)
+const transicionPagina = ref({})
 const esMovil = ref(typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false)
 let mediaQueryMovil = null
 let clockInterval = null
@@ -52,6 +55,20 @@ const globalShortcuts = [
   { key: '?', description: 'Ver atajos de teclado' },
   { key: 'Esc', description: 'Cerrar modales / búsqueda' }
 ]
+
+const TRANSICION_COMPLETA = {
+  enterFromClass: 'opacity-0 translate-y-3 scale-[0.995]',
+  enterToClass: 'opacity-100 translate-y-0 scale-100',
+  leaveFromClass: 'opacity-100 translate-y-0 scale-100',
+  leaveToClass: 'opacity-0 -translate-y-2 scale-[0.995]',
+}
+// Un transform en el contenedor desacomoda las vistas a pantalla completa (fixed).
+const TRANSICION_OPACIDAD = {
+  enterFromClass: 'opacity-0',
+  enterToClass: 'opacity-100',
+  leaveFromClass: 'opacity-100',
+  leaveToClass: 'opacity-0',
+}
 
 const calculadoraStore = useCalculadoraStore()
 
@@ -76,6 +93,10 @@ const usarShell = computed(() => {
   if (!r.meta?.bare) return true
   return Boolean(r.meta.shellOnDesktop) && !esMovil.value
 })
+
+watch([() => router.currentRoute.value.fullPath, usarShell], () => {
+  transicionPagina.value = usarShell.value ? TRANSICION_COMPLETA : TRANSICION_OPACIDAD
+}, { immediate: true, flush: 'sync' })
 
 function onMediaQueryMovil(e) {
   esMovil.value = e.matches
@@ -253,7 +274,9 @@ onMounted(async () => {
   window.addEventListener('online', onOnline)
   document.addEventListener('visibilitychange', onVisibilityChange)
   configurarServiceWorker()
-  await auth.checkLicense()
+  await auth.ensureInitialized()
+  await router.isReady()
+  rutasListas.value = true
   if (auth.authenticated) {
     cajaStore.fetchEstado()
     notificacionesStore.fetch()
@@ -277,6 +300,7 @@ onUnmounted(() => {
   <div class="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 transition-colors duration-300">
     <ToastContainer />
     <OfflineIndicator />
+    <ConfirmDialog />
     <CommandPalette v-model="commandPaletteOpen" @help="shortcutsModalOpen = true" />
     <KeyboardShortcutsModal v-model="shortcutsModalOpen" :global-shortcuts="globalShortcuts" />
 
@@ -303,23 +327,37 @@ onUnmounted(() => {
       mode="out-in"
     >
       <!-- Loading inicial mientras verifica licencia -->
-      <div v-if="auth.initializing" key="loading" class="fixed inset-0 bg-slate-950 z-50 flex items-center justify-center">
+      <div v-if="auth.initializing || !rutasListas" key="loading" class="fixed inset-0 bg-slate-950 z-50 flex items-center justify-center">
         <div class="flex flex-col items-center gap-4">
           <i class="fa-solid fa-cubes-stacked text-brand-500 text-4xl animate-pulse"></i>
           <span class="text-slate-400 text-sm">Verificando...</span>
         </div>
       </div>
 
-      <div v-else-if="!auth.authenticated" key="login" class="fixed inset-0 bg-slate-950 z-50 flex items-center justify-center p-4">
-        <router-view v-slot="{ Component }">
-          <component :is="Component" />
-        </router-view>
-      </div>
-
-      <template v-else key="app">
-        <div v-if="!usarShell" class="flex-1 flex flex-col w-full min-h-screen">
+      <div v-else-if="!auth.authenticated" key="login" class="fixed inset-0 bg-slate-950 z-50 overflow-y-auto">
+        <div class="min-h-full flex items-center justify-center p-4 py-8">
           <router-view v-slot="{ Component }">
             <component :is="Component" />
+          </router-view>
+        </div>
+      </div>
+
+      <!-- <Transition> admite un solo hijo. Con `contents` el div no genera caja: no
+           altera el layout ni pasa a ser el contenedor de lo que es `fixed`. -->
+      <div v-else key="app" class="contents">
+        <div v-if="!usarShell" class="flex-1 flex flex-col w-full min-h-screen">
+          <router-view v-slot="{ Component, route }">
+            <Transition
+              name="page"
+              mode="out-in"
+              v-bind="transicionPagina"
+              enter-active-class="transition duration-250 ease-out-expo"
+              leave-active-class="transition duration-150 ease-in"
+            >
+              <div :key="route.fullPath">
+                <component :is="Component" />
+              </div>
+            </Transition>
           </router-view>
         </div>
         <div v-else class="flex-1 flex w-full min-h-screen">
@@ -343,37 +381,15 @@ onUnmounted(() => {
                 <Transition
                   name="page"
                   mode="out-in"
+                  v-bind="transicionPagina"
                   enter-active-class="transition duration-250 ease-out-expo"
-                  enter-from-class="opacity-0 translate-y-3 scale-[0.995]"
-                  enter-to-class="opacity-100 translate-y-0 scale-100"
                   leave-active-class="transition duration-150 ease-in"
-                  leave-from-class="opacity-100 translate-y-0 scale-100"
-                  leave-to-class="opacity-0 -translate-y-2 scale-[0.995]"
                 >
                   <div :key="route.fullPath">
                     <component :is="Component" />
                   </div>
                 </Transition>
               </router-view>
-
-              <Transition
-                enter-active-class="transition duration-200 ease-out"
-                enter-from-class="opacity-0"
-                enter-to-class="opacity-100"
-                leave-active-class="transition duration-150 ease-in"
-                leave-from-class="opacity-100"
-                leave-to-class="opacity-0"
-              >
-                <div v-if="pageLoading" class="absolute inset-0 bg-white/70 dark:bg-slate-950/70 backdrop-blur-[2px] flex items-center justify-center z-10">
-                  <div class="flex flex-col items-center gap-3">
-                    <div class="relative">
-                      <i class="fa-solid fa-circle-notch animate-spin text-brand-600 text-3xl"></i>
-                      <div class="absolute inset-0 animate-ping rounded-full bg-brand-500/20"></div>
-                    </div>
-                    <span class="text-sm font-semibold text-slate-600 dark:text-slate-300">Cargando...</span>
-                  </div>
-                </div>
-              </Transition>
               </div>
             </div>
             <div class="hidden md:block">
@@ -381,7 +397,7 @@ onUnmounted(() => {
             </div>
           </main>
         </div>
-      </template>
+      </div>
     </Transition>
 
     <TheBottomNav v-if="!$route.meta.bare" />

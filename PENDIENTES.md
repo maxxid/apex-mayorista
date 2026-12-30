@@ -111,6 +111,15 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### UI alineada con Apex Minorista (29/12/2026)
+
+- **Movimiento compartido:** `main.css` suma las transiciones de ventanas (`.ventana-*`), filas de tablas/listas (`.fila-*`) y datos que aparecen (`.datos-listos`), con respeto por `prefers-reduced-motion`. `App.vue` transiciona páginas (con opacidad en pantallas completas) y ya no tapa la pantalla con el velo “Cargando…”.
+- **Piezas compartidas:** se portaron `BaseTable` (reintentar error, “sin resultados” vs “vacío”, solo dibuja tarjetas o tabla según ancho, movimiento de filas; se conserva `dense`), `BaseModal` (pila de modales, foco, `fullMobile`, se conserva `hideFooter`), `BaseInput`/`BaseSelect` (`inputAttrs`, `ariaLabel`, `focusEnd`, se conserva slot `hint`), `BaseBadge`, `AnimatedNumber`, `EmptyState` y el botón de acción en toasts.
+- **Confirmaciones propias:** se agregaron `ConfirmDialog.vue`, `useConfirmar.js` y `pilaModales.js`; `App.vue` monta el diálogo y se reemplazaron todos los `confirm()` nativos de Ajustes, Backups, Caja, Etiquetas, Pedidos Colgados y POS.
+- **Login rediseñado:** `LoginView.vue` toma el diseño premium de minorista (fondo oscuro, tarjeta con halo, estados de licencia/offline/login animados, foco y accesibilidad) con la marca Apex Mayorista. `auth.js` suma `activatingLicense` y `ensureInitialized()` (conserva `permisos`/`tienePermiso`); router y `App.vue` esperan la inicialización y `router.isReady()` antes de mostrar la app, evitando el parpadeo del login al refrescar.
+- **Marca y shell:** sidebar con logo `fa-cubes-stacked` y gradiente brand (indigo), header sin el viejo selector Simulador/API Real y con títulos de las pantallas mayoristas, `theme-color` indigo y `SidebarLink` con `href` real.
+- **Pruebas:** `tests/test_ui_minorista_like.py` (contrato de movimiento, confirmaciones sin `confirm()` nativo, componentes, login/arranque, marca); suite completa en verde; E2E local de login → dashboard → productos y dashboard móvil sin errores de consola ni scroll horizontal.
+
 ### Tramo B — pedidos de preventa offline (29/12/2026)
 
 - **Nuevo Pedido sin señal:** `frontend/src/stores/pedidoNuevo.js` cachea en IndexedDB cartera, catálogos por lista de precios, habituales y ofertas; los borradores locales y la cola de envío se guardan por usuario en `localStorage` (sobreviven recargas). “Preparar offline” descarga toda la cartera y un catálogo por lista de precios.

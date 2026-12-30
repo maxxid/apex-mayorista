@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { ref, computed, watch, onUnmounted, TransitionGroup } from 'vue'
 import BaseSkeleton from './BaseSkeleton.vue'
 import EmptyState from './EmptyState.vue'
 
@@ -7,6 +7,8 @@ const props = defineProps({
   columns: { type: Array, required: true }, // { key, label, align?, width?, sortable?, primary?, mobile? }
   rows: { type: Array, default: () => [] },
   loading: { type: Boolean, default: false },
+  error: { type: String, default: '' }, // la carga falló: se muestra con "Reintentar"
+  filtrado: { type: Boolean, default: false }, // hay filtros: sin filas no es "vacío", es "sin resultados"
   skeletonRows: { type: Number, default: 5 },
   emptyTitle: { type: String, default: 'Sin registros' },
   emptyText: { type: String, default: 'No hay datos para mostrar en este momento.' },
@@ -23,7 +25,51 @@ const props = defineProps({
   sortDir: { type: String, default: 'asc' }
 })
 
-const emit = defineEmits(['sort', 'row-click'])
+const emit = defineEmits(['sort', 'row-click', 'reintentar', 'limpiar-filtros'])
+
+// Se dibuja solo la versión que se ve: con miles de productos, tener las dos
+// (tarjetas y tabla) en el documento era el doble de trabajo.
+const consultaCelular = window.matchMedia('(max-width: 639.98px)')
+const celular = ref(consultaCelular.matches)
+const alCambiarAncho = e => { celular.value = e.matches }
+consultaCelular.addEventListener('change', alCambiarAncho)
+onUnmounted(() => consultaCelular.removeEventListener('change', alCambiarAncho))
+
+// Al recargar con filas a la vista se conservan: la silueta es para la primera carga.
+const silueta = computed(() => props.loading && !props.rows.length)
+
+// Mover cada fila obliga a medirlas todas: vale la pena en listas cortas y cuando
+// cambian pocas. Al filtrar o paginar el resultado aparece directo.
+const MAX_FILAS_ANIMADAS = 100
+const MAX_CAMBIOS_ANIMADOS = 5
+const claves = computed(() => props.rows.map((r, i) => r.id || i))
+const listaCorta = computed(() => props.rows.length <= MAX_FILAS_ANIMADAS)
+const animar = ref(false)
+watch([claves, () => props.expandedRows.length, silueta], ([ahora, , cargando], [antes, , cargaba]) => {
+  if (cargando || cargaba || !listaCorta.value || !ahora.length || !antes.length) {
+    animar.value = false
+    return
+  }
+  const previas = new Set(antes)
+  const nuevas = ahora.filter(k => !previas.has(k)).length
+  const quitadas = antes.length - (ahora.length - nuevas)
+  animar.value = nuevas + quitadas <= MAX_CAMBIOS_ANIMADOS
+})
+const cuerpoTabla = computed(() => (listaCorta.value ? TransitionGroup : 'tbody'))
+const cuerpoLista = computed(() => (listaCorta.value ? TransitionGroup : 'div'))
+const atributosTransicion = computed(() => (listaCorta.value ? { name: 'fila', css: animar.value } : {}))
+
+const aviso = computed(() => {
+  if (props.error) return { icon: 'fa-triangle-exclamation', title: 'No se pudo cargar', text: props.error, accion: 'Reintentar', evento: 'reintentar' }
+  if (props.filtrado) return { icon: 'fa-filter-circle-xmark', title: 'Sin resultados', text: 'Ningún registro coincide con la búsqueda o los filtros.', accion: 'Limpiar filtros', evento: 'limpiar-filtros' }
+  return { icon: props.emptyIcon, title: props.emptyTitle, text: props.emptyText }
+})
+
+function ariaOrden(col) {
+  if (!col.sortable) return undefined
+  if (col.key !== props.sortKey) return 'none'
+  return props.sortDir === 'desc' ? 'descending' : 'ascending'
+}
 
 function isExpanded(row) {
   const key = row[props.rowKey]
@@ -37,11 +83,17 @@ const mobileCols = computed(() =>
 </script>
 
 <template>
-  <div class="w-full">
+  <div class="w-full" :aria-busy="loading || undefined">
     <!-- Mobile (<sm): lista de tarjetas -->
-    <div class="sm:hidden rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-900 shadow-sm divide-y divide-slate-100 dark:divide-slate-800">
-      <template v-if="loading">
-        <div v-for="n in skeletonRows" :key="n" class="p-4 space-y-2">
+    <component
+      :is="cuerpoLista"
+      v-if="celular"
+      v-bind="listaCorta ? { tag: 'div', ...atributosTransicion } : {}"
+      class="relative rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-900 shadow-sm divide-y divide-slate-100 dark:divide-slate-800 transition-opacity"
+      :class="{ 'datos-listos': !silueta, 'opacity-60': loading && !silueta }"
+    >
+      <template v-if="silueta">
+        <div v-for="n in skeletonRows" :key="`silueta-${n}`" class="p-4 space-y-2">
           <BaseSkeleton class="h-4 w-3/4" />
           <BaseSkeleton class="h-3 w-1/2" />
         </div>
@@ -50,7 +102,7 @@ const mobileCols = computed(() =>
         <div
           v-for="(row, rIdx) in rows"
           :key="row.id || rIdx"
-          class="p-4 transition-colors active:bg-slate-50 dark:active:bg-slate-800/60"
+          class="p-4 active:bg-slate-50 dark:active:bg-slate-800/60"
           :class="rowClass ? rowClass(row) : ''"
           @click="emit('row-click', row)"
         >
@@ -79,14 +131,15 @@ const mobileCols = computed(() =>
           </div>
         </div>
       </template>
-      <div v-else class="py-12">
-        <EmptyState :icon="emptyIcon" :title="emptyTitle" :text="emptyText" compact />
+      <div v-else key="aviso" class="py-12" :role="error ? 'alert' : undefined">
+        <EmptyState :icon="aviso.icon" :title="aviso.title" :text="aviso.text" :action-text="aviso.accion" compact @action="emit(aviso.evento)" />
       </div>
-    </div>
+    </component>
 
     <!-- Desktop (>=sm): tabla -->
     <div
-      class="hidden sm:block rounded-xl border border-slate-200 dark:border-slate-700 overflow-x-auto bg-white dark:bg-slate-900 shadow-sm"
+      v-else
+      class="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden bg-white dark:bg-slate-900 shadow-sm"
       :class="{ 'overflow-y-auto': maxHeight }"
       :style="maxHeight ? { maxHeight } : {}"
     >
@@ -100,15 +153,21 @@ const mobileCols = computed(() =>
               v-for="col in columns"
               :key="col.key"
               class="select-none"
+              :aria-sort="ariaOrden(col)"
               :class="[
                 compact ? 'px-3 py-2' : dense ? 'px-3 py-3' : 'px-4 py-3',
                 col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left',
                 col.width ? col.width : '',
-                col.sortable ? 'cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors' : ''
+                col.sortable ? 'hover:bg-slate-100 dark:hover:bg-slate-700/50 transition-colors' : ''
               ]"
-              @click="col.sortable ? emit('sort', col.key) : null"
             >
-              <span class="flex items-center gap-1" :class="{ 'justify-end': col.align === 'right', 'justify-center': col.align === 'center' }">
+              <component
+                :is="col.sortable ? 'button' : 'span'"
+                :type="col.sortable ? 'button' : undefined"
+                class="flex items-center gap-1"
+                :class="{ 'justify-end': col.align === 'right', 'justify-center': col.align === 'center', 'w-full uppercase font-semibold tracking-wide rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500': col.sortable }"
+                @click="col.sortable ? emit('sort', col.key) : null"
+              >
                 <slot :name="'header-' + col.key">{{ col.label }}</slot>
                 <i
                   v-if="col.sortable"
@@ -117,13 +176,18 @@ const mobileCols = computed(() =>
                     ? [sortDir === 'desc' ? 'fa-sort-down' : 'fa-sort-up', 'text-brand-500']
                     : ['fa-sort', 'text-slate-300 dark:text-slate-600']"
                 ></i>
-              </span>
+              </component>
             </th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
-          <template v-if="loading">
-            <tr v-for="n in skeletonRows" :key="n">
+        <component
+          :is="cuerpoTabla"
+          v-bind="listaCorta ? { tag: 'tbody', ...atributosTransicion } : {}"
+          class="divide-y divide-slate-100 dark:divide-slate-800 transition-opacity"
+          :class="{ 'datos-listos': !silueta, 'opacity-60': loading && !silueta }"
+        >
+          <template v-if="silueta">
+            <tr v-for="n in skeletonRows" :key="`silueta-${n}`">
               <td
                 v-for="(col, idx) in columns"
                 :key="col.key"
@@ -139,7 +203,7 @@ const mobileCols = computed(() =>
               :key="row.id || rIdx"
             >
               <tr
-                class="group transition-colors duration-150"
+                class="group"
                 :class="[
                   striped && rIdx % 2 === 1 ? 'bg-slate-50/50 dark:bg-slate-800/30' : 'bg-white dark:bg-slate-900',
                   'hover:bg-slate-50 dark:hover:bg-slate-800/60',
@@ -162,38 +226,34 @@ const mobileCols = computed(() =>
                   </slot>
                 </td>
               </tr>
-              <Transition
+              <tr
                 v-if="$slots.detail && isExpanded(row)"
-                enter-active-class="transition-all duration-250 ease-out-expo"
-                enter-from-class="opacity-0 -translate-y-2"
-                enter-to-class="opacity-100 translate-y-0"
-                leave-active-class="transition-all duration-200 ease-in"
-                leave-from-class="opacity-100 translate-y-0"
-                leave-to-class="opacity-0 -translate-y-2"
+                :key="`detail-${row[rowKey]}`"
+                class="bg-slate-50 dark:bg-slate-800/40"
               >
-                <tr :key="`detail-${row[rowKey]}`" class="bg-slate-50/70 dark:bg-slate-800/40">
-                  <td :colspan="columns.length" class="p-0">
-                    <div class="p-4 border-t border-slate-100 dark:border-slate-800">
-                      <slot name="detail" :row="row" />
-                    </div>
-                  </td>
-                </tr>
-              </Transition>
+                <td :colspan="columns.length" class="p-0">
+                  <div class="p-4 border-t border-slate-100 dark:border-slate-800">
+                    <slot name="detail" :row="row" />
+                  </div>
+                </td>
+              </tr>
             </template>
           </template>
           <template v-else>
-            <tr>
-              <td :colspan="columns.length" class="py-12">
+            <tr key="aviso">
+              <td :colspan="columns.length" class="py-12" :role="error ? 'alert' : undefined">
                 <EmptyState
-                  :icon="emptyIcon"
-                  :title="emptyTitle"
-                  :text="emptyText"
+                  :icon="aviso.icon"
+                  :title="aviso.title"
+                  :text="aviso.text"
+                  :action-text="aviso.accion"
                   compact
+                  @action="emit(aviso.evento)"
                 />
               </td>
             </tr>
           </template>
-        </tbody>
+        </component>
       </table>
     </div>
   </div>

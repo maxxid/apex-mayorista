@@ -1266,6 +1266,7 @@ import { useSounds } from '@/composables/useSounds'
 import { useOfflineSync } from '@/composables/useOfflineSync'
 import { useOfflineCaja } from '@/composables/useOfflineCaja'
 import { useRefrescoPeriodico } from '@/composables/useRefrescoPeriodico'
+import { confirmar } from '@/composables/useConfirmar'
 
 const toast = useToastStore()
 const cajaStore = useCajaStore()
@@ -1321,13 +1322,17 @@ async function rendirCajaRuta(caja) {
   if (rindiendoId.value) return
   const tipo = caja.origen === 'AUTOVENTA' ? 'Autoventa' : 'Reparto'
   const nombre = caja.repartidor_nombre || `reparto #${caja.reparto_id}`
-  const ok = confirm(
-    `¿Rendir la caja de ${nombre} (${tipo} #${caja.reparto_id})?\n\n` +
-    `Cobrado: ${fc(caja.total)}\n` +
-    `Fondo de cambio: ${fc(caja.monto_inicial)}\n\n` +
-    'Los cobros entran a la caja central por medio de pago y el fondo vuelve al cajón.'
-  )
-  if (!ok) return
+  if (!await confirmar({
+    titulo: `¿Rendir la caja de ${nombre}?`,
+    detalle: [
+      { etiqueta: 'Origen', valor: `${tipo} #${caja.reparto_id}` },
+      { etiqueta: 'Cobrado', valor: fc(caja.total) },
+      { etiqueta: 'Fondo de cambio', valor: fc(caja.monto_inicial) },
+    ],
+    texto: 'Los cobros entran a la caja central por medio de pago y el fondo vuelve al cajón.',
+    aceptar: 'Rendir caja',
+    peligro: true,
+  })) return
 
   rindiendoId.value = caja.reparto_id
   try {
@@ -1870,11 +1875,13 @@ async function conciliarSesion() {
     return
   }
   const conDiferencia = filasCierreSesion.value.filter(f => (Number(f.montoReal) || 0) - (f.esperado || 0) !== 0)
-  if (conDiferencia.length && !confirm(
-    `Hay ${conDiferencia.length} medio(s) con diferencia:\n\n` +
-    conDiferencia.map(f => `  - ${f.label}: esperado ${fc(f.esperado)} · contado ${fc(f.montoReal)}`).join('\n') +
-    '\n\nAl conciliar queda registrada la diferencia y el día pasa a amarillo (corrección). ¿Conciliar igual?'
-  )) return
+  if (conDiferencia.length && !await confirmar({
+    titulo: conDiferencia.length === 1 ? 'Hay un medio con diferencia' : `Hay ${conDiferencia.length} medios con diferencia`,
+    detalle: conDiferencia.map(f => ({ etiqueta: f.label, valor: `esperado ${fc(f.esperado)}, contado ${fc(f.montoReal)}` })),
+    texto: 'Al conciliar queda registrada la diferencia y el día pasa a amarillo (corrección).',
+    aceptar: 'Conciliar igual',
+    cancelar: 'Volver a revisar',
+  })) return
 
   conciliandoSesion.value = true
   try {
@@ -2162,8 +2169,14 @@ async function initCierreCaja() {
   // bajar la caja. Los vacios se ignoran: no son nada pendiente.
   const abiertos = carritoStore.carritosConItems
   if (abiertos.length > 0) {
-    const detalle = abiertos.map(c => `  - ${c.nombre}: ${c.items.length} producto(s) por ${fc(c.total)}`).join('\n')
-    if (!confirm(`Hay ${abiertos.length} carrito(s) del POS con productos sin cobrar:\n\n${detalle}\n\nSi cerrás la caja sin cobrarlos quedan como huérfanos en la auditoría. ¿Cerrar de todas formas?`)) return
+    if (!await confirmar({
+      titulo: abiertos.length === 1 ? 'Hay un carrito sin cobrar' : `Hay ${abiertos.length} carritos sin cobrar`,
+      detalle: abiertos.map(c => ({ etiqueta: c.nombre, valor: `${c.items.length} producto${c.items.length === 1 ? '' : 's'}, ${fc(c.total)}` })),
+      texto: 'Si cerrás la caja sin cobrarlos quedan como huérfanos en la auditoría.',
+      aceptar: 'Cerrar de todas formas',
+      cancelar: 'No cerrar todavía',
+      peligro: true,
+    })) return
     for (const c of abiertos) {
       carritoStore.auditar('ORPHAN', { carritoId: c.id, nombre: c.nombre, items: c.items.length, total: c.total })
     }
@@ -2288,18 +2301,26 @@ async function borrarRetiro(retiro, deSesion) {
   }
 }
 
-function cancelarCierreCaja() {
-  if (totalRetirosCierreActual.value > 0 && !confirm(
-    `Registraste una extracción de ${fc(totalRetirosCierreActual.value)} que queda como egreso de caja aunque cierres este modal. ¿Cerrar igual?`
-  )) return
+async function cancelarCierreCaja() {
+  if (totalRetirosCierreActual.value > 0 && !await confirmar({
+    titulo: '¿Salir sin cerrar la caja?',
+    texto: `La extracción de ${fc(totalRetirosCierreActual.value)} que registraste queda igual como egreso de caja.`,
+    aceptar: 'Salir',
+    cancelar: 'Seguir con el cierre',
+  })) return
   showCierreModal.value = false
 }
 
 async function confirmarCierreCaja() {
   const metodosConMonto = metodosArqueo.filter(m => m.montoReal && m.montoReal > 0 && !m.cerrado)
   if (metodosConMonto.length === 0) {
-    const confirmar = confirm('No ingresaste montos en ningún método de pago. El cierre se hará sin arqueo por método (solo cierre total). ¿Continuar?')
-    if (!confirmar) return
+    if (!await confirmar({
+      titulo: '¿Cerrar sin contar ningún medio de pago?',
+      texto: 'No ingresaste montos: se hace solo el cierre total, sin arqueo por método.',
+      aceptar: 'Cerrar sin arqueo',
+      cancelar: 'Volver a contar',
+      peligro: true,
+    })) return
   }
 
   closing.value = true

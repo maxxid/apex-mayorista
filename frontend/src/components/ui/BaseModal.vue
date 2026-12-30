@@ -1,5 +1,6 @@
 <script setup>
 import { ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { apilar, desapilar, esLaDeArriba } from '@/composables/pilaModales'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -10,14 +11,16 @@ const props = defineProps({
   closeOnEsc: { type: Boolean, default: true },
   persistent: { type: Boolean, default: false },
   padding: { type: Boolean, default: true },
-  hideFooter: { type: Boolean, default: false }
+  hideFooter: { type: Boolean, default: false },
+  fullMobile: { type: Boolean, default: false } // pantalla completa en el celular
 })
 
 const emit = defineEmits(['update:modelValue', 'close', 'open'])
 
 const modalRef = ref(null)
 const overlayRef = ref(null)
-const isOpen = ref(false)
+const PILA = Symbol('ventana')
+let focoPrevio = null
 
 const sizeClasses = {
   sm: 'max-w-sm',
@@ -41,11 +44,12 @@ function onOverlayClick(e) {
 }
 
 function onKeydown(e) {
-  if (props.closeOnEsc && e.key === 'Escape' && isOpen.value) {
+  if (!esLaDeArriba(PILA)) return
+  if (props.closeOnEsc && e.key === 'Escape') {
     e.stopPropagation()
     close()
   }
-  if (e.key === 'Tab' && isOpen.value && modalRef.value) {
+  if (e.key === 'Tab' && modalRef.value) {
     trapFocus(e)
   }
 }
@@ -68,95 +72,89 @@ function trapFocus(e) {
 
 watch(() => props.modelValue, async (val) => {
   if (val) {
-    document.body.classList.add('overflow-hidden')
-    isOpen.value = true
+    focoPrevio = document.activeElement
+    apilar(PILA)
     emit('open')
     await nextTick()
+    // Si la pantalla ya puso el foco en un campo de adentro, se respeta.
+    if (modalRef.value?.contains(document.activeElement)) return
     const focusable = modalRef.value?.querySelector(
       'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
     )
     focusable?.focus()
   } else {
-    document.body.classList.remove('overflow-hidden')
-    isOpen.value = false
+    desapilar(PILA)
+    // Vuelve a donde estaba, salvo que la pantalla ya lo haya movido. A un campo de
+    // texto no: en el celular abriría el teclado.
+    const suelto = document.activeElement === document.body || modalRef.value?.contains(document.activeElement)
+    if (suelto && focoPrevio?.isConnected && focoPrevio.tagName !== 'INPUT') focoPrevio.focus({ preventScroll: true })
+    focoPrevio = null
   }
-})
+}, { immediate: true })
 
 onMounted(() => document.addEventListener('keydown', onKeydown))
 onUnmounted(() => {
   document.removeEventListener('keydown', onKeydown)
-  document.body.classList.remove('overflow-hidden')
+  desapilar(PILA)
 })
 </script>
 
 <template>
   <Teleport to="body">
-    <Transition
-      enter-active-class="transition duration-200 ease-out-expo"
-      enter-from-class="opacity-0"
-      enter-to-class="opacity-100"
-      leave-active-class="transition duration-150 ease-in"
-      leave-from-class="opacity-100"
-      leave-to-class="opacity-0"
-    >
+    <Transition name="ventana">
       <div
         v-if="modelValue"
         ref="overlayRef"
         class="fixed inset-0 z-[90] bg-slate-950/40 dark:bg-black/60 backdrop-blur-sm"
         aria-modal="true"
         role="dialog"
+        :aria-label="title || undefined"
         @click="onOverlayClick"
       >
-        <div class="min-h-screen px-3 py-4 sm:px-4 sm:py-6 flex items-center justify-center">
-          <Transition
-            enter-active-class="transition duration-300 ease-out-expo"
-            enter-from-class="opacity-0 scale-[0.96] translate-y-3"
-            enter-to-class="opacity-100 scale-100 translate-y-0"
-            leave-active-class="transition duration-200 ease-in"
-            leave-from-class="opacity-100 scale-100 translate-y-0"
-            leave-to-class="opacity-0 scale-[0.96] translate-y-3"
+        <div
+          class="flex items-center justify-center sm:min-h-screen sm:px-4 sm:py-6"
+          :class="fullMobile ? '' : 'min-h-screen px-3 py-4'"
+        >
+          <div
+            ref="modalRef"
+            class="ventana-panel w-full bg-white dark:bg-slate-900 shadow-2xl border-slate-200/80 dark:border-slate-700/80 outline-none flex flex-col sm:h-auto sm:border sm:rounded-2xl sm:max-h-[calc(100vh-3rem)]"
+            :class="[sizeClasses, fullMobile ? 'h-[100dvh]' : 'border rounded-2xl max-h-[calc(100dvh-2rem)]']"
+            @click.stop
           >
             <div
-              v-if="modelValue"
-              ref="modalRef"
-              class="w-full bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200/80 dark:border-slate-700/80 outline-none flex flex-col max-h-[calc(100dvh-2rem)] sm:max-h-[calc(100vh-3rem)]"
-              :class="[sizeClasses]"
-              @click.stop
+              v-if="title || showClose"
+              class="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-100 dark:border-slate-800 shrink-0"
             >
-              <div
-                v-if="title || showClose"
-                class="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-100 dark:border-slate-800 shrink-0"
+              <h3
+                v-if="title"
+                class="text-lg font-semibold text-slate-900 dark:text-white"
               >
-                <h3
-                  v-if="title"
-                  class="text-lg font-semibold text-slate-900 dark:text-white"
-                >
-                  {{ title }}
-                </h3>
-                <button
-                  v-if="showClose"
-                  type="button"
-                  aria-label="Cerrar"
-                  class="ml-auto w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                  @click="close"
-                >
-                  <i class="fa-solid fa-xmark"></i>
-                </button>
-              </div>
-              <div
-                :class="padding ? 'p-4 sm:p-6' : ''"
-                class="overflow-y-auto flex-1 min-h-0"
+                {{ title }}
+              </h3>
+              <button
+                v-if="showClose"
+                type="button"
+                aria-label="Cerrar"
+                class="ml-auto w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                @click="close"
               >
-                <slot />
-              </div>
-              <div
-                v-if="$slots.footer && !hideFooter"
-                class="px-4 sm:px-6 py-3 sm:py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 shrink-0 rounded-b-2xl"
-              >
-                <slot name="footer" />
-              </div>
+                <i class="fa-solid fa-xmark"></i>
+              </button>
             </div>
-          </Transition>
+            <div
+              :class="padding ? 'p-4 sm:p-6' : ''"
+              class="overflow-y-auto flex-1 min-h-0"
+            >
+              <slot />
+            </div>
+            <div
+              v-if="$slots.footer && !hideFooter"
+              class="px-4 sm:px-6 py-3 sm:py-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 shrink-0 sm:rounded-b-2xl"
+              :class="fullMobile ? 'pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4' : 'rounded-b-2xl'"
+            >
+              <slot name="footer" />
+            </div>
+          </div>
         </div>
       </div>
     </Transition>

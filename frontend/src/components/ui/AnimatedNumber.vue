@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, onMounted } from 'vue'
+import { ref, watch, onMounted, onUnmounted } from 'vue'
 
 const props = defineProps({
   value: { type: Number, default: 0 },
@@ -23,6 +23,10 @@ function formatNumber(n) {
 
 function animate(from, to) {
   if (rafId) cancelAnimationFrame(rafId)
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    display.value = to
+    return
+  }
   const start = performance.now()
   const diff = to - from
 
@@ -42,6 +46,8 @@ onMounted(() => {
   display.value = 0
   animate(0, props.value)
 })
+
+onUnmounted(() => cancelAnimationFrame(rafId))
 
 watch(() => props.value, (newVal, oldVal) => {
   animate(oldVal || 0, newVal)

@@ -14,7 +14,10 @@ const props = defineProps({
   autofocus: { type: Boolean, default: false },
   size: { type: String, default: 'md' }, // sm, md, lg
   inputClass: { type: String, default: '' },
-  id: { type: String, default: '' }
+  id: { type: String, default: '' },
+  // min, maxlength, inputmode, autocomplete...: sin esto quedan en el <div> de afuera
+  inputAttrs: { type: Object, default: () => ({}) },
+  ariaLabel: { type: String, default: '' }
 })
 
 const emit = defineEmits(['update:modelValue', 'blur', 'focus', 'keydown', 'enter'])
@@ -26,7 +29,15 @@ function focus() {
   inputRef.value?.focus()
 }
 
-defineExpose({ focus })
+function focusEnd() {
+  const el = inputRef.value
+  if (!el) return
+  el.focus()
+  const fin = el.value?.length ?? 0
+  try { el.setSelectionRange(fin, fin) } catch { /* tipos sin selección */ }
+}
+
+defineExpose({ focus, focusEnd })
 
 const sizeClass = computed(() => {
   // text-[16px] en mobile evita el zoom automático de iOS al enfocar inputs <16px
@@ -57,7 +68,9 @@ function onInput(e) {
       </div>
       <input
         ref="inputRef"
+        v-bind="inputAttrs"
         :id="inputId"
+        :aria-label="ariaLabel || undefined"
         :type="type"
         :value="modelValue"
         :placeholder="placeholder"
@@ -66,7 +79,7 @@ function onInput(e) {
         :required="required"
         :aria-invalid="!!error"
         :aria-describedby="error ? `${inputId}-error` : (hint || $slots.hint) ? `${inputId}-hint` : undefined"
-        class="w-full rounded-lg border bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-all duration-200 ease-out-expo"
+        class="w-full rounded-lg border bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 transition-all duration-200 ease-out-expo"
         :class="[
           sizeClass,
           inputClass,

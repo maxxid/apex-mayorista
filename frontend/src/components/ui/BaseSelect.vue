@@ -14,7 +14,8 @@ const props = defineProps({
   size: { type: String, default: 'md' },
   id: { type: String, default: '' },
   optionValue: { type: String, default: 'value' },
-  optionLabel: { type: String, default: 'label' }
+  optionLabel: { type: String, default: 'label' },
+  ariaLabel: { type: String, default: '' }
 })
 
 const emit = defineEmits(['update:modelValue', 'change'])
@@ -63,6 +64,7 @@ function onChange(e) {
       <select
         :id="inputId"
         :value="selectedKey"
+        :aria-label="ariaLabel || undefined"
         :disabled="disabled || loading"
         :required="required"
         :aria-invalid="!!error"

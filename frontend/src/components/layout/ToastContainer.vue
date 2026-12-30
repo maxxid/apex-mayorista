@@ -64,6 +64,15 @@ const progressColors = {
             <p class="text-sm font-medium text-slate-800 dark:text-slate-100 leading-snug">
               {{ toast.message }}
             </p>
+            <button
+              v-if="toast.action"
+              type="button"
+              class="mt-2.5 inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold transition-all duration-200 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-400/60"
+              @click="toast.action.onClick && toast.action.onClick()"
+            >
+              <i v-if="toast.action.icon" :class="toast.action.icon" class="text-[11px]"></i>
+              {{ toast.action.label }}
+            </button>
           </div>
           <button
             type="button"
