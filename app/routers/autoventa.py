@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import require_role
+from app.auth.dependencies import get_current_user, require_role
 from app.database import get_db
 from app.models.reparto import Reparto
 from app.models.usuario import Usuario
@@ -202,9 +202,9 @@ def crear(
 @router.get("/ticket-config", response_model=RespuestaData)
 def ticket_config(
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_role(*ROLES)),
+    user: Usuario = Depends(get_current_user),
 ):
-    """Datos del negocio para armar tickets offline."""
+    """Datos del negocio para el ticket. Los lee cualquier usuario: están impresos."""
     return RespuestaData(data=autoventa_service.datos_negocio(db))
 
 

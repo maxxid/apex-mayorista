@@ -26,7 +26,7 @@
              :style="ticketStyle">
           <!-- Encabezado -->
           <div class="text-center border-b-2 border-slate-900 pb-2 mb-2">
-            <p class="font-bold text-sm">ApexERP</p>
+            <p class="font-bold text-sm uppercase">{{ negocioNombre }}</p>
             <p class="text-[9px] text-slate-500">{{ ticket.sucursal || 'Sucursal Principal' }}</p>
             <p class="text-[9px] text-slate-400">{{ ticket.fecha }}</p>
             <p class="font-bold text-sm mt-1">TICKET #{{ ticket.numero }}</p>
@@ -87,6 +87,7 @@
           <div class="text-center text-[8px] text-slate-400 mt-3 pt-2 border-t border-slate-200">
             <p>Gracias por su compra</p>
             <p>{{ ticket.fecha }}</p>
+            <p v-for="linea in FIRMA_TICKET" :key="linea">{{ linea }}</p>
           </div>
         </div>
       </div>
@@ -96,6 +97,8 @@
 
 <script setup>
 import { computed, ref, watch, nextTick, onUnmounted } from 'vue'
+import api from '@/services/api'
+import { FIRMA_TICKET, NEGOCIO_POR_DEFECTO } from '@/config/marca'
 
 const props = defineProps({
   show: Boolean,
@@ -104,6 +107,16 @@ const props = defineProps({
 const emit = defineEmits(['close', 'emitir-factura'])
 
 const closeBtn = ref(null)
+const negocioNombre = ref(NEGOCIO_POR_DEFECTO)
+
+async function cargarNegocio() {
+  try {
+    const datos = await api.get('/api/autoventa/ticket-config')
+    if (datos?.negocio_nombre) negocioNombre.value = datos.negocio_nombre
+  } catch (e) {
+    console.warn('No se pudo leer el nombre del negocio para el ticket', e)
+  }
+}
 let abiertoEn = 0
 const MS_IGNORAR_TECLAS = 300
 
@@ -138,6 +151,7 @@ function onKeydown(e) {
 
 watch(() => props.show, (visible) => {
   if (visible) {
+    cargarNegocio()
     abiertoEn = Date.now()
     document.addEventListener('keydown', onKeydown)
     nextTick(() => closeBtn.value?.focus())

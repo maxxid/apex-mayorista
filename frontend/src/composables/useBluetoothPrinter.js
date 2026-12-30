@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { FIRMA_TICKET } from '@/config/marca'
 
 /**
  * Web Bluetooth + ESC/POS para impresora térmica portátil (58 mm, 32 caracteres).
@@ -125,7 +126,7 @@ export function medioLabel(medio) {
 }
 
 // ── Armado del ticket ─────────────────────────────────────────────────────
-function _wrap(texto, ancho, maxLineas = 2) {
+export function partirLineas(texto, ancho, maxLineas = 2) {
   const palabras = String(texto ?? '').trim().split(/\s+/)
   const lineas = []
   let actual = ''
@@ -169,7 +170,7 @@ export function buildEscPos(ticket, { ancho: cols = 32, acentos: conAcentos = tr
 
   center()
   bold(true); tall(true)
-  text(`${(ticket.negocio_nombre || 'VENTA').toUpperCase().slice(0, cols)}\n`)
+  for (const l of partirLineas((ticket.negocio_nombre || 'VENTA').toUpperCase(), cols, 2)) text(`${l}\n`)
   tall(false); bold(false)
   if (ticket.negocio_direccion) text(`${String(ticket.negocio_direccion).slice(0, cols)}\n`)
   if (ticket.negocio_telefono) text(`Tel. ${String(ticket.negocio_telefono).slice(0, cols)}\n`)
@@ -180,7 +181,7 @@ export function buildEscPos(ticket, { ancho: cols = 32, acentos: conAcentos = tr
   text(`${_fecha(ticket.fecha)}\n`)
   if (ticket.cliente_nombre) {
     const cod = ticket.cliente_codigo ? ` (${ticket.cliente_codigo})` : ''
-    text(_wrap(`Cliente: ${ticket.cliente_nombre}${cod}`, cols, 2).join('\n') + '\n')
+    text(partirLineas(`Cliente: ${ticket.cliente_nombre}${cod}`, cols, 2).join('\n') + '\n')
   }
   if (ticket.offline) {
     line()
@@ -194,7 +195,7 @@ export function buildEscPos(ticket, { ancho: cols = 32, acentos: conAcentos = tr
   line()
   for (const it of ticket.items || []) {
     const nombreItem = it.bonificacion ? `${it.nombre} (sin cargo)` : it.nombre
-    for (const l of _wrap(nombreItem, cols, 2)) text(`${l}\n`)
+    for (const l of partirLineas(nombreItem, cols, 2)) text(`${l}\n`)
     const unidad = it.unidad === 'bulto'
       ? (Number(it.unidades_por_bulto) > 1 ? `b x${_cantidad(it.unidades_por_bulto)}` : 'b')
       : 'u'
@@ -228,7 +229,8 @@ export function buildEscPos(ticket, { ancho: cols = 32, acentos: conAcentos = tr
 
   line()
   center()
-  text('¡Gracias por su compra!\n')
+  text('¡Gracias por su compra!\n\n')
+  for (const l of FIRMA_TICKET) text(`${l}\n`)
   push(0x1B, 0x64, 0x03) // feed 3 líneas
   push(0x1D, 0x56, 0x00) // corte
 

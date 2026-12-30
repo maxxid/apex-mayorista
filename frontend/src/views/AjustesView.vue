@@ -30,6 +30,7 @@ const showGuide = ref(false)
 const certContent = ref('')
 const claveGenerada = ref('')
 const pemUpload = ref('')
+const ticketExpanded = ref(false)
 const afipExpanded = ref(false)
 const facturacionExpanded = ref(false)
 const bancariosExpanded = ref(false)
@@ -440,6 +441,7 @@ const config = ref({
     banco_titular: '',
     banco_alias: '',
     pos_carritos_default: '',
+    ticket_nombre: '',
     empresa_nombre: '',
   empresa_domicilio: '',
   empresa_condicion_iva: 'responsable_inscripto',
@@ -541,6 +543,7 @@ async function loadCertInfo() {
 
 const AFIP_BASIC_KEYS = ['afip_mode', 'facturacion_provider', 'afip_cuit', 'afip_pto_vta']
 const BANCOS_KEYS = ['banco_nombre', 'banco_titular', 'banco_alias']
+const TICKET_KEYS = ['ticket_nombre']
 const EMISOR_KEYS = ['empresa_nombre', 'empresa_domicilio', 'empresa_condicion_iva', 'empresa_ingresos_brutos', 'empresa_fecha_inicio']
 const AFIP_ALL_KEYS = [...AFIP_BASIC_KEYS, ...EMISOR_KEYS]
 
@@ -560,6 +563,7 @@ const descs = {
   telegram_bot_token: 'Token del bot de Telegram (lo da @BotFather, va después de "bot")',
   telegram_chat_id: 'Chat ID o ID del canal donde se manda el aviso (lo da @userinfobot)',
   alerta_resumen_diario: 'Manda todos los días a la noche un "todo bien" con el estado de los respaldos. Es la prueba de que las alertas andan',
+  ticket_nombre: 'Nombre comercial que sale arriba del ticket',
   empresa_nombre: 'Razón Social para facturas electrónicas',
   empresa_domicilio: 'Domicilio comercial para facturas',
   empresa_condicion_iva: 'Condición frente al IVA: responsable_inscripto, monotributista, exento',
@@ -1085,6 +1089,31 @@ onMounted(async () => {
           </BaseButton>
           <p class="text-[11px] text-slate-400">Los cambios se aplican al recargar la página</p>
         </div>
+      </div>
+    </BaseCard>
+
+    <BaseCard v-if="!loading">
+      <button class="w-full text-left" :aria-expanded="ticketExpanded" @click="ticketExpanded = !ticketExpanded">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <i class="fa-solid fa-receipt text-brand-600"></i>
+            Ticket
+          </h3>
+          <i :class="['fa-solid fa-chevron-down text-xs transition-transform', ticketExpanded ? 'rotate-180' : '']"></i>
+        </div>
+      </button>
+
+      <div v-if="ticketExpanded" class="mt-4 space-y-4 max-w-lg">
+        <BaseInput
+          v-model="config.ticket_nombre"
+          label="Nombre del negocio"
+          placeholder="Ej: Distribuidora San Martín"
+          hint="Sale arriba de cada ticket. Si lo dejás vacío se usa la razón social."
+          :input-attrs="{ maxlength: 60 }"
+        />
+        <BaseButton variant="primary" :loading="saving" @click="saveConfig(TICKET_KEYS)">
+          <i class="fa-solid fa-floppy-disk"></i> Guardar
+        </BaseButton>
       </div>
     </BaseCard>
 

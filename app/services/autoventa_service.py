@@ -1051,13 +1051,14 @@ def datos_ticket(db: Session, venta_id: int) -> dict:
 
 def datos_negocio(db: Session) -> dict:
     """Datos del negocio para el encabezado del ticket (cacheables offline)."""
-    from app.config import settings
     from app.services import config_service
 
+    def texto(clave: str) -> str:
+        return (config_service.get_config(db, clave) or "").strip()
+
     return {
-        "negocio_nombre": (
-            config_service.get_config(db, "empresa_nombre") or settings.APP_TITLE
-        ),
+        # Nombre comercial (Ajustes > Ticket); si falta, la razón social de facturas.
+        "negocio_nombre": texto("ticket_nombre") or texto("empresa_nombre") or "Apex Mayorista",
         "negocio_direccion": config_service.get_config(db, "empresa_domicilio") or "",
         "negocio_telefono": (
             config_service.get_config(db, "empresa_telefono")

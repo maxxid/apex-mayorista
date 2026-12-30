@@ -359,6 +359,16 @@ def test_autoventa_idempotente_no_duplica(db):
     assert prop.stock_actual == 48.0
 
 
+def test_nombre_del_ticket_se_elige_en_ajustes(db):
+    assert autoventa_service.datos_negocio(db)["negocio_nombre"] == "Apex Mayorista"
+    config_service.set_config(db, "empresa_nombre", "Perez Juan SRL")
+    assert autoventa_service.datos_negocio(db)["negocio_nombre"] == "Perez Juan SRL"
+    config_service.set_config(db, "ticket_nombre", " Distribuidora San Martín ")
+    assert autoventa_service.datos_negocio(db)["negocio_nombre"] == "Distribuidora San Martín"
+    config_service.set_config(db, "ticket_nombre", "  ")
+    assert autoventa_service.datos_negocio(db)["negocio_nombre"] == "Perez Juan SRL"
+
+
 def test_ticket_usa_datos_del_negocio_y_fecha_local(db):
     admin = _admin(db)
     cliente = _cliente(db)

@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
-import { medioLabel } from '@/composables/useBluetoothPrinter'
+import { medioLabel, partirLineas } from '@/composables/useBluetoothPrinter'
+import { FIRMA_TICKET } from '@/config/marca'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -43,7 +44,7 @@ const texto = computed(() => {
     out.push(i + ' '.repeat(Math.max(1, W - i.length - d.length)) + d)
   }
 
-  center(String(t.negocio_nombre || 'VENTA').toUpperCase())
+  partirLineas(String(t.negocio_nombre || 'VENTA').toUpperCase(), W, 2).forEach(center)
   if (t.negocio_direccion) center(t.negocio_direccion)
   if (t.negocio_telefono) center(`Tel. ${t.negocio_telefono}`)
   line()
@@ -79,6 +80,8 @@ const texto = computed(() => {
   }
   line()
   center('¡Gracias por su compra!')
+  out.push('')
+  FIRMA_TICKET.forEach(center)
   return out.join('\n')
 })
 

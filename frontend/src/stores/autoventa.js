@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, reactive, computed } from 'vue'
 import api, { esErrorDeRed } from '@/services/api'
+import { NEGOCIO_POR_DEFECTO } from '@/config/marca'
 import { useToastStore } from '@/stores/toasts'
 import { offlineGet, offlineSet, offlineDel } from '@/services/offlineDb'
 import { calcularDescuentos, round2 as _round2 } from '@/utils/promos'
@@ -961,7 +962,7 @@ export const useAutoventaStore = defineStore('autoventa', () => {
     const descuento = descuentoBultoEntrega.value
     const total = totalEntrega.value
     const ticket = {
-      negocio_nombre: base.negocio_nombre || 'Apex Mayorista',
+      negocio_nombre: base.negocio_nombre || NEGOCIO_POR_DEFECTO,
       negocio_direccion: base.negocio_direccion || '',
       negocio_telefono: base.negocio_telefono || '',
       fecha: new Date().toISOString(),
