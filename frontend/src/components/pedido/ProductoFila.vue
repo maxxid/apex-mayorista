@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import CampoCantidad from './CampoCantidad.vue'
 
 // Un renglón de la vista de lista de Nuevo Pedido, adaptado del POS 2 del
 // minorista. Allá hay un solo precio; acá cada forma de venta tiene su tramo:
@@ -12,7 +13,7 @@ const props = defineProps({
   vendeBulto: { type: Boolean, default: false },
   promo: { type: String, default: '' },
 })
-const emit = defineEmits(['agregar', 'restar', 'detalle'])
+const emit = defineEmits(['agregar', 'restar', 'cantidad', 'detalle'])
 
 const numero = (n) => (Number(n) || 0).toLocaleString('es-AR', { maximumFractionDigits: 2 })
 function plata(n) {
@@ -78,14 +79,18 @@ function etiqueta(t) {
           </span>
           <span v-if="!t.cantidad" class="mas" aria-hidden="true">{{ t.sumar }}</span>
         </button>
-        <!-- El número deja pasar el toque: tocarlo también suma, como en el POS 2. -->
+        <!-- Tocar el precio suma; tocar el número abre el teclado para escribirlo. -->
         <span v-if="t.cantidad > 0" class="pedido">
           <button
             type="button" class="restar"
             :aria-label="t.cantidad <= 1 ? `Quitar ${producto.nombre} por ${t.unidad}` : `Restar ${t.uno} de ${producto.nombre}`"
             @click="emit('restar', producto, t.unidad)"
           ><i class="text-xs" :class="t.cantidad <= 1 ? 'fa-solid fa-trash-can' : 'fa-solid fa-minus'"></i></button>
-          <span :key="t.cantidad" class="contador">{{ numero(t.cantidad) }}</span>
+          <CampoCantidad
+            class="contador" :valor="t.cantidad"
+            :etiqueta="`Cantidad de ${producto.nombre} por ${t.unidad}`"
+            @cambiar="(n) => emit('cantidad', producto, t.unidad, n)"
+          />
         </span>
       </div>
     </div>
@@ -131,12 +136,7 @@ function etiqueta(t) {
 
 .pedido { @apply absolute inset-y-0 right-0 flex items-center pointer-events-none; }
 .restar { @apply pointer-events-auto w-10 h-full flex items-center justify-center rounded-xl active:bg-white/20; }
-.contador {
-  @apply min-w-[1.25rem] pr-2.5 text-center text-[17px] font-extrabold tabular-nums;
-  font-family: 'Plus Jakarta Sans', Inter, sans-serif;
-  animation: contador 280ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-@keyframes contador { from { transform: scale(1.7); } to { transform: scale(1); } }
+.contador { @apply pointer-events-auto w-11 h-10 mr-1 bg-white/15; }
 
 @media (hover: hover) {
   .tramo:not(.activo):hover { @apply border-brand-400; }
@@ -146,6 +146,5 @@ function etiqueta(t) {
 @media (prefers-reduced-motion: reduce) {
   .fila, .tramo, .mas { transition: none; }
   .tramo:has(.sumar:active) { transform: none; }
-  .contador { animation: none; }
 }
 </style>

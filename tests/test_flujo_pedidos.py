@@ -209,3 +209,14 @@ def test_al_entregar_queda_la_fecha_real_y_habitual_sin_borrados(db):
     db.get(Producto, 1).activo = False
     db.commit()
     assert _habitual_data(db, cliente) == []
+
+
+def test_el_pedido_nace_con_fecha_y_se_vacia_de_una(db):
+    datos = router.PedidoCreate(
+        cliente_id=1, fecha_entrega="2027-01-04", items=[{"producto_id": 1, "cantidad": 2}])
+    admin = db.get(Usuario, 1)
+    data = router.crear(datos, db=db, user=admin).data
+    assert data["fecha_entrega"].startswith("2027-01-04")
+    data = router.actualizar(data["id"], router.PedidoUpdate(items=[]), db=db, user=admin).data
+    assert data["items"] == [] and data["total"] == 0 and data["descuento"] == 0
+    assert data["fecha_entrega"].startswith("2027-01-04")

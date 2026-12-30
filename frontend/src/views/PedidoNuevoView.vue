@@ -63,12 +63,7 @@
 
     <!-- Selector de cliente -->
     <div v-if="!cliente" class="space-y-2">
-      <input
-        v-model="busquedaCliente"
-        type="text"
-        placeholder="Buscar por código, nombre, dirección, zona o documento"
-        class="w-full px-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none focus:border-brand-500"
-      />
+      <BuscadorPedido v-model="busquedaCliente" placeholder="Buscar por código, nombre, dirección, zona o documento" />
       <button
         v-if="visitaHoy"
         type="button"
@@ -154,13 +149,7 @@
             @click="cambiarVista"
           ><i :class="enLista ? 'fa-solid fa-table-cells' : 'fa-solid fa-list'"></i><span class="hidden sm:inline">{{ enLista ? 'Grilla' : 'Lista' }}</span></button>
         </div>
-        <input
-          v-if="chip !== 'habitual'"
-          v-model="searchProducto"
-          type="text"
-          placeholder="Buscar producto, marca o código"
-          class="w-full mb-1 px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 outline-none focus:border-brand-500"
-        />
+        <BuscadorPedido v-if="chip !== 'habitual'" v-model="searchProducto" class="mb-1" placeholder="Buscar producto, marca o código" />
       </div>
 
       <!-- Habitual -->
@@ -176,6 +165,7 @@
             v-bind="datosFila(p)"
             @agregar="(prod, unidad) => agregar(prod.id, unidad)"
             @restar="restar"
+            @cantidad="escribirEnLista"
             @detalle="abrirDetalle"
           />
         </template>
@@ -220,6 +210,7 @@
           v-bind="datosFila(p)"
           @agregar="(prod, unidad) => agregar(prod.id, unidad)"
           @restar="restar"
+          @cantidad="escribirEnLista"
           @detalle="abrirDetalle"
         />
         <p v-if="!productosGrid.length" class="text-center text-xs text-slate-400 py-10">{{ cargandoCatalogo ? 'Cargando productos…' : 'Sin productos.' }}</p>
@@ -265,7 +256,7 @@
       <div class="fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-slate-900/95 border-t border-slate-200 dark:border-slate-800 px-3 py-2">
         <div class="max-w-3xl mx-auto flex items-center gap-2">
           <button type="button" class="min-w-0 flex-1 text-left" @click="showCarrito = true">
-            <span class="block text-[10px] text-slate-400 uppercase">🛒 {{ itemsCarrito.length }} ítems<template v-if="guardando"> · guardando…</template></span>
+            <span class="block text-[10px] text-slate-400 uppercase">🛒 {{ itemsCarrito.length }} ítems · ver carrito<template v-if="guardando"> · guardando…</template></span>
             <span class="block text-lg font-mono-data font-bold text-slate-900 dark:text-white">{{ fc(pedido?.total) }}</span>
           </button>
           <button
@@ -281,62 +272,32 @@
       </div>
     </template>
 
-    <!-- Carrito bottom sheet -->
-    <div v-if="showCarrito" class="fixed inset-0 z-40 bg-black/50 flex items-end justify-center" @click.self="showCarrito = false">
-      <div class="w-full max-w-xl bg-white dark:bg-slate-900 rounded-t-2xl p-4 space-y-2 max-h-[80vh] overflow-y-auto">
-        <div class="flex items-center justify-between">
-          <h2 class="font-bold text-sm text-slate-800 dark:text-slate-100">Carrito</h2>
-          <button type="button" class="text-slate-400" @click="showCarrito = false"><i class="fa-solid fa-xmark"></i></button>
-        </div>
-        <div v-for="item in itemsCarrito" :key="item.id" class="flex items-center gap-2 py-1.5 border-b border-slate-100 dark:border-slate-800">
-          <div class="min-w-0 flex-1">
-            <p class="text-xs font-medium text-slate-800 dark:text-slate-100 truncate">
-              {{ item.producto_nombre }}
-              <span v-if="item.es_bonificacion" class="text-[9px] font-bold text-emerald-600">GRATIS</span>
-            </p>
-            <p class="text-[10px] text-slate-400">{{ item.cantidad }} {{ item.unidad_pedido === 'bulto' ? 'bulto(s)' : 'u.' }} × {{ fc(item.precio_unitario) }}</p>
-            <p v-if="item.oferta_info" class="text-[10px] font-semibold text-amber-700 dark:text-amber-300">🏷 {{ item.oferta_info.split(' · oferta #')[0] }}</p>
-          </div>
-          <template v-if="!item.es_bonificacion">
-            <button type="button" class="w-8 h-8 rounded bg-slate-100 dark:bg-slate-800 text-sm" :aria-label="`Quitar uno de ${item.producto_nombre}`" @click="sumar(item, -1)">&minus;</button>
-            <input
-              type="number"
-              min="0"
-              step="any"
-              inputmode="decimal"
-              :value="item.cantidad"
-              :aria-label="`Cantidad de ${item.producto_nombre}`"
-              class="w-14 h-8 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-center text-xs font-mono-data font-bold text-slate-800 dark:text-slate-100"
-              @focus="$event.target.select()"
-              @keyup.enter="$event.target.blur()"
-              @change="escribirCantidad(item, $event)"
-            />
-            <button type="button" class="w-8 h-8 rounded bg-slate-100 dark:bg-slate-800 text-sm" :aria-label="`Agregar uno de ${item.producto_nombre}`" @click="sumar(item, 1)">+</button>
-          </template>
-          <span class="min-w-16 whitespace-nowrap text-right text-xs font-mono-data font-bold">{{ fc(item.subtotal) }}</span>
-          <button v-if="!item.es_bonificacion" type="button" class="w-6 h-6 text-rose-400" @click="quitar(item)"><i class="fa-solid fa-xmark text-xs"></i></button>
-        </div>
-        <p v-if="!itemsCarrito.length" class="text-center text-xs text-slate-400 py-6">Carrito vacío.</p>
-        <p v-for="g in gruposCarrito" :key="g.grupo_id" class="text-[11px] rounded-lg bg-slate-50 dark:bg-slate-800 px-2 py-1.5 text-slate-600 dark:text-slate-300">
-          <strong>{{ g.grupo_nombre }}</strong>: {{ g.unidades }} u.<template v-if="g.bultos"> · {{ g.bultos }} bulto(s) completo(s)</template>
-          <template v-if="g.monto > 0"> · <span class="font-bold text-emerald-600 dark:text-emerald-400">−{{ fc(g.monto) }}</span></template>
-          <template v-if="g.faltan"> · faltan {{ g.faltan }} u. para el próximo precio de bulto</template>
-        </p>
-        <div v-if="pedido" class="grid gap-2 pt-1 sm:grid-cols-2">
-          <label class="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">Entregar el (opcional)
-            <input v-model="fechaEntrega" type="date" :min="hoyLocal()" class="mt-1 w-full px-2 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100" @change="guardarDatos({ fecha_entrega: fechaEntrega || null })" />
-          </label>
-          <label class="block text-[11px] font-semibold text-slate-500 dark:text-slate-400">Nota para depósito y reparto
-            <textarea v-model="nota" rows="1" maxlength="300" placeholder="Ej.: entregar después de las 17" class="mt-1 w-full px-2 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100" @change="guardarDatos({ observaciones: nota })"></textarea>
-          </label>
-        </div>
-        <div class="text-sm space-y-1 pt-1">
-          <div class="flex justify-between text-slate-500"><span>Subtotal</span><span class="font-mono-data">{{ fc(pedido?.subtotal) }}</span></div>
-          <div class="flex justify-between text-rose-500"><span>Descuento</span><span class="font-mono-data">−{{ fc(pedido?.descuento) }}</span></div>
-          <div class="flex justify-between font-bold text-base"><span>Total</span><span class="font-mono-data">{{ fc(pedido?.total) }}</span></div>
-        </div>
-      </div>
-    </div>
+    <!-- Carrito -->
+    <Transition name="hoja" :duration="{ enter: 300, leave: 200 }">
+      <CarritoPedido
+        v-if="showCarrito"
+        :cliente-nombre="cliente?.nombre || ''"
+        :pedido="pedido"
+        :items="lineasCarrito"
+        :grupos="gruposCarrito"
+        :fecha="fechaEntrega"
+        :hoy="hoyLocal()"
+        :nota="nota"
+        :condicion="condicionPago"
+        :guardando="guardando"
+        :confirmando="confirmando"
+        :sin-conexion="!offline.online"
+        @cerrar="showCarrito = false"
+        @sumar="sumar"
+        @cantidad="escribirCantidad"
+        @quitar="quitar"
+        @vaciar="vaciarCarrito"
+        @confirmar="confirmarFlow"
+        @fecha="fijarEntrega"
+        @nota="escribirNota"
+        @condicion="(c) => { condicionPago = c; cambiarCondicion() }"
+      />
+    </Transition>
 
     <!-- Detalle producto -->
     <div v-if="showDetalle" class="fixed inset-0 z-40 bg-black/50 flex items-end sm:items-center justify-center p-2" @click.self="showDetalle = false">
@@ -452,7 +413,10 @@ import { useToastStore } from '@/stores/toasts'
 import { useAuthStore } from '@/stores/auth'
 import { usePedidoNuevoStore, lineaDesdeProducto, recalcularPedidoLocal, claveListaCliente, codigoOffline, nuevaKey } from '@/stores/pedidoNuevo'
 import { formatCurrency as fc } from '@/composables/useUtils'
+import { confirmar } from '@/composables/useConfirmar'
 import ProductoFila from '@/components/pedido/ProductoFila.vue'
+import CarritoPedido from '@/components/pedido/CarritoPedido.vue'
+import BuscadorPedido from '@/components/pedido/BuscadorPedido.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -500,7 +464,7 @@ const cargandoCatalogo = ref(false)
 const sinTerminar = ref({})
 const pendienteEntrega = ref(null)
 const avisoRetomado = ref('')
-const fechaEntrega = ref('')
+const fechaEntrega = ref(hoyLocal())
 const nota = ref('')
 const pendientes = ref(0)
 const guardando = computed(() => pendientes.value > 0)
@@ -622,6 +586,14 @@ function enLinea(p, unidad, cantidad) {
     : [unidad, cantidad]
 }
 
+// Lo que muestra el carrito: cada renglón con los toques que están en camino.
+const lineasCarrito = computed(() => itemsCarrito.value
+  .map(i => ({
+    ...i,
+    visible: i.es_bonificacion ? 0 : r2((Number(i.cantidad) || 0) + (enCamino.value[`${i.producto_id}|${i.unidad_pedido}`] || 0)),
+  }))
+  .filter(i => i.es_bonificacion || i.visible > 0))
+
 const cantidadesPorLinea = computed(() => {
   const suma = { ...enCamino.value }
   for (const i of itemsCarrito.value) {
@@ -655,6 +627,13 @@ function datosFila(p) {
 
 function _lista(resp) { return Array.isArray(resp) ? resp : (resp?.data || []) }
 function _obj(resp) { return resp?.data && !Array.isArray(resp.data) ? resp.data : resp }
+
+// Se entrega en el día salvo que se elija otra fecha; una ya vencida pasa a hoy.
+function entregaVigente(fecha) {
+  const dia = String(fecha || '').slice(0, 10)
+  const hoy = hoyLocal()
+  return dia > hoy ? dia : hoy
+}
 
 function hoyLocal() {
   const d = new Date()
@@ -746,7 +725,7 @@ function r2(valor) {
 function tomarPedido(p) {
   pedido.value = p
   if (p?.condicion_pago) condicionPago.value = p.condicion_pago
-  fechaEntrega.value = (p?.fecha_entrega || '').slice(0, 10)
+  fechaEntrega.value = entregaVigente(p?.fecha_entrega)
   nota.value = p?.observaciones || ''
 }
 
@@ -754,7 +733,7 @@ function limpiarPedido() {
   pedido.value = null
   pendienteEntrega.value = null
   avisoRetomado.value = ''
-  fechaEntrega.value = ''
+  fechaEntrega.value = hoyLocal()
   nota.value = ''
   habitual.value = []
   catalogo.value = []
@@ -889,7 +868,7 @@ function guardarDatosLocal(datos) {
   }
   if ('fecha_entrega' in datos) {
     pedido.value.fecha_entrega = datos.fecha_entrega || null
-    fechaEntrega.value = datos.fecha_entrega ? String(datos.fecha_entrega).slice(0, 10) : ''
+    fechaEntrega.value = entregaVigente(datos.fecha_entrega)
   }
   if ('observaciones' in datos) {
     pedido.value.observaciones = datos.observaciones || null
@@ -912,7 +891,7 @@ function retomarPedidoLocal(c, draft = null) {
     es_local: true,
   })
   if (pedido.value.condicion_pago) condicionPago.value = pedido.value.condicion_pago
-  fechaEntrega.value = String(pedido.value.fecha_entrega || '').slice(0, 10)
+  fechaEntrega.value = entregaVigente(pedido.value.fecha_entrega)
   nota.value = pedido.value.observaciones || ''
   avisoRetomado.value = 'Seguís un pedido guardado en el teléfono. Se envía al confirmar y recuperar la señal.'
 }
@@ -1091,7 +1070,7 @@ function agregar(productoId, unidad = 'unidad', cantidad = 1) {
   return enFila(async () => {
     try {
       if (!pedido.value) {
-        tomarPedido(_obj(await api.post('/api/pedidos', { cliente_id: c.id, condicion_pago: condicionPago.value })))
+        tomarPedido(_obj(await api.post('/api/pedidos', { cliente_id: c.id, condicion_pago: condicionPago.value, fecha_entrega: fechaEntrega.value })))
       }
       pedido.value = _obj(await api.post(`/api/pedidos/${pedido.value.id}/items`, {
         producto_id: productoId,
@@ -1136,25 +1115,72 @@ function _fijarCantidad(buscar, calcular, liberar = () => {}) {
 }
 
 const _porId = (id) => () => itemsCarrito.value.find(i => i.id === id)
-function sumar(item, delta) { return _fijarCantidad(_porId(item.id), (n) => n + delta) }
-function quitar(item) { return _fijarCantidad(_porId(item.id), () => 0) }
-
-function restar(p, unidad) {
-  const visible = cantidadesDe(p)[unidad === 'bulto' ? 'bultos' : 'unidades']
-  if (!(visible > 0)) return
-  // Con "medio bulto" cargado, restar quita lo que hay y no más.
-  const [linea, delta] = enLinea(p, unidad, Math.min(1, visible))
-  const buscar = () => itemsCarrito.value.filter(i => !i.es_bonificacion && i.producto_id === p.id && i.unidad_pedido === linea).pop()
-  const local = modoLocal.value || !offline.online
-  return _fijarCantidad(buscar, (n) => r2(n - delta), local ? undefined : anotar(p.id, linea, -delta))
+function _anotarSiHayRed(productoId, linea, delta) {
+  return modoLocal.value || !offline.online ? undefined : anotar(productoId, linea, delta)
+}
+function sumar(item, delta) {
+  return _fijarCantidad(_porId(item.id), (n) => r2(n + delta), _anotarSiHayRed(item.producto_id, item.unidad_pedido, delta))
+}
+function quitar(item) {
+  return _fijarCantidad(_porId(item.id), () => 0, _anotarSiHayRed(item.producto_id, item.unidad_pedido, -item.visible))
+}
+function escribirCantidad(item, cantidad) {
+  return cantidad > 0 ? sumar(item, r2(cantidad - item.visible)) : quitar(item)
 }
 
-async function escribirCantidad(item, evento) {
-  const campo = evento.target
-  const cantidad = Number(String(campo.value).replace(',', '.'))
-  const ok = campo.value !== '' && Number.isFinite(cantidad) && cantidad >= 0
-    && await _fijarCantidad(_porId(item.id), () => cantidad)
-  if (!ok) campo.value = item.cantidad
+async function vaciarCarrito() {
+  const cuantos = new Set(itemsCarrito.value.filter(i => !i.es_bonificacion).map(i => i.producto_id)).size
+  if (!cuantos) return
+  const ok = await confirmar({
+    titulo: '¿Vaciar el carrito?',
+    texto: `Se ${cuantos === 1 ? 'quita el producto' : `quitan los ${cuantos} productos`} del pedido de ${cliente.value?.nombre}.`,
+    aceptar: 'Vaciar', cancelar: 'Volver', peligro: true,
+  })
+  if (!ok || !pedido.value) return
+  const vaciarLocal = () => {
+    pedido.value.items = []
+    recalcularPedidoLocal(pedido.value)
+    guardarBorradorLocal()
+  }
+  if (modoLocal.value || !offline.online) {
+    asegurarPedidoLocal()
+    vaciarLocal()
+    return
+  }
+  await enFila(async () => {
+    try {
+      pedido.value = _obj(await api.put(`/api/pedidos/${pedido.value.id}`, { items: [] }))
+    } catch (e) {
+      if (!esErrorDeRed(e)) throw e
+      offline.marcarSinRed()
+      pasarALocal()
+      vaciarLocal()
+    }
+  }, 'No se pudo vaciar el carrito')
+}
+
+function visibleEnLista(p, unidad) { return cantidadesDe(p)[unidad === 'bulto' ? 'bultos' : 'unidades'] }
+function restar(p, unidad) {
+  // Con "medio bulto" cargado, restar quita lo que hay y no más.
+  return cambiarEnLista(p, unidad, -Math.min(1, visibleEnLista(p, unidad)))
+}
+function escribirEnLista(p, unidad, cantidad) {
+  return cambiarEnLista(p, unidad, r2(cantidad - visibleEnLista(p, unidad)))
+}
+function cambiarEnLista(p, unidad, cambio) {
+  if (!cambio) return
+  const [linea, delta] = enLinea(p, unidad, cambio)
+  const buscar = () => itemsCarrito.value.filter(i => !i.es_bonificacion && i.producto_id === p.id && i.unidad_pedido === linea).pop()
+  return _fijarCantidad(buscar, (n) => r2(n + delta), _anotarSiHayRed(p.id, linea, delta))
+}
+
+function fijarEntrega(fecha) {
+  fechaEntrega.value = entregaVigente(fecha)
+  return guardarDatos({ fecha_entrega: fechaEntrega.value })
+}
+function escribirNota(texto, guardar) {
+  nota.value = texto
+  if (guardar) guardarDatos({ observaciones: texto })
 }
 
 function guardarDatos(datos) {
@@ -1308,7 +1334,11 @@ async function doConfirmarLocal() {
 
 async function confirmarFlow() {
   await cola
-  if (!pedido.value || confirmando.value) return
+  if (!pedido.value || confirmando.value || !itemsCarrito.value.length) return
+  // Pedido de otro día o abierto desde ayer: la entrega que se ve es la que se guarda.
+  fechaEntrega.value = entregaVigente(fechaEntrega.value)
+  if (String(pedido.value.fecha_entrega || '').slice(0, 10) !== fechaEntrega.value
+    && await fijarEntrega(fechaEntrega.value) === false) return
   if (modoLocal.value || !offline.online) {
     confirmando.value = true
     try { await doConfirmarLocal() } finally { confirmando.value = false }

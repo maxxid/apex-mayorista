@@ -28,7 +28,6 @@ const notificacionesStore = useNotificacionesStore()
 const apiMode = ref('real')
 const apiBaseUrl = ref('')
 const apiLogs = ref([])
-const currentTime = ref('')
 const commandPaletteOpen = ref(false)
 const networkActive = ref(false)
 const shortcutsModalOpen = ref(false)
@@ -38,7 +37,6 @@ const rutasListas = ref(false)
 const transicionPagina = ref({})
 const esMovil = ref(typeof window !== 'undefined' ? window.matchMedia('(max-width: 767px)').matches : false)
 let mediaQueryMovil = null
-let clockInterval = null
 let networkTimeout = null
 let lastTokenCheck = 0
 let swRegistro = null
@@ -260,9 +258,6 @@ onMounted(async () => {
   mediaQueryMovil = window.matchMedia('(max-width: 767px)')
   esMovil.value = mediaQueryMovil.matches
   mediaQueryMovil.addEventListener('change', onMediaQueryMovil)
-  clockInterval = setInterval(() => {
-    currentTime.value = new Date().toLocaleTimeString()
-  }, 1000)
   window.addEventListener('keydown', onKeydown)
   // Hook global de red
   const origFetch = window.fetch
@@ -285,7 +280,6 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  if (clockInterval) clearInterval(clockInterval)
   if (mediaQueryMovil) mediaQueryMovil.removeEventListener('change', onMediaQueryMovil)
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('apex:session-expired', onSessionExpired)
@@ -369,7 +363,6 @@ onUnmounted(() => {
           <main class="flex-1 flex flex-col min-w-0 overflow-hidden">
             <TheHeader
               :api-mode="apiMode"
-              :time="currentTime"
               :network-active="networkActive"
               @toggle-api-mode="toggleApiMode"
               @open-command-palette="openCommandPalette"

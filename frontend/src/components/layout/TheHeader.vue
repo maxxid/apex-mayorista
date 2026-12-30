@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import BaseModal from '@/components/ui/BaseModal.vue'
 import BaseToggle from '@/components/ui/BaseToggle.vue'
@@ -10,7 +10,6 @@ import { useSounds } from '@/composables/useSounds'
 
 const props = defineProps({
   apiMode: { type: String, default: 'real' },
-  time: { type: String, default: '' },
   networkActive: { type: Boolean, default: false }
 })
 
@@ -75,6 +74,12 @@ const settings = reactive({
   autoDownloadCatalogo: false,
   ticketWidth: 80
 })
+
+// El reloj vive acá y no en App: cada segundo redibujaba la pantalla entera y
+// borraba lo que se estaba escribiendo en los campos.
+const time = ref('')
+const reloj = setInterval(() => { time.value = new Date().toLocaleTimeString() }, 1000)
+onUnmounted(() => clearInterval(reloj))
 
 onMounted(() => {
   const saved = localStorage.getItem('apex_lookup_settings')

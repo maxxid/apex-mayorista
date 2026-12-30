@@ -35,3 +35,40 @@ def test_no_cuenta_bonificaciones_y_muestra_bultos_combinados():
 
 def test_respeta_menos_movimiento():
     assert "prefers-reduced-motion: reduce" in FILA
+
+
+CARRITO = (RAIZ / "frontend/src/components/pedido/CarritoPedido.vue").read_text(encoding="utf-8")
+CAMPO = (RAIZ / "frontend/src/components/pedido/CampoCantidad.vue").read_text(encoding="utf-8")
+
+
+def test_el_reloj_no_redibuja_la_pantalla():
+    # Con el reloj en App, cada segundo se borraba lo que se escribía en un campo.
+    app = (RAIZ / "frontend/src/App.vue").read_text(encoding="utf-8")
+    header = (RAIZ / "frontend/src/components/layout/TheHeader.vue").read_text(encoding="utf-8")
+    assert "toLocaleTimeString" not in app
+    assert "clearInterval(reloj)" in header
+
+
+def test_cantidad_se_escribe_en_lista_y_carrito():
+    assert ':value="texto ?? formato(valor)"' in CAMPO
+    assert 'inputmode="decimal"' in CAMPO
+    assert "<CampoCantidad" in FILA and "<CampoCantidad" in CARRITO
+    assert VISTA.count('@cantidad="escribirEnLista"') == 2
+
+
+def test_carrito_vacia_y_confirma():
+    assert 'aria-label="Vaciar carrito"' in CARRITO and "emit('confirmar')" in CARRITO
+    vaciar = VISTA.split("async function vaciarCarrito")[1].split("\nfunction ")[0]
+    assert "peligro: true" in vaciar and "{ items: [] }" in vaciar
+
+
+def test_buscador_se_borra_con_un_toque():
+    buscador = (RAIZ / "frontend/src/components/pedido/BuscadorPedido.vue").read_text(encoding="utf-8")
+    assert 'aria-label="Borrar búsqueda"' in buscador
+    assert VISTA.count("<BuscadorPedido") == 2
+
+
+def test_entrega_en_el_dia_por_defecto():
+    assert "const fechaEntrega = ref(hoyLocal())" in VISTA
+    assert "return dia > hoy ? dia : hoy" in VISTA
+    assert "fecha_entrega: fechaEntrega.value })))" in VISTA

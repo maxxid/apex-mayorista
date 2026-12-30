@@ -130,6 +130,7 @@ class PedidoCreate(BaseModel):
     origen: str = "PREVENTA"
     condicion_pago: Optional[str] = None
     observaciones: Optional[str] = None
+    fecha_entrega: Optional[datetime] = None
     lat: Optional[float] = None
     lng: Optional[float] = None
     items: List[PedidoItemIn] = []
@@ -414,6 +415,8 @@ def crear(
             origen=data.origen, condicion_pago=data.condicion_pago,
             observaciones=data.observaciones,
         )
+        if data.fecha_entrega is not None:
+            pedido.fecha_entrega = data.fecha_entrega
         if data.lat is not None:
             pedido.lat_captura = data.lat
         if data.lng is not None:
