@@ -44,12 +44,12 @@ async function marcarTodas() {
 </script>
 
 <template>
-  <div class="relative" ref="raiz">
+  <div class="relative shrink-0" ref="raiz">
     <button
       type="button"
       aria-label="Avisos"
       :title="`${store.noLeidas} aviso(s) sin leer`"
-      class="relative w-9 h-9 rounded-lg flex items-center justify-center transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+      class="relative w-9 h-9 shrink-0 rounded-lg flex items-center justify-center transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
       :class="store.noLeidas > 0
         ? 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20'
         : 'text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'"
@@ -64,7 +64,7 @@ async function marcarTodas() {
 
     <div
       v-if="store.panelAbierto"
-      class="absolute right-0 mt-2 w-[22rem] max-w-[92vw] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-50 overflow-hidden"
+      class="fixed left-3 right-3 top-[4.5rem] sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-[22rem] sm:max-w-[92vw] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl z-50 overflow-hidden"
     >
       <div class="flex items-center justify-between px-4 py-3 border-b border-slate-100 dark:border-slate-800">
         <span class="text-sm font-semibold text-slate-800 dark:text-white">Avisos</span>

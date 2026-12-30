@@ -100,7 +100,7 @@ function saveSettings() {
 
 <template>
   <header class="bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 h-16 shrink-0 flex items-center justify-between px-4 md:px-6 lg:px-8 z-10 sticky top-0">
-    <div class="flex items-center gap-2 md:gap-3 min-w-0">
+    <div class="flex items-center gap-2 md:gap-3 min-w-0 flex-1">
       <button
         type="button"
         aria-label="Abrir menú"
@@ -113,12 +113,12 @@ function saveSettings() {
         <span class="font-medium">ApexERP</span>
         <i class="fa-solid fa-chevron-right text-[10px] text-slate-300 dark:text-slate-600"></i>
       </nav>
-      <h1 class="text-slate-900 dark:text-white font-semibold text-sm uppercase tracking-wider font-display truncate">
+      <h1 class="min-w-0 text-slate-900 dark:text-white font-semibold text-sm uppercase tracking-wider font-display truncate">
         {{ routeNames[route.name] || route.name || 'Panel' }}
       </h1>
     </div>
 
-    <div class="flex items-center gap-2 sm:gap-4">
+    <div class="flex shrink-0 items-center gap-1.5 sm:gap-4">
       <button
         type="button"
         class="hidden md:flex items-center gap-2 pl-3 pr-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors text-xs"
@@ -143,7 +143,7 @@ function saveSettings() {
         type="button"
         :aria-label="soundsEnabled ? 'Desactivar sonidos' : 'Activar sonidos'"
         :title="soundsEnabled ? 'Sonidos activados' : 'Sonidos desactivados'"
-        class="w-9 h-9 rounded-lg flex items-center justify-center transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+        class="w-9 h-9 shrink-0 rounded-lg flex items-center justify-center transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
         :class="soundsEnabled ? 'text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-900/20' : 'text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'"
         @click="toggleSounds"
       >
@@ -153,7 +153,7 @@ function saveSettings() {
       <button
         type="button"
         aria-label="Ajustes"
-        class="w-9 h-9 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-white transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
+        class="w-9 h-9 shrink-0 rounded-lg flex items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-white transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40"
         @click="showSettings = true"
       >
         <i class="fa-solid fa-gear"></i>

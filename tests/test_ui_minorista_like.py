@@ -113,6 +113,13 @@ def test_marca_sidebar_header_e_index():
     assert ">Simulador<" not in header and ">API Real<" not in header
     assert "pipeline: 'Pipeline'" in header
     assert "autoventa: 'Autoventa'" in header
+    # En mobile el título cede espacio y los iconos de la derecha no se achican.
+    assert "min-w-0 flex-1" in header
+    assert "flex shrink-0 items-center gap-1.5 sm:gap-4" in header
+    campana = _texto(SRC / "components" / "layout" / "NotificationBell.vue")
+    assert 'class="relative shrink-0"' in campana
+    assert "w-9 h-9 shrink-0" in campana
+    assert "fixed left-3 right-3 top-[4.5rem] sm:absolute" in campana
 
     index = _texto(RAIZ / "frontend" / "index.html")
     assert 'name="theme-color" content="#6366f1"' in index
