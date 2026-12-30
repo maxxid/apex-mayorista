@@ -80,6 +80,7 @@ def test_login_y_arranque_sin_parpadeo():
     login = _texto(VISTAS / "LoginView.vue")
     assert "login-bg" in login and "login-card" in login
     assert "Apex Mayorista" in login
+    assert 'placeholder="usuario"' in login and 'placeholder="admin"' not in login
     assert "auth.offline" in login
     assert "Sin conexión con el servidor" in login
     assert "activatingLicense" in login
