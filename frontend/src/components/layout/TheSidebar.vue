@@ -175,7 +175,7 @@ function doLogout() {
             <hr class="border-slate-800/70 my-2">
           </template>
           <template v-else-if="block.type === 'subtitle'">
-            <div v-if="!showCollapsed" class="px-2 py-1 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
+            <div v-if="!showCollapsed" class="px-2 pt-3 pb-1 text-[10px] font-semibold text-slate-500 uppercase tracking-widest">
               {{ block.text }}
             </div>
           </template>
