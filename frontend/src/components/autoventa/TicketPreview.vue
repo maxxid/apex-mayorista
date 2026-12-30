@@ -80,8 +80,6 @@ const texto = computed(() => {
   }
   line()
   center('¡Gracias por su compra!')
-  out.push('')
-  FIRMA_TICKET.forEach(center)
   return out.join('\n')
 })
 
@@ -99,7 +97,9 @@ function imprimirSistema() {
   @page { size: 58mm auto; margin: 2mm; }
   body { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.25; margin: 0; padding: 4mm; white-space: pre-wrap; }
   @media screen { body { width: 58mm; margin: 0 auto; background: #fff; color: #000; } }
-</style></head><body>${seguro}</body></html>`
+  .firma { width: 32ch; margin-top: 1em; text-align: center; }
+  .firma small { font-size: 8px; }
+</style></head><body>${seguro}<div class="firma"><small>${FIRMA_TICKET}</small></div></body></html>`
   w.document.open()
   w.document.write(html)
   w.document.close()
@@ -132,7 +132,12 @@ function imprimirSistema() {
 
           <div class="px-4 overflow-y-auto">
             <div class="mx-auto bg-white text-slate-900 rounded-lg p-3 shadow-inner" style="max-width: 20rem;">
-              <pre class="font-mono text-[11px] leading-snug whitespace-pre overflow-x-auto">{{ texto }}</pre>
+              <div class="overflow-x-auto">
+                <div class="w-fit">
+                  <pre class="font-mono text-[11px] leading-snug whitespace-pre">{{ texto }}</pre>
+                  <p class="mt-3 text-center font-mono text-[8px]">{{ FIRMA_TICKET }}</p>
+                </div>
+              </div>
             </div>
             <p class="text-center text-[10px] text-slate-400 py-2">Vista previa del ticket térmico</p>
           </div>

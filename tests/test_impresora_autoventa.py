@@ -51,8 +51,8 @@ def test_ticket_preview_tiene_fallback_sistema():
 def test_firma_de_apex_al_pie_de_todos_los_tickets():
     marca = _texto(RAIZ / "frontend/src/config/marca.js")
     version = re.search(r"VERSION_SISTEMA = '([^']+)'", marca).group(1)
-    assert "'Sistema Apex'" in marca
-    assert len(f"Mayorista Jujuy v{version}") <= 32, "no entra en papel de 58 mm"
+    assert "`Sist. Apex Jujuy v${VERSION_SISTEMA}`" in marca
+    assert len(f"Sist. Apex Jujuy v{version}") <= 32, "no entra en papel de 58 mm"
     modal = RAIZ / "frontend/src/components/layout/TicketModal.vue"
     for archivo in (PRINTER, PREVIEW, modal):
         assert "FIRMA_TICKET" in _texto(archivo)

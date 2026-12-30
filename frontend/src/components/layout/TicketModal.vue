@@ -87,7 +87,7 @@
           <div class="text-center text-[8px] text-slate-400 mt-3 pt-2 border-t border-slate-200">
             <p>Gracias por su compra</p>
             <p>{{ ticket.fecha }}</p>
-            <p v-for="linea in FIRMA_TICKET" :key="linea">{{ linea }}</p>
+            <p>{{ FIRMA_TICKET }}</p>
           </div>
         </div>
       </div>

@@ -163,6 +163,8 @@ export function buildEscPos(ticket, { ancho: cols = 32, acentos: conAcentos = tr
   // Doble altura (mantiene el ancho de columna). El modo 2x2 reduce el ancho
   // a la mitad y hacía que las líneas de 32/48 columnas se corten en dos.
   const tall = (on) => push(0x1D, 0x21, on ? 0x01 : 0x00)
+  // Fuente B: más chica. La impresora que no la tiene usa la normal, y entra igual.
+  const letraChica = (on) => push(0x1B, 0x4D, on ? 1 : 0)
   const line = () => text('-'.repeat(cols) + '\n')
 
   push(0x1B, 0x40) // init
@@ -230,7 +232,9 @@ export function buildEscPos(ticket, { ancho: cols = 32, acentos: conAcentos = tr
   line()
   center()
   text('¡Gracias por su compra!\n\n')
-  for (const l of FIRMA_TICKET) text(`${l}\n`)
+  letraChica(true)
+  text(`${FIRMA_TICKET}\n`)
+  letraChica(false)
   push(0x1B, 0x64, 0x03) // feed 3 líneas
   push(0x1D, 0x56, 0x00) // corte
 
