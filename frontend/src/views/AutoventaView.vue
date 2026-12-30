@@ -9,6 +9,7 @@ import { formatCurrency as fc, formatCurrencyShort } from '@/composables/useUtil
 import { useOverlayHistory } from '@/composables/useOverlayHistory'
 import { useBuscadorCodigo } from '@/composables/useBuscadorCodigo'
 import { priorizarCodigoInterno } from '@/utils/busquedaProductos'
+import { dotColor } from '@/utils/colorCategoria'
 import ClientBar from '@/components/autoventa/ClientBar.vue'
 import ClientPickerSheet from '@/components/autoventa/ClientPickerSheet.vue'
 import ClientInfoSheet from '@/components/autoventa/ClientInfoSheet.vue'
@@ -202,13 +203,6 @@ const resultadoCount = computed(() => {
   if (esHabituales.value) return lista.value.length
   return buscando.value || seccion.value ? store.catalogoTotal : (store.catalogoCompleto ?? 0)
 })
-
-function dotColor(nombre) {
-  const colores = ['bg-brand-500', 'bg-emerald-500', 'bg-amber-500', 'bg-sky-500', 'bg-rose-500', 'bg-violet-500', 'bg-teal-500', 'bg-orange-500']
-  let hash = 0
-  for (const ch of String(nombre)) hash = (hash * 31 + ch.codePointAt(0)) % 997
-  return colores[hash % colores.length]
-}
 
 function cargarSeccion() {
   if (buscando.value || (seccion.value && !esHabituales.value)) store.cargarCatalogo({ reset: true })

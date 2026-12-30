@@ -57,7 +57,7 @@ def test_buscador_pedido_boton_calculadora_solo_icono():
 def test_pedido_nuevo_calculadora_solo_en_productos_y_busca_codigo_interno():
     v = _texto("views/PedidoNuevoView.vue")
     cliente = re.search(r'<BuscadorPedido v-model="busquedaCliente"[^>]*>', v)
-    producto = re.search(r'<BuscadorPedido v-if="chip !== \'habitual\'" v-model="searchProducto"[^>]*>', v)
+    producto = re.search(r'<BuscadorPedido v-model="searchProducto"[^>]*>', v)
     assert cliente and "calculadora" not in cliente.group(0)
     assert producto and "calculadora" in producto.group(0)
     assert "coincideProducto" in v and "priorizarCodigoInterno" in v

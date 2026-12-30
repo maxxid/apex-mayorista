@@ -394,7 +394,8 @@ onUnmounted(() => {
             @navigate="handleNavigate"
             @close-mobile="menuAbierto = false"
           />
-          <main class="flex-1 flex flex-col min-w-0 overflow-hidden">
+          <!-- Sin barra móvil la pantalla fija su propio encabezado: `clip` no corta el sticky. -->
+          <main class="flex-1 flex flex-col min-w-0" :class="ocultarBarra ? 'overflow-clip' : 'overflow-hidden'">
             <TheHeader
               v-if="!ocultarBarra"
               :api-mode="apiMode"
@@ -403,7 +404,7 @@ onUnmounted(() => {
               @open-command-palette="openCommandPalette"
               @toggle-menu="menuAbierto = !menuAbierto"
             />
-            <div class="flex-1 overflow-y-auto relative scroll-smooth">
+            <div class="flex-1 relative scroll-smooth" :class="ocultarBarra ? '' : 'overflow-y-auto'">
               <div class="p-4 md:p-6 lg:p-8 pt-2 pb-24 md:pb-8">
               <router-view v-slot="{ Component, route }">
                 <Transition

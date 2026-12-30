@@ -14,9 +14,24 @@ def test_se_elige_la_vista_y_queda_guardada():
 
 
 def test_lista_en_habitual_y_en_catalogo():
-    assert VISTA.count("<ProductoFila") == 2
-    assert 'v-for="p in habitualFilas"' in VISTA
-    assert VISTA.count('@restar="restar"') == 2
+    # Un solo listado para todas las solapas: cambia de dónde salen las filas.
+    assert VISTA.count("<ProductoFila") == 1
+    assert "if (seccion.value === 'habitual') return habitualFilas.value" in VISTA
+    assert VISTA.count('@restar="restar"') == 1
+
+
+def test_productos_en_solapas_y_busqueda_en_todo_el_catalogo():
+    assert "buscando ? 'div' : ProductosPorCategoria" in VISTA
+    cuerpo = VISTA.split("const productosGrid = computed")[1].split("const barraEl")[0]
+    assert cuerpo.index("catalogo.value.filter(p => coincideProducto(p, q))") < cuerpo.index("seccion.value")
+
+
+def test_el_buscador_queda_fijo_en_celular():
+    app = (RAIZ / "frontend/src/App.vue").read_text(encoding="utf-8")
+    # Un contenedor con overflow auto/hidden entre medio anula el sticky.
+    assert "ocultarBarra ? 'overflow-clip' : 'overflow-hidden'" in app
+    assert "ocultarBarra ? '' : 'overflow-y-auto'" in app
+    assert 'ref="barraEl" class="sticky top-0' in VISTA
 
 
 def test_el_boton_deja_lugar_a_la_cantidad():
@@ -53,7 +68,7 @@ def test_cantidad_se_escribe_en_lista_y_carrito():
     assert ':value="texto ?? formato(valor)"' in CAMPO
     assert 'inputmode="decimal"' in CAMPO
     assert "<CampoCantidad" in FILA and "<CampoCantidad" in CARRITO
-    assert VISTA.count('@cantidad="escribirEnLista"') == 2
+    assert VISTA.count('@cantidad="escribirEnLista"') == 1
 
 
 def test_carrito_vacia_y_confirma():

@@ -119,8 +119,7 @@
     </div>
 
     <template v-else>
-      <!-- Header sticky compacto -->
-      <div class="sticky top-0 z-20 -mx-1 px-1 pb-1 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur">
+      <div>
         <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3 space-y-1.5">
           <div class="flex items-center gap-2">
             <button type="button" class="w-7 h-7 rounded-lg text-slate-400 shrink-0" @click="cambiarCliente"><i class="fa-solid fa-arrow-left text-xs"></i></button>
@@ -154,123 +153,68 @@
           <span class="flex-1">Ya tiene el pedido {{ pendienteEntrega.numero }} sin entregar, por {{ fc(pendienteEntrega.total) }}.</span>
           <button v-if="pendienteEntrega.estado === 'CONFIRMADO' && !itemsCarrito.length" type="button" class="font-bold underline shrink-0" :disabled="guardando" @click="modificarPendiente">Modificarlo</button>
         </div>
-
-        <!-- Chips + buscador -->
-        <div class="flex items-center gap-1.5">
-        <div class="flex gap-1.5 overflow-x-auto py-2 flex-1 min-w-0">
-          <button
-            v-for="ch in chips"
-            :key="ch.key"
-            type="button"
-            class="shrink-0 px-3 py-1.5 rounded-full text-xs font-bold border transition"
-            :class="chip === ch.key ? 'bg-brand-600 border-brand-600 text-white' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'"
-            @click="cambiarChip(ch.key)"
-          >{{ ch.label }}<span v-if="ch.key === 'carrito'" class="ml-1">{{ itemsCarrito.length }}</span></button>
-        </div>
-          <button
-            type="button"
-            class="shrink-0 h-10 min-w-10 px-2.5 flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-600 dark:text-slate-300"
-            :aria-label="enLista ? 'Ver en grilla' : 'Ver en lista'"
-            :title="enLista ? 'Ver en grilla' : 'Ver en lista'"
-            @click="cambiarVista"
-          ><i :class="enLista ? 'fa-solid fa-table-cells' : 'fa-solid fa-list'"></i><span class="hidden sm:inline">{{ enLista ? 'Grilla' : 'Lista' }}</span></button>
-        </div>
-        <BuscadorPedido v-if="chip !== 'habitual'" v-model="searchProducto" class="mb-1" placeholder="Buscar producto, marca o código" calculadora />
       </div>
 
-      <!-- Habitual -->
-      <div v-if="chip === 'habitual'" class="space-y-2">
-        <div v-if="!habitual.length && !cargandoHabitual" class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 text-center">
-          <p class="text-sm text-slate-500">Este cliente no tiene historial.</p>
-          <button type="button" class="mt-2 text-brand-600 text-xs font-bold" @click="cambiarChip('todo')">Buscar en Todo</button>
-        </div>
-        <template v-if="enLista">
-          <ProductoFila
-            v-for="p in habitualFilas"
-            :key="p.id"
-            v-bind="datosFila(p)"
-            @agregar="(prod, unidad) => agregar(prod.id, unidad)"
-            @restar="restar"
-            @cantidad="escribirEnLista"
-            @detalle="abrirDetalle"
-          />
-        </template>
-        <template v-else>
-        <div
-          v-for="p in habitual"
-          :key="p.producto_id"
-          class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-3"
+      <!-- Buscador fijo: en celular queda arriba al desplazar la lista -->
+      <div ref="barraEl" class="sticky top-0 z-30 -mx-1 px-1 py-2 flex items-center gap-2 bg-slate-50 dark:bg-slate-950">
+        <BuscadorPedido v-model="searchProducto" class="flex-1 min-w-0" placeholder="Buscar producto, marca o código" calculadora />
+        <button
+          type="button"
+          class="shrink-0 h-11 min-w-11 px-2.5 flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-600 dark:text-slate-300"
+          :aria-label="enLista ? 'Ver en grilla' : 'Ver en lista'"
+          :title="enLista ? 'Ver en grilla' : 'Ver en lista'"
+          @click="cambiarVista"
+        ><i :class="enLista ? 'fa-solid fa-table-cells' : 'fa-solid fa-list'"></i><span class="hidden sm:inline">{{ enLista ? 'Grilla' : 'Lista' }}</span></button>
+      </div>
+
+      <!-- Al buscar: resultados de todo el catálogo. Sin buscar: solapas. -->
+      <div ref="listaEl">
+        <component
+          :is="buscando ? 'div' : ProductosPorCategoria"
+          v-bind="buscando ? {} : { secciones, abierta: seccion, topFijo: altoFijo, onAlternar: abrirSeccion }"
         >
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <p class="text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">
-                {{ p.producto_nombre }}
-                <span v-if="ofertaDe(p.producto_id)" class="ml-1 text-[9px] font-bold text-amber-600 bg-amber-100 dark:bg-amber-900/40 px-1 py-0.5 rounded">PROMO</span>
-              </p>
-              <p class="text-[11px] text-slate-400 truncate">{{ [p.marca, p.rubro].filter(Boolean).join(' · ') }}</p>
-            </div>
-            <button type="button" class="text-slate-300 shrink-0" @click="abrirDetalle(p)"><i class="fa-solid fa-circle-info"></i></button>
+          <div v-if="enLista" class="space-y-1.5">
+            <ProductoFila
+              v-for="p in productosGrid"
+              :key="p.id"
+              v-bind="datosFila(p)"
+              @agregar="(prod, unidad) => agregar(prod.id, unidad)"
+              @restar="restar"
+              @cantidad="escribirEnLista"
+              @detalle="abrirDetalle"
+            />
           </div>
-          <p class="text-[11px] text-slate-500 mt-1">
-            <template v-if="vendeUnidadProducto(p)">u <strong class="font-mono-data">{{ fc(p.precio_unidad) }}</strong></template>
-            <template v-if="vendeUnidadProducto(p) && vendeBultoProducto(p)"> · </template>
-            <template v-if="vendeBultoProducto(p)">bulto x{{ p.unidades_por_bulto }} <strong class="font-mono-data">{{ fc(p.precio_bulto) }}</strong></template>
-          </p>
-          <p v-if="textoOferta(p)" class="text-[10px] font-bold text-amber-700 dark:text-amber-300 mt-0.5">🏷 {{ textoOferta(p) }}</p>
-          <div class="flex items-center justify-between gap-2 mt-2">
-            <span class="text-[11px]" :class="colorStock(p.disponible)">Stock {{ p.disponible == null ? '∞' : p.disponible }}</span>
-            <div class="flex gap-1.5">
-              <button v-if="vendeUnidadProducto(p)" type="button" class="flex-1 px-2.5 py-1.5 rounded-lg bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300 text-xs font-bold" @click="agregar(p.producto_id, 'unidad')">+1u</button>
-              <button v-if="vendeBultoProducto(p)" type="button" class="flex-1 px-2.5 py-1.5 rounded-lg bg-brand-600 text-white text-xs font-bold" @click="agregar(p.producto_id, 'bulto')">+1 bulto</button>
+          <div v-else class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+            <div
+              v-for="p in productosGrid"
+              :key="p.id"
+              class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-2.5 flex flex-col"
+            >
+              <div class="flex items-start justify-between gap-1">
+                <button type="button" class="text-left min-w-0 flex-1" @click="abrirDetalle(p)">
+                  <p class="text-xs font-semibold text-slate-800 dark:text-slate-100 leading-tight line-clamp-2">{{ p.nombre }}</p>
+                  <p class="text-[10px] text-slate-400 truncate">{{ p.marca || p.categoria_nombre || '' }}</p>
+                </button>
+                <span v-if="ofertaDe(p.id)" class="text-[9px] font-bold text-amber-600 bg-amber-100 dark:bg-amber-900/40 px-1 py-0.5 rounded shrink-0">🏷</span>
+              </div>
+              <div class="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+                <p v-if="vendeUnidadProducto(p)">u <strong class="font-mono-data">{{ fc(p.precio_unidad) }}</strong></p>
+                <p
+                  v-if="vendeBultoProducto(p)"
+                  :class="vendeUnidadProducto(p) ? 'text-[10px] text-slate-400' : ''"
+                >b×{{ p.unidades_por_bulto }} <strong class="font-mono-data">{{ fc(p.precio_bulto) }}</strong></p>
+                <p v-if="textoOferta(p)" class="text-[10px] font-bold text-amber-700 dark:text-amber-300 mt-0.5">🏷 {{ textoOferta(p) }}</p>
+              </div>
+              <p class="text-[10px] mt-1" :class="colorStock(p.disponible)">Stock {{ p.disponible == null ? '∞' : p.disponible }}</p>
+              <div class="mt-auto pt-1.5 flex gap-1">
+                <button v-if="vendeUnidadProducto(p)" type="button" class="flex-1 py-1.5 rounded-lg bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300 text-[11px] font-bold" @click="agregar(p.id, 'unidad')">+1u</button>
+                <button v-if="vendeBultoProducto(p)" type="button" class="flex-1 py-1.5 rounded-lg bg-brand-600 text-white text-[11px] font-bold" @click="agregar(p.id, 'bulto')">+1b</button>
+              </div>
             </div>
           </div>
-        </div>
-        </template>
-      </div>
-
-      <!-- Todo / Promos en lista -->
-      <div v-else-if="enLista" class="space-y-1.5">
-        <ProductoFila
-          v-for="p in productosGrid"
-          :key="p.id"
-          v-bind="datosFila(p)"
-          @agregar="(prod, unidad) => agregar(prod.id, unidad)"
-          @restar="restar"
-          @cantidad="escribirEnLista"
-          @detalle="abrirDetalle"
-        />
-        <p v-if="!productosGrid.length" class="text-center text-xs text-slate-400 py-10">{{ cargandoCatalogo ? 'Cargando productos…' : 'Sin productos.' }}</p>
-      </div>
-
-      <!-- Todo / Promos en grilla -->
-      <div v-else class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
-        <div
-          v-for="p in productosGrid"
-          :key="p.id"
-          class="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-2.5 flex flex-col"
-        >
-          <div class="flex items-start justify-between gap-1">
-            <button type="button" class="text-left min-w-0 flex-1" @click="abrirDetalle(p)">
-              <p class="text-xs font-semibold text-slate-800 dark:text-slate-100 leading-tight line-clamp-2">{{ p.nombre }}</p>
-              <p class="text-[10px] text-slate-400 truncate">{{ p.marca || p.categoria_nombre || '' }}</p>
-            </button>
-            <span v-if="ofertaDe(p.id)" class="text-[9px] font-bold text-amber-600 bg-amber-100 dark:bg-amber-900/40 px-1 py-0.5 rounded shrink-0">🏷</span>
-          </div>
-          <div class="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300">
-            <p v-if="vendeUnidadProducto(p)">u <strong class="font-mono-data">{{ fc(p.precio_unidad) }}</strong></p>
-            <p
-              v-if="vendeBultoProducto(p)"
-              :class="vendeUnidadProducto(p) ? 'text-[10px] text-slate-400' : ''"
-            >b×{{ p.unidades_por_bulto }} <strong class="font-mono-data">{{ fc(p.precio_bulto) }}</strong></p>
-            <p v-if="textoOferta(p)" class="text-[10px] font-bold text-amber-700 dark:text-amber-300 mt-0.5">🏷 {{ textoOferta(p) }}</p>
-          </div>
-          <p class="text-[10px] mt-1" :class="colorStock(p.disponible)">Stock {{ p.disponible == null ? '∞' : p.disponible }}</p>
-          <div class="mt-auto pt-1.5 flex gap-1">
-            <button v-if="vendeUnidadProducto(p)" type="button" class="flex-1 py-1.5 rounded-lg bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300 text-[11px] font-bold" @click="agregar(p.id, 'unidad')">+1u</button>
-            <button v-if="vendeBultoProducto(p)" type="button" class="flex-1 py-1.5 rounded-lg bg-brand-600 text-white text-[11px] font-bold" @click="agregar(p.id, 'bulto')">+1b</button>
-          </div>
-        </div>
-        <p v-if="!productosGrid.length" class="col-span-2 sm:col-span-3 lg:col-span-4 text-center text-xs text-slate-400 py-10">{{ cargandoCatalogo ? 'Cargando productos…' : 'Sin productos.' }}</p>
+          <p v-if="!productosGrid.length" class="text-center text-xs text-slate-400 py-10">{{ cargandoCatalogo ? 'Cargando productos…' : 'Sin productos.' }}</p>
+        </component>
+        <p v-if="!buscando && cargandoCatalogo && !catalogo.length" role="status" class="text-center text-xs text-slate-400 py-6">Cargando productos…</p>
       </div>
 
       <!-- No compró -->
@@ -432,7 +376,7 @@
 </template>
 
 <script setup>
-import { ref, computed, inject, onMounted } from 'vue'
+import { ref, computed, inject, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api, { esErrorDeRed } from '@/services/api'
 import { useToastStore } from '@/stores/toasts'
@@ -444,8 +388,10 @@ import ProductoFila from '@/components/pedido/ProductoFila.vue'
 import CarritoPedido from '@/components/pedido/CarritoPedido.vue'
 import BuscadorPedido from '@/components/pedido/BuscadorPedido.vue'
 import ClientesPorVisita from '@/components/ui/ClientesPorVisita.vue'
+import ProductosPorCategoria from '@/components/ui/ProductosPorCategoria.vue'
 import { marcarVisita, masRecientePrimero, textoVisita, visitadoEstaSemana } from '@/utils/visitasSemana'
 import { coincideProducto, priorizarCodigoInterno } from '@/utils/busquedaProductos'
+import { dotColor } from '@/utils/colorCategoria'
 
 const route = useRoute()
 const router = useRouter()
@@ -454,24 +400,17 @@ const auth = useAuthStore()
 const offline = usePedidoNuevoStore()
 
 const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo']
-const chips = [
-  { key: 'habitual', label: '🔥 Habitual' },
-  { key: 'todo', label: '📋 Todo' },
-  { key: 'promos', label: '🏷 Promos' },
-  { key: 'carrito', label: '🛒 Carrito' },
-]
-
 const cliente = ref(null)
 const clientes = ref([])
 const busquedaCliente = ref('')
 const pedido = ref(null)
 const condicionPago = ref('CONTRA_ENTREGA')
-const chip = ref('habitual')
+// Solapa abierta: '' (ninguna), 'habitual', 'promos', 'todo' o el id de una categoría.
+const seccion = ref('')
 const habitual = ref([])
 const catalogo = ref([])
 const ofertas = ref([])
 const searchProducto = ref('')
-const cargandoHabitual = ref(false)
 const confirmando = ref(false)
 const showCarrito = ref(false)
 const showWa = ref(false)
@@ -562,16 +501,68 @@ function textoSinClientes(grupo) {
 }
 
 const ofertaIds = computed(() => new Set(ofertas.value.map(o => o.producto_id)))
-const productosGrid = computed(() => {
-  let lista = catalogo.value
-  if (chip.value === 'promos') lista = lista.filter(p => ofertaIds.value.has(p.id))
-  const q = searchProducto.value.trim()
-  if (q) {
-    lista = lista.filter(p => coincideProducto(p, q))
-    lista = priorizarCodigoInterno(lista, q)
+const habitualFilas = computed(() => habitual.value.map(p => ({ ...p, id: p.producto_id, nombre: p.producto_nombre, categoria_nombre: p.rubro })))
+const promos = computed(() => catalogo.value.filter(p => ofertaIds.value.has(p.id)))
+
+// ── Solapas de productos (mismas que Autoventa) ────────────────────────
+const buscando = computed(() => Boolean(searchProducto.value.trim()))
+
+const secciones = computed(() => {
+  const items = []
+  if (habitual.value.length) {
+    items.push({ key: 'habitual', label: 'Habituales del cliente', n: habitual.value.length, icono: 'fa-fire text-amber-500' })
   }
-  return lista
+  if (promos.value.length) {
+    items.push({ key: 'promos', label: 'Promos', n: promos.value.length, icono: 'fa-tag text-amber-500' })
+  }
+  const categorias = new Map()
+  for (const p of catalogo.value) {
+    if (p.categoria_id == null) continue
+    const cat = categorias.get(p.categoria_id)
+    if (cat) cat.n += 1
+    else categorias.set(p.categoria_id, { key: String(p.categoria_id), label: p.categoria_nombre || 'Otros', n: 1, dot: dotColor(p.categoria_nombre || 'Otros') })
+  }
+  items.push(...[...categorias.values()].sort((a, b) => a.label.localeCompare(b.label, 'es')))
+  items.push({ key: 'todo', label: 'Todos los productos', n: catalogo.value.length || null, icono: 'fa-boxes-stacked text-slate-400' })
+  return items
 })
+
+function abrirSeccion(key) {
+  seccion.value = key
+  if (key && key !== 'habitual' && !catalogo.value.length && !cargandoCatalogo.value) cargarCatalogo()
+}
+
+// Al buscar se busca en todo el catálogo, no solo en la solapa abierta.
+const productosGrid = computed(() => {
+  const q = searchProducto.value.trim()
+  if (q) return priorizarCodigoInterno(catalogo.value.filter(p => coincideProducto(p, q)), q)
+  if (seccion.value === 'habitual') return habitualFilas.value
+  if (seccion.value === 'promos') return promos.value
+  if (seccion.value === 'todo') return catalogo.value
+  return catalogo.value.filter(p => String(p.categoria_id) === seccion.value)
+})
+
+const barraEl = ref(null)
+const listaEl = ref(null)
+// Alto del buscador fijo (solo en celular): debajo queda el título de la solapa.
+const altoFijo = ref(0)
+const medidor = new ResizeObserver(() => {
+  const fijo = window.matchMedia('(max-width: 767px)').matches
+  altoFijo.value = fijo && barraEl.value ? barraEl.value.offsetHeight : 0
+})
+watch(barraEl, (el) => {
+  medidor.disconnect()
+  if (el) medidor.observe(el)
+})
+onUnmounted(() => medidor.disconnect())
+
+// El mejor resultado es el primero: tiene que verse sin desplazar.
+watch(() => searchProducto.value.trim(), (q) => {
+  const lista = listaEl.value
+  if (!q || !lista || lista.getBoundingClientRect().top >= altoFijo.value) return
+  lista.style.scrollMarginTop = `${altoFijo.value}px`
+  lista.scrollIntoView({ block: 'start' })
+}, { flush: 'post' })
 
 const gruposCarrito = computed(() => (pedido.value?.descuento_detalle || []).filter(d => d.grupo_id))
 
@@ -610,8 +601,6 @@ function cambiarVista() {
   enLista.value = !enLista.value
   try { localStorage.setItem(CLAVE_VISTA, enLista.value ? 'lista' : 'grilla') } catch { /* sin almacenamiento */ }
 }
-
-const habitualFilas = computed(() => habitual.value.map(p => ({ ...p, id: p.producto_id, nombre: p.producto_nombre })))
 
 // Los toques que todavía no contestó el servidor: la cantidad se ve al instante.
 const enCamino = ref({})
@@ -785,6 +774,7 @@ function limpiarPedido() {
   habitual.value = []
   catalogo.value = []
   searchProducto.value = ''
+  seccion.value = ''
   modoLocal.value = false
   numeroLocal.value = ''
   pedidoOffline.value = false
@@ -950,8 +940,11 @@ async function elegirCliente(c, abierto = null) {
   limpiarPedido()
   cliente.value = c
   condicionPago.value = c.condicion_pago || 'CONTRA_ENTREGA'
-  chip.value = 'habitual'
-  await Promise.all([retomarPedido(c, abierto), cargarHabitual(), cargarCatalogo(), cargarOfertas()])
+  // Lo que el cliente ya compra es lo primero que se ofrece.
+  const abrirHabituales = () => {
+    if (cliente.value?.id === c.id && !seccion.value && habitual.value.length) seccion.value = 'habitual'
+  }
+  await Promise.all([retomarPedido(c, abierto), cargarHabitual().then(abrirHabituales), cargarCatalogo(), cargarOfertas()])
 }
 
 async function retomarPedido(c, abierto) {
@@ -1024,23 +1017,22 @@ async function cambiarCliente() {
 async function cargarHabitual() {
   const c = cliente.value
   if (!c) return
-  cargandoHabitual.value = true
+  if (!offline.online) {
+    const filas = await offline.leerHabitualCache(c.id)
+    if (cliente.value?.id === c.id) habitual.value = filas || []
+    return
+  }
   try {
-    if (!offline.online) {
-      habitual.value = await offline.leerHabitualCache(c.id)
-      return
-    }
-    try {
-      const filas = _lista(await api.get(`/api/clientes/${c.id}/habitual`, { dias: 90 }))
-      if (cliente.value?.id !== c.id) return
-      habitual.value = filas
-      await offline.cachearHabitual(c.id, filas)
-    } catch (e) {
-      if (!esErrorDeRed(e)) { habitual.value = []; return }
-      offline.marcarSinRed()
-      habitual.value = await offline.leerHabitualCache(c.id)
-    }
-  } finally { cargandoHabitual.value = false }
+    const filas = _lista(await api.get(`/api/clientes/${c.id}/habitual`, { dias: 90 }))
+    if (cliente.value?.id !== c.id) return
+    habitual.value = filas
+    await offline.cachearHabitual(c.id, filas)
+  } catch (e) {
+    if (cliente.value?.id !== c.id) return
+    if (!esErrorDeRed(e)) { habitual.value = []; return }
+    offline.marcarSinRed()
+    habitual.value = await offline.leerHabitualCache(c.id) || []
+  }
 }
 
 async function cargarCatalogo() {
@@ -1098,12 +1090,6 @@ async function cargarOfertas() {
       ofertas.value = []
     }
   }
-}
-
-function cambiarChip(key) {
-  if (key === 'carrito') { showCarrito.value = true; return }
-  chip.value = key
-  if (key !== 'habitual' && !catalogo.value.length) cargarCatalogo()
 }
 
 function agregar(productoId, unidad = 'unidad', cantidad = 1) {

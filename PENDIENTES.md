@@ -314,12 +314,18 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 - **Barra inferior:** se quitó el ítem **Caja** de `TheBottomNav.vue` (en el MVP era el único visible y solo ocupaba lugar; Caja sigue en el menú lateral) y la barra no se renderiza si no quedan ítems visibles.
 - **Verificación:** pytest (`tests/test_pipeline_pdf.py` con pypdf: 2-4 páginas, contenido, resumen, permisos, 503 sin reportlab, transición y auditoría; contrato en `tests/test_pipeline_pdf_confirmados.py`) y E2E móvil 390×844 / escritorio 1280×900: sin barra inferior, menú en Confirmado, descarga `pedidos_confirmados_...pdf` (3 tickets) → Confirmado 0 / Preparado +3 con remito impreso, luego `pedidos_confirmados_resumen_...pdf` (resumen + 2 tickets) → Preparado 6; capturas revisadas. Suite completa solo con las 3 fallas preexistentes. Sin errores de consola.
 
+### Nuevo Pedido: productos en solapas — 30/12/2026
+
+- **Solapas:** las mismas de Autoventa (`ProductosPorCategoria.vue`) más **Promos** si hay ofertas activas. Reemplazan los botones Habitual / Todo / Promos / Carrito; al carrito se entra por la barra de abajo. Se arman con el catálogo ya descargado, con y sin conexión.
+- **Búsqueda:** siempre visible y en todo el catálogo.
+- **Buscador fijo en celular:** el encabezado `sticky` no funcionaba por el `overflow` del marco de `App.vue`; en las pantallas `sinBarraMovil` ahora es `clip`. Queda fijo solo el buscador; la ficha del cliente se desplaza.
+- Pruebas: `tests/test_pedido_nuevo_lista.py`.
+
 ### Autoventa: productos en solapas — 30/12/2026
 
 - **Solapas:** reemplazan la tira horizontal de categorías. Orden: **Habituales del cliente** (abierta al elegir cliente si ya compró en 90 días), categorías con productos activos y **Todos los productos**. Se abre una por vez; en celular el título de la abierta queda fijo bajo el encabezado para poder cerrarla desde cualquier punto. Componente `components/ui/ProductosPorCategoria.vue`.
 - **Búsqueda:** siempre en todo el catálogo, sin importar la solapa abierta; al limpiarla vuelve la solapa que estaba. `_categoriaFiltro()` en `stores/autoventa.js`, igual con y sin conexión.
 - **Respuestas viejas:** `cargarCatalogo` descarta la respuesta si ya se abrió otra solapa o cambió la búsqueda.
-- **Pendiente:** replicarlo en Nuevo Pedido cuando el diseño quede aprobado.
 - Pruebas: `tests/test_autoventa_categorias.py`.
 
 ### Autoventa: botón atrás de Android cierra los sheets apilados — 21/12/2026
