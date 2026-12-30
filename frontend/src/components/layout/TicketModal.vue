@@ -40,8 +40,8 @@
               <span class="w-20 text-right">Precio</span>
               <span class="w-20 text-right">Subtotal</span>
             </div>
-            <div v-for="(item, i) in ticket.items" :key="i" class="flex justify-between text-[10px]">
-              <span class="flex-1 truncate">
+            <div v-for="(item, i) in ticket.items" :key="i" class="flex flex-wrap justify-end text-[10px]">
+              <span class="w-full">
                 {{ item.nombre }}
                 <span v-if="item.oferta" class="text-[9px] text-orange-600 font-bold">[{{ item.oferta.tipo === 'porcentaje' ? item.oferta.valor + '% OFF' : item.oferta.tipo === 'monto_fijo' ? '$' + item.oferta.valor + ' OFF' : '2x1' }}]</span>
               </span>
@@ -222,6 +222,11 @@ function printTicket() {
       .pt-2 { padding-top:2px; }
       .space-y-0\\.5 > * + * { margin-top:0.5px; }
       .flex { display:flex; }
+      .flex-wrap { flex-wrap:wrap; }
+      .justify-end { justify-content:flex-end; }
+      .w-full { width:100%; }
+      .uppercase { text-transform:uppercase; }
+      .capitalize { text-transform:capitalize; }
       .flex-col { flex-direction:column; }
       .items-center { align-items:center; }
       .justify-between { justify-content:space-between; }

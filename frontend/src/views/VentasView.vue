@@ -232,9 +232,9 @@ async function abrirDetalleFactura(ventaId) {
 
 function verTicket(row) {
   ticketData.value = {
-    items: row.items || [],
+    items: (row.items || []).map(i => ({ ...i, nombre: i.producto_nombre || i.nombre || 'Producto' })),
     numero: row.numero || `#${row.id}`,
-    fecha: row.fecha || '',
+    fecha: row.fecha ? formatDateTime(row.fecha) : '',
     total: row.total || 0,
     descuento: row.descuento || 0,
     medio_pago: row.medio_pago || '',

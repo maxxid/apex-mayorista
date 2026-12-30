@@ -56,3 +56,11 @@ def test_firma_de_apex_al_pie_de_todos_los_tickets():
     modal = RAIZ / "frontend/src/components/layout/TicketModal.vue"
     for archivo in (PRINTER, PREVIEW, modal):
         assert "FIRMA_TICKET" in _texto(archivo)
+
+
+def test_ticket_de_ventas_lleva_producto_y_fecha_legible():
+    """La API manda `producto_nombre` y fecha ISO en UTC; el ticket usa `nombre`."""
+    vista = _texto(RAIZ / "frontend/src/views/VentasView.vue")
+    ticket = vista.split("function verTicket(row)")[1].split("showTicket.value = true")[0]
+    assert "nombre: i.producto_nombre" in ticket
+    assert "formatDateTime(row.fecha)" in ticket
