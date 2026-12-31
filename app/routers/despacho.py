@@ -414,6 +414,7 @@ def recorrido_preview(data: RecorridoRequest, db: Session = Depends(get_db), use
         "repartos": bloques,
         "paradas_count": sum(b["paradas_count"] for b in bloques),
         "pedidos_count": sum(b["pedidos_count"] for b in bloques),
+        "deposito_configurado": recorrido_service.deposito(db) is not None,
     })
 
 

@@ -72,6 +72,13 @@ def test_mejor_ruta_en_entrego_yo_ordena_mis_repartos_sin_ir_a_repartos():
     assert "Punto de partida" in t and "Usar mi ubicación" in t and "Usar depósito" in t
     assert "navigator.geolocation.getCurrentPosition" in t
     assert "textoDistanciaRuta(r, miRutaInicio ? 'tu ubicación' : 'el depósito')" in t
+    assert "const hayDeposito = computed(() => Boolean(miRuta.value?.preview?.deposito_configurado))" in t
+    assert "const guardandoDeposito = ref(false)" in t
+    assert "async function guardarDepositoRuta()" in t
+    assert "/api/config/ajustes" in t and "clave: 'deposito_lat'" in t and "clave: 'deposito_lng'" in t
+    assert "Guardar como depósito" in t and "Sin depósito configurado: se mide entre paradas" in t
+    assert "{{ inicioRutaTexto }}" in t
+    assert "hayDeposito ? 'Usar depósito' : 'Quitar ubicación'" in t
 
 
 def test_entrego_yo_tiene_buscador_para_muchos_pedidos():
@@ -143,3 +150,4 @@ def test_backend_soltar_libera_planificados_y_en_preparacion_pero_no_cargados():
     assert "class RecorridoRequest(IdsRequest):" in router
     assert "def _inicio_recorrido(data)" in router
     assert "inicio=inicio" in router and "mejorar_pendientes(db, reparto, inicio=inicio)" in router
+    assert '"deposito_configurado": recorrido_service.deposito(db) is not None' in router

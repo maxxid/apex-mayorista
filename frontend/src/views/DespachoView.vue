@@ -51,6 +51,7 @@ const hojaRepartidor = ref('')
 const miRuta = ref(null) // { pedidos, preview, error } para ordenar mis paradas pendientes
 const miRutaInicio = ref(null) // null = depósito de Ajustes; { lat, lng } = mi ubicación actual
 const ubicandoMiRuta = ref(false)
+const guardandoDeposito = ref(false)
 const busquedaMio = ref('')
 const puedePlanificarRuta = computed(() => ['admin', 'encargado'].includes(auth.currentUser?.rol))
 
@@ -505,12 +506,14 @@ function abrirMiRuta() {
   cargarPreviewMiRuta()
 }
 
+const hayDeposito = computed(() => Boolean(miRuta.value?.preview?.deposito_configurado))
+const esAdmin = computed(() => auth.currentUser?.rol === 'admin')
 const inicioRutaTexto = computed(() => {
   if (miRutaInicio.value) return `Mi ubicación (${miRutaInicio.value.lat}, ${miRutaInicio.value.lng})`
   if (miRuta.value?.preview) {
-    return miRuta.value.preview.repartos.some(r => r.con_deposito)
+    return hayDeposito.value
       ? 'Depósito configurado en Ajustes'
-      : 'Sin punto de partida: se mide entre paradas'
+      : 'Sin depósito configurado: se mide entre paradas'
   }
   return 'Depósito configurado en Ajustes'
 })
@@ -552,6 +555,23 @@ function usarDepositoRuta() {
   if (ocupado.value || ubicandoMiRuta.value || !miRutaInicio.value) return
   miRutaInicio.value = null
   cargarPreviewMiRuta()
+}
+
+async function guardarDepositoRuta() {
+  if (!esAdmin.value || !miRutaInicio.value || ocupado.value || ubicandoMiRuta.value || guardandoDeposito.value) return
+  guardandoDeposito.value = true
+  try {
+    const { lat, lng } = miRutaInicio.value
+    await api.put('/api/config/ajustes', { clave: 'deposito_lat', valor: String(lat), descripcion: '' })
+    await api.put('/api/config/ajustes', { clave: 'deposito_lng', valor: String(lng), descripcion: '' })
+    toast.success('Depósito guardado')
+    miRutaInicio.value = null
+    cargarPreviewMiRuta()
+  } catch (e) {
+    toast.error(e?.message || 'No se pudo guardar el depósito')
+  } finally {
+    guardandoDeposito.value = false
+  }
 }
 
 async function cargarPreviewMiRuta() {
@@ -919,9 +939,12 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
               <i class="fa-solid" :class="ubicandoMiRuta ? 'fa-circle-notch fa-spin' : 'fa-location-crosshairs'"></i>{{ ubicandoMiRuta ? 'Ubicando...' : 'Actualizar ubicación' }}
             </button>
             <button type="button" class="pos-btn-ghost flex-1 min-w-0 h-11 px-2 text-xs" :disabled="ocupado || ubicandoMiRuta" @click="usarDepositoRuta">
-              <i class="fa-solid fa-warehouse"></i>Usar depósito
+              <i class="fa-solid fa-warehouse"></i>{{ hayDeposito ? 'Usar depósito' : 'Quitar ubicación' }}
             </button>
           </div>
+          <button v-if="miRutaInicio && esAdmin" type="button" class="pos-btn-ghost w-full h-11 px-3 text-xs" :disabled="ocupado || ubicandoMiRuta || guardandoDeposito" @click="guardarDepositoRuta">
+            <i class="fa-solid" :class="guardandoDeposito ? 'fa-circle-notch fa-spin' : 'fa-floppy-disk'"></i>{{ guardandoDeposito ? 'Guardando...' : 'Guardar como depósito' }}
+          </button>
         </div>
         <div v-if="!miRuta?.preview && !miRuta?.error" class="py-8 text-center text-sm text-slate-400">
           <i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Calculando el mejor orden...

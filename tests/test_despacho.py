@@ -322,6 +322,20 @@ def test_recorrido_acepta_punto_de_partida_elegido(db):
         router.recorrido_preview(router.RecorridoRequest(pedido_ids=pedidos, inicio_lat=100, inicio_lng=-65), db=db, user=_u(db, 3))
 
 
+def test_recorrido_preview_informa_si_el_deposito_esta_configurado(db):
+    from app.services import config_service
+
+    ids = _clientes_en_linea(db)
+    pedidos = _pedidos_en_linea(db, ids)
+    router.hoja_ruta(router.HojaRutaRequest(pedido_ids=pedidos, repartidor_id=3), db=db, user=_u(db, 1))
+    preview = router.recorrido_preview(_ids(*pedidos), db=db, user=_u(db, 3)).data
+    assert preview["deposito_configurado"] is False
+    config_service.set_config(db, "deposito_lat", "-24.0", "")
+    config_service.set_config(db, "deposito_lng", "-65.0", "")
+    preview = router.recorrido_preview(_ids(*pedidos), db=db, user=_u(db, 3)).data
+    assert preview["deposito_configurado"] is True
+
+
 def test_recorrido_respeta_las_paradas_ya_visitadas(db):
     ids = _clientes_en_linea(db)
     pedidos = _pedidos_en_linea(db, ids)
