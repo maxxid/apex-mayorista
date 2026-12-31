@@ -417,6 +417,24 @@ def ordenar_recorrido(
     return RespuestaData(data=_reparto_to_dict(reparto), message="Recorrido ordenado")
 
 
+@router.post("/{reparto_id}/mejorar-recorrido", response_model=RespuestaData)
+def mejorar_recorrido(
+    reparto_id: int,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_GESTION)),
+):
+    """Reordena por recorrido aprendido o, si no hay historia, por cercanía."""
+    reparto = _reparto_editable(db, reparto_id)
+    if reparto.estado not in reparto_service.ESTADOS_EDITABLES:
+        raise HTTPException(status_code=400, detail="El reparto ya salió: no se cambia el orden")
+    plan = recorrido_service.mejorar(db, reparto)
+    mensaje = {
+        recorrido_service.APRENDIDO: "Paradas ordenadas según el recorrido de la zona",
+        recorrido_service.CERCANIA: "Paradas ordenadas por cercanía",
+    }.get(plan["metodo"], "No hay ubicaciones cargadas: se mantuvo el orden")
+    return RespuestaData(data=_reparto_to_dict(reparto), message=mensaje)
+
+
 @router.post("/{reparto_id}/armar-por-zona", response_model=RespuestaData)
 def armar_por_zona(
     reparto_id: int,

@@ -116,7 +116,8 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 - "Los llevo yo" crea el reparto a nombre de quien toca y lo deja en la calle en un solo paso. Preventista y repartidor ven y llevan pedidos de cualquiera; entregar y rendir, solo lo propio.
 - Usa los mismos repartos, entregas y caja de siempre. Pipeline, Repartos y Hoja de Ruta siguen igual.
 - **Remitos:** los botones "Remito/Remitos" abren un modal con **PDF** o **Impresora BT** (remito térmico ESC/POS por pedido; al imprimir queda marcado `remito_impreso`). En **Por entregar** cada tarjeta suma un botón chico de ubicación que abre Google Maps.
-- **Falta:** botón para armar automáticamente la mejor hoja de ruta (optimizar el orden de las paradas), recorrido y ruta, y decidir qué pestañas viejas se ocultan cuando Despacho esté probado.
+- **Mejor hoja de ruta:** en **Por entregar** (admin/encargado), "Mejor ruta" muestra una vista previa de las paradas ordenadas, la distancia aproximada y permite asignar repartidor. Crea un reparto **Planificado** y abre Repartos en ese reparto. Ordena por recorrido aprendido de la zona o, si no hay historia, por cercanía (vecino más cercano + 2-opt con las ubicaciones de los clientes). "Los llevo yo" también nace con ese orden y en Repartos está "Mejorar recorrido".
+- **Falta:** optimización con calles reales (hoy la cercanía se mide en línea recta), recorrido y ruta, y decidir qué pestañas viejas se ocultan cuando Despacho esté probado.
 
 ### UI alineada con Apex Minorista (29/12/2026)
 

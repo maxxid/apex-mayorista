@@ -28,6 +28,11 @@ SEGUNDOS_MINIMOS_ENTRE_PARADAS = 60
 ESTADOS_VISITADOS = ("ENTREGADO", "PARCIAL", "RECHAZADO")
 
 APRENDIDO, UBICADO, SIN_DATO = "APRENDIDO", "UBICADO", "SIN_DATO"
+OPTIMIZADO = "OPTIMIZADO"
+CERCANIA, SIN_DATOS = "CERCANIA", "SIN_DATOS"
+# Arriba de esto la búsqueda exhaustiva de 2-opt se vuelve pesada y no aporta
+# tanto: las zonas reales suelen tener bastante menos paradas.
+MAX_PARADAS_DOS_OPT = 60
 Punto = Tuple[float, float]
 
 
@@ -189,20 +194,8 @@ def _insertar_cerca(orden: List[int], cliente_id: int, puntos: Dict[int, Punto])
     return True
 
 
-def sugerir(db: Session, reparto: Reparto) -> Optional[dict]:
-    """Orden sugerido para el reparto. ``None`` si no tiene zona.
-
-    ``recorridos`` es de cuántos repartos se aprendió: con 0 no hay nada que
-    sugerir y se respeta el orden que ya tiene.
-    """
-    if not reparto.zona_id:
-        return None
-    paradas = sorted(reparto.pedidos, key=lambda rp: (rp.orden or 0, rp.id))
-    actuales = list(dict.fromkeys(rp.pedido.cliente_id for rp in paradas if rp.pedido))
-    recorridos = recorridos_hechos(db, reparto.zona_id, excluir_reparto_id=reparto.id)
-    if not recorridos:
-        return {"recorridos": 0, "clientes": actuales, "origen": {}}
-
+def _combinar_aprendido(db: Session, actuales: List[int], recorridos: List[List[int]]) -> Tuple[List[int], Dict[int, str]]:
+    """Mezcla el orden habitual de la zona con los clientes nuevos."""
     habitual = orden_habitual(recorridos)
     presentes = set(actuales)
     origen = {c: APRENDIDO for c in habitual if c in presentes}
@@ -220,11 +213,172 @@ def sugerir(db: Session, reparto: Reparto) -> Optional[dict]:
                 origen[cliente_id] = SIN_DATO
                 al_final.append(cliente_id)
         orden += al_final
+    return [c for c in orden if c in presentes], origen
+
+
+# ── Mejor recorrido para una zona sin historia (o para mejorarlo) ───────────
+# Sin coordenadas de depósito, se busca el camino abierto más corto entre las
+# paradas: vecino más cercano desde cada inicio posible y después 2-opt. Es una
+# heurística, no la ruta exacta de calles, pero evita cruzar la ciudad ida y
+# vuelta cuando la zona todavía no tiene recorrido aprendido.
+
+def _matriz_distancias(ids: List[int], puntos: Dict[int, Punto]) -> List[List[float]]:
+    return [[distancia_km(puntos[a], puntos[b]) for b in ids] for a in ids]
+
+
+def _vecino_mas_cercano(inicio: int, dist: List[List[float]]) -> List[int]:
+    n = len(dist)
+    usados = [False] * n
+    orden = [inicio]
+    usados[inicio] = True
+    actual = inicio
+    for _ in range(n - 1):
+        mejor, mejor_d = -1, float("inf")
+        fila = dist[actual]
+        for j in range(n):
+            if not usados[j] and fila[j] < mejor_d:
+                mejor, mejor_d = j, fila[j]
+        orden.append(mejor)
+        usados[mejor] = True
+        actual = mejor
+    return orden
+
+
+def _costo_orden(orden: List[int], dist: List[List[float]]) -> float:
+    return sum(dist[a][b] for a, b in zip(orden, orden[1:]))
+
+
+def _dos_opt(orden: List[int], dist: List[List[float]]) -> List[int]:
+    """Invierte tramos mientras el camino abierto se acorte."""
+    n = len(orden)
+    if n < 4:
+        return orden
+    mejora = True
+    vueltas = 0
+    while mejora and vueltas < 100:
+        mejora = False
+        vueltas += 1
+        for i in range(1, n - 1):
+            for j in range(i + 1, n):
+                a, b = orden[i - 1], orden[i]
+                c = orden[j]
+                d = orden[j + 1] if j + 1 < n else None
+                antes = dist[a][b] + (dist[c][d] if d is not None else 0.0)
+                despues = dist[a][c] + (dist[b][d] if d is not None else 0.0)
+                if despues + 1e-9 < antes:
+                    orden[i:j + 1] = reversed(orden[i:j + 1])
+                    mejora = True
+    return orden
+
+
+def _optimizar_por_cercania(actuales: List[int], puntos: Dict[int, Punto]) -> Tuple[List[int], Dict[int, str]]:
+    ubicados = [c for c in actuales if c in puntos]
+    sin_dato = [c for c in actuales if c not in puntos]
+    origen = {c: OPTIMIZADO for c in ubicados}
+    origen.update({c: SIN_DATO for c in sin_dato})
+    if len(ubicados) <= 2:
+        return ubicados + sin_dato, origen
+
+    dist = _matriz_distancias(ubicados, puntos)
+    mejor, mejor_costo = None, float("inf")
+    for inicio in range(len(ubicados)):
+        ruta = _vecino_mas_cercano(inicio, dist)
+        costo = _costo_orden(ruta, dist)
+        if costo < mejor_costo - 1e-9:
+            mejor, mejor_costo = ruta, costo
+    if len(ubicados) <= MAX_PARADAS_DOS_OPT:
+        mejor = _dos_opt(mejor, dist)
+    return [ubicados[i] for i in mejor] + sin_dato, origen
+
+
+def _distancia_entre_paradas(clientes: List[int], puntos: Dict[int, Punto]) -> float:
+    ubicados = [c for c in clientes if c in puntos]
+    if len(ubicados) < 2:
+        return 0.0
+    return round(sum(distancia_km(puntos[a], puntos[b]) for a, b in zip(ubicados, ubicados[1:])), 1)
+
+
+def planificar(
+    db: Session,
+    cliente_ids: List[int],
+    zona_id: Optional[int] = None,
+    excluir_reparto_id: Optional[int] = None,
+) -> dict:
+    """Mejor orden conocido para estos clientes.
+
+    - Con recorrido aprendido en la zona: manda lo aprendido y los clientes
+      nuevos se insertan donde menos desvían (igual que siempre).
+    - Sin historia: se ordena por cercanía con coordenadas (vecino más cercano
+      + 2-opt). Los clientes sin ubicación van al final.
+    - ``metodo`` dice cuál se usó: APRENDIDO, CERCANIA o SIN_DATOS.
+    """
+    actuales: List[int] = []
+    for cliente_id in cliente_ids:
+        if cliente_id is not None and cliente_id not in actuales:
+            actuales.append(cliente_id)
+    if not actuales:
+        return {
+            "clientes": [], "origen": {}, "recorridos": 0, "metodo": SIN_DATOS,
+            "distancia_km": 0.0, "con_ubicacion": 0, "sin_ubicacion": 0, "ubicados": [],
+        }
+
+    recorridos = recorridos_hechos(db, zona_id, excluir_reparto_id=excluir_reparto_id) if zona_id else []
+    puntos = ubicaciones(db, actuales)
+    if recorridos:
+        clientes, origen = _combinar_aprendido(db, actuales, recorridos)
+        metodo = APRENDIDO
+    else:
+        clientes, origen = _optimizar_por_cercania(actuales, puntos)
+        metodo = CERCANIA if any(c in puntos for c in actuales) else SIN_DATOS
     return {
-        "recorridos": len(recorridos),
-        "clientes": [c for c in orden if c in presentes],
+        "clientes": clientes,
         "origen": origen,
+        "recorridos": len(recorridos),
+        "metodo": metodo,
+        "distancia_km": _distancia_entre_paradas(clientes, puntos),
+        "con_ubicacion": sum(1 for c in actuales if c in puntos),
+        "sin_ubicacion": sum(1 for c in actuales if c not in puntos),
+        "ubicados": [c for c in actuales if c in puntos],
     }
+
+
+def mejorar(db: Session, reparto: Reparto) -> dict:
+    """Aplica el mejor orden al reparto (aprendido o por cercanía)."""
+    paradas = sorted(reparto.pedidos, key=lambda rp: (rp.orden or 0, rp.id))
+    actuales = list(dict.fromkeys(rp.pedido.cliente_id for rp in paradas if rp.pedido))
+    plan = planificar(db, actuales, zona_id=reparto.zona_id, excluir_reparto_id=reparto.id)
+    lugar = {c: i for i, c in enumerate(plan["clientes"])}
+    ordenadas = sorted(
+        paradas,
+        key=lambda rp: (
+            lugar.get(rp.pedido.cliente_id if rp.pedido else None, len(lugar)),
+            rp.orden or 0, rp.id,
+        ),
+    )
+    if [rp.id for rp in ordenadas] != [rp.id for rp in paradas]:
+        for i, rp in enumerate(ordenadas, start=1):
+            rp.orden = i
+        db.commit()
+        db.refresh(reparto)
+    return plan
+
+
+def sugerir(db: Session, reparto: Reparto) -> Optional[dict]:
+    """Orden sugerido para el reparto. ``None`` si no tiene zona.
+
+    ``recorridos`` es de cuántos repartos se aprendió: con 0 no hay nada que
+    sugerir y se respeta el orden que ya tiene (el armado por cercanía se hace
+    aparte con ``mejorar``).
+    """
+    if not reparto.zona_id:
+        return None
+    paradas = sorted(reparto.pedidos, key=lambda rp: (rp.orden or 0, rp.id))
+    actuales = list(dict.fromkeys(rp.pedido.cliente_id for rp in paradas if rp.pedido))
+    recorridos = recorridos_hechos(db, reparto.zona_id, excluir_reparto_id=reparto.id)
+    if not recorridos:
+        return {"recorridos": 0, "clientes": actuales, "origen": {}}
+    clientes, origen = _combinar_aprendido(db, actuales, recorridos)
+    return {"recorridos": len(recorridos), "clientes": clientes, "origen": origen}
 
 
 def ordenar(db: Session, reparto: Reparto) -> Optional[dict]:

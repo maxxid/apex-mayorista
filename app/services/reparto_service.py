@@ -402,7 +402,7 @@ def armar_por_zona_y_dia(
         db.rollback()
         raise
     db.refresh(reparto)
-    recorrido_service.ordenar(db, reparto)
+    recorrido_service.mejorar(db, reparto)
     return reparto
 
 

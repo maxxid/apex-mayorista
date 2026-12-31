@@ -43,12 +43,16 @@ const caidos = ref(null) // rechazados y anulados
 const remito = ref(null) // pedidos a sacar: PDF o impresora Bluetooth
 const remitoTrabajando = ref('') // 'pdf' | 'bt' mientras se genera o imprime
 const negocio = ref({})
+const hojaRuta = ref(null) // { pedidos, preview, error } para armar la mejor hoja de ruta
+const hojaRepartidor = ref('')
+const puedePlanificarRuta = computed(() => ['admin', 'encargado'].includes(auth.currentUser?.rol))
 
 useOverlayHistory(() => [
   { key: 'lugar', abierto: lugar.value !== null, cerrar: () => { lugar.value = null } },
   { key: 'lista', abierto: lista.value !== null, cerrar: () => { lista.value = null } },
   { key: 'caidos', abierto: caidos.value !== null, cerrar: () => { caidos.value = null } },
   { key: 'remito', abierto: remito.value !== null, cerrar: cerrarRemito },
+  { key: 'hojaRuta', abierto: hojaRuta.value !== null, cerrar: cerrarHojaRuta },
   { key: 'entrega', abierto: entregando.value !== null, cerrar: () => { entregando.value = null } },
 ])
 
@@ -360,6 +364,71 @@ async function imprimirRemitosBt() {
   }
 }
 
+function cerrarHojaRuta() {
+  if (!ocupado.value) {
+    hojaRuta.value = null
+    hojaRepartidor.value = ''
+  }
+}
+
+function abrirHojaRuta(ps) {
+  if (ocupado.value || !ps?.length || !puedePlanificarRuta.value) return
+  hojaRepartidor.value = ''
+  hojaRuta.value = { pedidos: ps, preview: null, error: '' }
+  cargarPreviewHojaRuta()
+}
+
+async function cargarPreviewHojaRuta() {
+  const actual = hojaRuta.value
+  if (!actual || ocupado.value) return
+  ocupado.value = true
+  actual.error = ''
+  actual.preview = null
+  try {
+    const preview = await api.post('/api/despacho/hoja-ruta/preview', { pedido_ids: ids(actual.pedidos) })
+    if (hojaRuta.value === actual) actual.preview = preview
+  } catch (e) {
+    if (hojaRuta.value === actual) actual.error = e?.message || 'No se pudo calcular la hoja de ruta'
+  } finally {
+    ocupado.value = false
+  }
+}
+
+function textoMetodoRuta(p) {
+  if (!p) return ''
+  if (p.metodo === 'APRENDIDO') {
+    const n = Number(p.recorridos) || 0
+    return n > 0
+      ? `Recorrido aprendido ${n === 1 ? 'del último reparto' : `de los últimos ${n} repartos`} de la zona.`
+      : 'Recorrido aprendido de la zona.'
+  }
+  if (p.metodo === 'CERCANIA') return 'Paradas ordenadas por cercanía.'
+  return 'Sin ubicaciones cargadas: se respeta el orden de los pedidos.'
+}
+
+async function crearHojaRuta() {
+  const actual = hojaRuta.value
+  if (!actual?.preview || ocupado.value) return
+  ocupado.value = true
+  try {
+    const resp = await api.post('/api/despacho/hoja-ruta', {
+      pedido_ids: ids(actual.pedidos),
+      repartidor_id: hojaRepartidor.value ? Number(hojaRepartidor.value) : null,
+    })
+    const data = resp?.reparto_id != null ? resp : (resp?.data || resp)
+    const repartoId = data?.reparto_id
+    toast.success(`Hoja de ruta #${repartoId} armada con ${data?.paradas || actual.preview.paradas_count} parada(s)`)
+    hojaRuta.value = null
+    hojaRepartidor.value = ''
+    await cargar(true)
+    if (repartoId) router.push({ path: '/repartos', query: { reparto: repartoId } })
+  } catch (e) {
+    toast.error(e?.message || 'No se pudo armar la hoja de ruta')
+  } finally {
+    ocupado.value = false
+  }
+}
+
 async function alEntregar({ pedido, estado }) {
   entregando.value = null
   toast.success({ ENTREGADO: 'Entregado. Ya está en Ventas.', PARCIAL: 'Entregado en parte. El resto vuelve a Por entregar.', RECHAZADO: 'Anotado como rechazado.', REPROGRAMADO: 'Vuelve a Por entregar.' }[estado])
@@ -538,6 +607,7 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
           <template v-else>
             <button type="button" class="pos-btn-ghost flex-1 h-11 text-sm" :disabled="ocupado || !paraMasivo.length" @click="verMercaderia"><i class="fa-solid fa-list-check"></i>Mercadería</button>
             <button type="button" class="pos-btn-ghost flex-1 h-11 text-sm" :disabled="ocupado || !paraMasivo.length" @click="abrirRemito(paraMasivo)"><i class="fa-solid fa-print"></i>Remitos</button>
+            <button v-if="solapa === 'entregar' && puedePlanificarRuta" type="button" class="pos-btn-ghost flex-1 h-11 text-sm" :disabled="ocupado || !paraMasivo.length" @click="abrirHojaRuta(paraMasivo)"><i class="fa-solid fa-route"></i>Mejor ruta</button>
           </template>
         </div>
         <button type="button" class="pos-btn-primary w-full h-14 text-base" :disabled="ocupado || !paraMasivo.length" @click="avance.accion(paraMasivo)">
@@ -582,6 +652,53 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
         <p v-if="!printer.supported.value" class="text-center text-xs text-amber-200/80">
           Este navegador no soporta impresora Bluetooth. Usá PDF desde Chrome en Android.
         </p>
+      </div>
+    </PosSheet>
+    <PosSheet :model-value="hojaRuta !== null" titulo="Mejor hoja de ruta" :bloqueada="ocupado" @update:model-value="cerrarHojaRuta">
+      <div class="px-4 pt-1 pb-5 space-y-3">
+        <div v-if="!hojaRuta?.preview && !hojaRuta?.error" class="py-8 text-center text-sm text-slate-400">
+          <i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Calculando el mejor orden...
+        </div>
+        <template v-else-if="hojaRuta?.error">
+          <p class="rounded-xl border border-rose-400/25 bg-rose-500/10 p-3 text-sm text-rose-200">{{ hojaRuta.error }}</p>
+          <button type="button" class="pos-btn-ghost w-full h-12 text-sm" :disabled="ocupado" @click="cargarPreviewHojaRuta">Reintentar</button>
+        </template>
+        <template v-else-if="hojaRuta?.preview">
+          <p class="text-sm text-slate-400">
+            {{ hojaRuta.preview.paradas_count }} parada(s) · {{ hojaRuta.preview.pedidos_count }} pedido(s)
+          </p>
+          <div class="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-xs text-slate-300 space-y-1">
+            <p><i class="fa-solid fa-route mr-1.5 text-emerald-300"></i>{{ textoMetodoRuta(hojaRuta.preview) }}</p>
+            <p v-if="hojaRuta.preview.con_ubicacion > 1" class="text-slate-400">
+              Distancia aproximada entre paradas: {{ hojaRuta.preview.distancia_km }} km
+            </p>
+            <p v-if="hojaRuta.preview.sin_ubicacion" class="text-amber-200">
+              {{ hojaRuta.preview.sin_ubicacion }} parada(s) sin ubicación: quedan al final.
+            </p>
+          </div>
+          <ol class="space-y-1.5 max-h-[46dvh] overflow-y-auto overscroll-contain pr-1">
+            <li v-for="p in hojaRuta.preview.paradas" :key="p.cliente_id" class="flex items-start gap-2.5 rounded-xl border border-white/[0.07] bg-slate-900/60 px-3 py-2.5">
+              <span class="mt-0.5 w-6 h-6 shrink-0 rounded-full bg-brand-600 text-white text-[11px] font-bold flex items-center justify-center">{{ p.orden }}</span>
+              <span class="min-w-0 flex-1">
+                <span class="block text-sm font-semibold text-slate-100 break-words">{{ p.cliente_nombre }}<template v-if="p.pedidos_count > 1"> · {{ p.pedidos_count }} pedidos</template></span>
+                <span class="block text-xs text-slate-400 truncate">{{ p.direccion || 'Sin dirección' }}</span>
+                <span v-if="!p.con_ubicacion" class="text-[11px] text-amber-300">Sin ubicación</span>
+              </span>
+              <span class="shrink-0 text-xs font-mono-data text-slate-300">{{ fc(p.total) }}</span>
+            </li>
+          </ol>
+          <label v-if="hojaRuta.preview.repartidores?.length" class="block text-xs font-semibold text-slate-400">
+            Repartidor (opcional)
+            <select v-model="hojaRepartidor" class="pos-input !bg-slate-900 h-11 px-3 mt-1 text-sm">
+              <option value="">Sin asignar</option>
+              <option v-for="u in hojaRuta.preview.repartidores" :key="u.id" :value="u.id">{{ u.nombre }}</option>
+            </select>
+          </label>
+          <button type="button" class="pos-btn-primary w-full h-14 text-base" :disabled="ocupado" @click="crearHojaRuta">
+            <i class="fa-solid" :class="ocupado ? 'fa-circle-notch fa-spin' : 'fa-route'"></i>Armar hoja de ruta
+          </button>
+          <p class="text-center text-[11px] text-slate-500">Queda en Repartos para asignar, preparar y salir.</p>
+        </template>
       </div>
     </PosSheet>
     <EntregaHoja :pedido="entregando" @cerrar="entregando = null" @listo="alEntregar" @fallo="alFallar" />

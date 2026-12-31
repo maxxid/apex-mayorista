@@ -12,6 +12,7 @@ from app.database import Base
 from app.models.cliente import Cliente
 from app.models.lista_precio import ListaPrecio
 from app.models.pedido import Pedido
+from app.models.reparto import Reparto
 from app.models.usuario import Sucursal, Usuario
 from app.models.zona import Zona
 from app.routers import repartos
@@ -179,6 +180,35 @@ def test_agregar_respeta_lo_acomodado_a_mano(db, abcd):
     enc = db.query(Usuario).first()
     repartos.ordenar_recorrido(r.id, db, enc)
     assert _nombres(r) == "ABCDX"
+
+
+def test_mejorar_recorrido_ordena_por_cercania_sin_historia(db):
+    a = _cliente(db, "A", -24.00, -65.0)
+    b = _cliente(db, "B", -24.03, -65.0)
+    c = _cliente(db, "C", -24.01, -65.0)
+    r = reparto_service.crear(db, HOY, zona=db.get(Zona, 1))
+    for cli in (a, b, c):
+        reparto_service.agregar_pedido(db, r, _pedido(db, cli))
+    assert _nombres(r) == "ABC", "el orden de carga no es el mejor recorrido"
+
+    plan = rs.mejorar(db, r)
+    assert plan["metodo"] == rs.CERCANIA
+    assert _nombres(r) == "ACB"
+    assert plan["distancia_km"] > 0
+
+    enc = db.query(Usuario).filter(Usuario.rol == "encargado").first()
+    repartos.mejorar_recorrido(r.id, db, enc)
+    assert _nombres(db.get(Reparto, r.id)) == "ACB"
+
+
+def test_mejorar_recorrido_sin_ubicaciones_respeta_el_orden(db, abcd):
+    r = reparto_service.crear(db, HOY, zona=db.get(Zona, 1))
+    for cli in abcd[::-1]:
+        reparto_service.agregar_pedido(db, r, _pedido(db, cli))
+    plan = rs.mejorar(db, r)
+    assert plan["metodo"] == rs.SIN_DATOS
+    assert plan["sin_ubicacion"] == 4
+    assert _nombres(r) == "DCBA"
 
 
 def test_ordenar_avisa_cuando_no_se_puede(db, abcd):

@@ -16,7 +16,8 @@ from app.models.comprobante import Comprobante
 from app.models.pedido import Pedido
 from app.models.reparto import Reparto, RepartoPedido
 from app.models.usuario import Usuario
-from app.services import caja_reparto_service, reparto_service
+from app.models.zona import Zona
+from app.services import caja_reparto_service, recorrido_service, reparto_service
 
 ESTADOS_PARA_LLEVAR = ("PREPARADO", "REPROGRAMADO")
 
@@ -92,13 +93,23 @@ def llevar(
 
         zonas = {p.cliente.zona_id if p.cliente else None for p in tomados}
         reparto = _reparto_para(db, usuario, tomados)
-        if reparto is None:
+        nuevo = reparto is None
+        if nuevo:
             reparto = reparto_service.crear(db, _hoy_ar(), repartidor=usuario, commit=False)
             reparto.estado = "EN_RUTA"
             reparto.zona_id = next(iter(zonas)) if len(zonas) == 1 else None
         elif zonas != {reparto.zona_id}:
             # Con varias zonas no sirve para aprender el recorrido de ninguna.
             reparto.zona_id = None
+
+        if nuevo:
+            # La hoja de ruta nace ordenada: aprendida de la zona o, la primera
+            # vez, por cercanía. Si ya venía en la calle no se mueve nada.
+            plan = recorrido_service.planificar(
+                db, [p.cliente_id for p in tomados], zona_id=reparto.zona_id,
+            )
+            lugar = {c: i for i, c in enumerate(plan["clientes"])}
+            tomados.sort(key=lambda p: lugar.get(p.cliente_id, len(lugar)))
 
         paradas = {rp.pedido_id: rp for rp in reparto.pedidos}
         orden = max((rp.orden or 0 for rp in reparto.pedidos), default=0)
@@ -151,6 +162,62 @@ def soltar(db: Session, usuario: Usuario, pedido_ids: List[int], de_cualquiera: 
         db.rollback()
         raise
     return sueltos
+
+
+def armar_hoja_ruta(
+    db: Session, usuario: Usuario, pedido_ids: List[int], repartidor_id: Optional[int] = None,
+) -> Tuple[Reparto, List[Pedido], List[dict], dict]:
+    """Arma una hoja de ruta planificada con los pedidos indicados.
+
+    Los pedidos quedan en un reparto PLANIFICADO (sin salir a la calle) y
+    ordenados con el mejor recorrido disponible. Devuelve (reparto, tomados,
+    omitidos, plan del recorrido).
+    """
+    try:
+        ids = list(dict.fromkeys(pedido_ids))
+        pedidos = _bloquear(db, ids)
+        repartidor = None
+        if repartidor_id is not None:
+            repartidor = db.get(Usuario, repartidor_id)
+            if (
+                repartidor is None or not repartidor.activo
+                or (repartidor.rol or "").lower() != "repartidor"
+            ):
+                raise ValueError("El repartidor elegido no existe o está inactivo")
+
+        ocupados = reparto_service._pedidos_en_repartos_activos(db, ids)
+        tomados, omitidos = [], []
+        for pedido in pedidos:
+            if pedido.id in ocupados:
+                parada = reparto_service.reparto_activo_de_pedido(db, pedido.id)
+                motivo = f"Ya está en el reparto #{parada.reparto_id}" if parada else "Ya está en un reparto"
+            elif pedido.estado not in ESTADOS_PARA_LLEVAR:
+                motivo = "Ya no está por entregar"
+            else:
+                tomados.append(pedido)
+                continue
+            omitidos.append({"pedido_id": pedido.id, "numero": pedido.numero, "motivo": motivo})
+        if not tomados:
+            db.rollback()
+            raise ValueError("No hay pedidos por entregar para armar la hoja de ruta")
+
+        zonas = {p.cliente.zona_id if p.cliente else None for p in tomados}
+        zona_id = next(iter(zonas)) if len(zonas) == 1 else None
+        zona = db.get(Zona, zona_id) if zona_id else None
+        reparto = reparto_service.crear(
+            db, _hoy_ar(), zona=zona, repartidor=repartidor,
+            notas="Hoja de ruta armada desde Despacho", commit=False,
+        )
+        for pedido in tomados:
+            reparto_service.agregar_pedido(db, reparto, pedido, commit=False)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    db.refresh(reparto)
+    plan = recorrido_service.mejorar(db, reparto)
+    return reparto, tomados, omitidos, plan
 
 
 def _borrar_vacio(db: Session, reparto: Reparto) -> None:

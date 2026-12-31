@@ -21,7 +21,7 @@ from app.routers.pedidos import _pedido_to_dict
 from app.schemas.common import RespuestaData, RespuestaLista
 from app.services import (
     auditoria_service, caja_reparto_service, consolidado_service, despacho_service,
-    documentos_pdf, entrega_service, pedido_service, reparto_service,
+    documentos_pdf, entrega_service, pedido_service, recorrido_service, reparto_service,
 )
 
 router = APIRouter(prefix="/api/despacho", tags=["Despacho"])
@@ -39,6 +39,10 @@ class IdsRequest(BaseModel):
 
 class ConfirmarRequest(IdsRequest):
     solo_con_stock: bool = False
+
+
+class HojaRutaRequest(IdsRequest):
+    repartidor_id: Optional[int] = None
 
 
 class DescartarRequest(BaseModel):
@@ -94,6 +98,47 @@ def _mi_reparto(db: Session, reparto: Reparto) -> dict:
             "estado_entrega": rp.estado_entrega,
             "cobrado": rp.cobrado or 0,
         } for rp in hechas],
+    }
+
+
+def _preview_hoja_ruta(db: Session, pedidos: List[Pedido]) -> dict:
+    """Paradas ordenadas con el mejor recorrido, agrupadas por cliente."""
+    zonas = {p.cliente.zona_id if p.cliente else None for p in pedidos}
+    zona_id = next(iter(zonas)) if len(zonas) == 1 else None
+    plan = recorrido_service.planificar(
+        db, [p.cliente_id for p in pedidos if p.cliente_id is not None], zona_id=zona_id,
+    )
+    grupos: dict = {}
+    for pedido in pedidos:
+        if pedido.cliente_id is not None:
+            grupos.setdefault(pedido.cliente_id, []).append(pedido)
+    ubicados = set(plan["ubicados"])
+    paradas = []
+    for i, cliente_id in enumerate(plan["clientes"], start=1):
+        grupo = grupos.get(cliente_id, [])
+        cliente = grupo[0].cliente if grupo else None
+        paradas.append({
+            "orden": i,
+            "cliente_id": cliente_id,
+            "cliente_nombre": cliente.nombre if cliente else "Sin cliente",
+            "direccion": cliente.direccion if cliente else None,
+            "telefono": cliente.telefono if cliente else None,
+            "pedidos_count": len(grupo),
+            "pedidos": [{"id": p.id, "numero": p.numero} for p in grupo],
+            "total": round(sum(float(p.total or 0) for p in grupo), 2),
+            "con_ubicacion": cliente_id in ubicados,
+            "origen_recorrido": plan["origen"].get(cliente_id),
+        })
+    return {
+        "zona_id": zona_id,
+        "paradas": paradas,
+        "paradas_count": len(paradas),
+        "pedidos_count": sum(len(g) for g in grupos.values()),
+        "metodo": plan["metodo"],
+        "recorridos": plan["recorridos"],
+        "distancia_km": plan["distancia_km"],
+        "con_ubicacion": plan["con_ubicacion"],
+        "sin_ubicacion": plan["sin_ubicacion"],
     }
 
 
@@ -248,6 +293,47 @@ def llevar(data: IdsRequest, db: Session = Depends(get_db), user: Usuario = Depe
     return RespuestaData(
         data={"reparto_id": reparto_id, "hechos": len(tomados), "omitidos": omitidos, "avisos": avisos},
         message=f"{len(tomados)} pedido(s) a tu nombre",
+    )
+
+
+@router.post("/hoja-ruta/preview", response_model=RespuestaData)
+def hoja_ruta_preview(data: IdsRequest, db: Session = Depends(get_db), user: Usuario = Depends(require_role(*ROLES))):
+    """Vista previa de la mejor hoja de ruta para los pedidos elegidos."""
+    pedidos = _pedidos(db, data.pedido_ids)
+    resumen = _preview_hoja_ruta(db, pedidos)
+    resumen["repartidores"] = (
+        [{"id": u.id, "nombre": u.nombre} for u in reparto_service.repartidores_activos(db)]
+        if (user.rol or "").lower() in ROLES_LIBERAN else []
+    )
+    return RespuestaData(data=resumen)
+
+
+@router.post("/hoja-ruta", response_model=RespuestaData)
+def hoja_ruta(
+    data: HojaRutaRequest,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_role(*ROLES_LIBERAN)),
+):
+    """Crea una hoja de ruta planificada, ordenada por el mejor recorrido."""
+    try:
+        reparto, tomados, omitidos, plan = despacho_service.armar_hoja_ruta(
+            db, user, data.pedido_ids, data.repartidor_id,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    paradas = len({p.cliente_id for p in tomados if p.cliente_id is not None})
+    return RespuestaData(
+        data={
+            "reparto_id": reparto.id,
+            "hechos": len(tomados),
+            "paradas": paradas,
+            "omitidos": omitidos,
+            "metodo": plan["metodo"],
+            "distancia_km": plan["distancia_km"],
+            "con_ubicacion": plan["con_ubicacion"],
+            "sin_ubicacion": plan["sin_ubicacion"],
+        },
+        message=f"Hoja de ruta #{reparto.id} armada con {paradas} parada(s)",
     )
 
 

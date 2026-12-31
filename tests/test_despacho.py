@@ -237,6 +237,89 @@ def test_imprimir_no_mueve_el_pedido(db):
     assert _estado(db, pid) == "CONFIRMADO" and db.get(Pedido, pid).remito_impreso
 
 
+def _clientes_en_linea(db):
+    """Cuatro clientes en línea recta, cargados en orden A, B, C, D."""
+    coords = {"A": -24.00, "B": -24.03, "C": -24.01, "D": -24.02}
+    ids = {}
+    for nombre, lat in coords.items():
+        c = Cliente(nombre=nombre, activo=True, zona_id=1, lat=lat, lng=-65.0)
+        db.add(c)
+        db.flush()
+        ids[nombre] = c.id
+    db.commit()
+    return ids
+
+
+def _pedidos_en_linea(db, ids):
+    return [_pedido(db, cliente=ids[n], estado="PREPARADO") for n in "ABCD"]
+
+
+def _nombres_paradas(reparto):
+    return [rp.pedido.cliente.nombre for rp in sorted(reparto.pedidos, key=lambda x: x.orden)]
+
+
+def test_preview_hoja_ruta_ordena_por_cercania_sin_mover_pedidos(db):
+    ids = _clientes_en_linea(db)
+    pedidos = _pedidos_en_linea(db, ids)
+    admin = _u(db, 1)
+
+    data = router.hoja_ruta_preview(router.IdsRequest(pedido_ids=pedidos), db=db, user=admin).data
+    assert data["metodo"] == "CERCANIA"
+    assert data["paradas_count"] == 4 and data["pedidos_count"] == 4
+    assert [p["cliente_nombre"] for p in data["paradas"]] in (["A", "C", "D", "B"], ["B", "D", "C", "A"])
+    assert all(p["con_ubicacion"] for p in data["paradas"])
+    assert 3.0 < data["distancia_km"] < 3.7
+    assert [r["nombre"] for r in data["repartidores"]] == ["Rep"]
+    # La vista previa no toca los pedidos.
+    assert all(db.get(Pedido, pid).estado == "PREPARADO" for pid in pedidos)
+    assert db.query(Reparto).count() == 0
+
+
+def test_preview_no_ofrece_asignar_repartidor_a_quien_no_gestiona(db):
+    ids = _clientes_en_linea(db)
+    pedidos = _pedidos_en_linea(db, ids)
+    data = router.hoja_ruta_preview(router.IdsRequest(pedido_ids=pedidos), db=db, user=_u(db, 2)).data
+    assert data["repartidores"] == []
+
+
+def test_armar_hoja_ruta_crea_planificada_ordenada_y_sin_sacar_a_la_calle(db):
+    ids = _clientes_en_linea(db)
+    pedidos = _pedidos_en_linea(db, ids)
+    r = router.hoja_ruta(
+        router.HojaRutaRequest(pedido_ids=pedidos, repartidor_id=3), db=db, user=_u(db, 1),
+    ).data
+    reparto = db.get(Reparto, r["reparto_id"])
+    assert r["hechos"] == 4 and r["paradas"] == 4 and r["omitidos"] == []
+    assert reparto.estado == "PLANIFICADO"
+    assert reparto.repartidor_id == 3 and reparto.zona_id == 1
+    assert _nombres_paradas(reparto) in (["A", "C", "D", "B"], ["B", "D", "C", "A"])
+    # Sigue todo por entregar: la hoja queda para preparar y salir desde Repartos.
+    assert all(db.get(Pedido, pid).estado == "PREPARADO" for pid in pedidos)
+
+
+def test_hoja_ruta_omite_pedidos_que_no_estan_por_entregar(db):
+    ids = _clientes_en_linea(db)
+    listo = _pedido(db, cliente=ids["A"], estado="PREPARADO")
+    sin_armar = _pedido(db, cliente=ids["B"], estado="CONFIRMADO")
+    r = router.hoja_ruta(
+        router.HojaRutaRequest(pedido_ids=[listo, sin_armar]), db=db, user=_u(db, 1),
+    ).data
+    assert r["hechos"] == 1 and len(r["omitidos"]) == 1
+    assert r["omitidos"][0]["numero"] == db.get(Pedido, sin_armar).numero
+    assert db.get(Reparto, r["reparto_id"]).pedidos[0].pedido_id == listo
+    assert db.get(Pedido, sin_armar).estado == "CONFIRMADO"
+
+
+def test_llevar_estrena_hoja_ordenada_por_cercania(db):
+    ids = _clientes_en_linea(db)
+    pedidos = _pedidos_en_linea(db, ids)
+    r = router.llevar(router.IdsRequest(pedido_ids=pedidos), db=db, user=_u(db, 2)).data
+    reparto = db.get(Reparto, r["reparto_id"])
+    assert reparto.estado == "EN_RUTA"
+    assert _nombres_paradas(reparto) in (["A", "C", "D", "B"], ["B", "D", "C", "A"])
+    assert all(db.get(Pedido, pid).estado == "EN_RUTA" for pid in pedidos)
+
+
 def test_remito_por_bluetooth_marca_impreso_sin_mover_estado(db):
     pid = _pedido(db, estado="PREPARADO")
     assert db.get(Pedido, pid).remito_impreso is False

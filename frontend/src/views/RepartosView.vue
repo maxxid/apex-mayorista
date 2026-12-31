@@ -189,7 +189,7 @@
               class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 disabled:opacity-50"
               :disabled="ordenando"
               @click="ordenarRecorrido"
-            ><i class="fa-solid fa-route mr-1"></i> Ordenar recorrido</button>
+            ><i class="fa-solid fa-route mr-1"></i> Mejorar recorrido</button>
             <button
               v-if="detalle.pedidos.length && ['EN_PREPARACION', 'CARGADO', 'EN_RUTA'].includes(detalle.estado)"
               type="button"
@@ -205,7 +205,8 @@
               <div class="min-w-0 flex-1">
                 <p class="text-sm font-medium text-slate-800 dark:text-slate-100 line-clamp-2 sm:line-clamp-1">{{ p.cliente_nombre }}</p>
                 <p v-if="p.origen_recorrido === 'UBICADO'" class="text-[11px] font-medium text-brand-600 dark:text-brand-300">Nuevo en el recorrido: ubicado por cercanía</p>
-                <p v-else-if="p.origen_recorrido === 'SIN_DATO'" class="text-[11px] font-medium text-amber-600 dark:text-amber-400">Nuevo y sin ubicación: acomodalo a mano</p>
+                <p v-else-if="p.origen_recorrido === 'OPTIMIZADO'" class="text-[11px] font-medium text-brand-600 dark:text-brand-300">Ordenado por cercanía</p>
+                <p v-else-if="p.origen_recorrido === 'SIN_DATO'" class="text-[11px] font-medium text-amber-600 dark:text-amber-400">Sin ubicación: acomodalo a mano</p>
                 <p class="text-[11px] text-slate-400 flex items-center gap-1.5 min-w-0">
                   <span class="shrink-0">{{ p.numero }}</span>
                   <span
@@ -328,10 +329,12 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import api from '@/services/api'
 import { useToastStore } from '@/stores/toasts'
 import { formatCurrency as fc } from '@/composables/useUtils'
 
+const route = useRoute()
 const toast = useToastStore()
 
 // Día argentino: después de las 21 el de UTC ya es mañana.
@@ -572,23 +575,23 @@ async function guardarOrden() {
 }
 
 const puedeOrdenar = computed(() =>
-  detalle.value?.recorridos_aprendidos > 0
-  && detalle.value.pedidos.length > 1
-  && !['EN_RUTA', 'CERRADO'].includes(detalle.value.estado))
+  detalle.value?.pedidos.length > 1
+  && ['PLANIFICADO', 'EN_PREPARACION'].includes(detalle.value.estado))
 const textoRecorrido = computed(() => {
   const n = detalle.value?.recorridos_aprendidos
   if (n == null || !detalle.value.pedidos.length) return ''
-  if (!n) return 'Primera vez en esta zona: se aprende del orden en que entregue el repartidor.'
+  if (!n) return 'Primera vez en esta zona: las paradas se ordenan por cercanía y se aprende del orden en que entregue el repartidor.'
   return `Recorrido aprendido ${n === 1 ? 'del último reparto' : `de los últimos ${n} repartos`} de la zona.`
 })
 
 async function ordenarRecorrido() {
   ordenando.value = true
   try {
-    detalle.value = _obj(await api.post(`/api/repartos/${detalle.value.id}/ordenar-recorrido`, {}))
-    toast.success('Paradas ordenadas según el recorrido de la zona')
+    const resp = await api.postFull(`/api/repartos/${detalle.value.id}/mejorar-recorrido`, {})
+    detalle.value = resp.data
+    toast.success(resp.message || 'Recorrido mejorado')
   } catch (e) {
-    toast.error(e?.message || 'No se pudo ordenar el recorrido')
+    toast.error(e?.message || 'No se pudo mejorar el recorrido')
   } finally {
     ordenando.value = false
   }
@@ -709,5 +712,10 @@ async function asignarRepartidor(select) {
 onMounted(async () => {
   await cargarCatalogos()
   await cargarRepartos()
+  const repartoId = Number(route.query.reparto)
+  if (repartoId) {
+    const r = [...repartos.value, ...otrosDias.value].find(x => x.id === repartoId)
+    if (r) await seleccionar(r)
+  }
 })
 </script>
