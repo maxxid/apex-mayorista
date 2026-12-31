@@ -36,7 +36,10 @@ def test_entrego_yo_muestra_en_la_calle_y_sin_salir():
     assert "En la calle" in t and "Sin salir" in t
     assert "En tu hoja de ruta #" in t
     assert "En hoja de ruta #" in t and "sin asignar" in t
-    assert "Ver en Repartos" in t and "verReparto(p)" in t
+    assert "Salir a entregar" in t and "salirReparto(p)" in t
+    assert "Ver en Repartos" not in t and "verReparto" not in t
+    assert "const puedeSalirReparto = p => {" in t
+    assert "['PLANIFICADO', 'EN_PREPARACION', 'CARGADO'].includes(p.reparto?.estado)" in t
     assert "v-if=\"lugar === MIO && misRepartos.length\"" in t
     assert "v-if=\"!miosEnCalle.length\"" in t
     assert "soltar(todosMiosEnCalle)" in t
@@ -71,9 +74,10 @@ def test_por_entregar_solo_sin_tomar_y_otros():
     t = _texto(DESPACHO)
     assert "v-if=\"solapa === 'entregar' && libres.length\"" in t
     assert "<h2 v-if=\"solapa === 'entregar' && libres.length\" class=\"titulo\">Sin tomar</h2>" in t
-    assert "v-if=\"puedeLiberar(p)\" #acciones" in t
+    assert "v-if=\"puedeLiberar(p) || puedeSalirReparto(p)\" #acciones" in t
     assert "const puedeLiberar = p => ['admin', 'encargado'].includes(auth.currentUser?.rol) &&" in t
     assert "['EN_RUTA', 'PLANIFICADO', 'EN_PREPARACION'].includes(p.reparto?.estado)" in t
+    assert "v-if=\"puedeSalirReparto(p)\" type=\"button\" class=\"pos-btn-primary h-11 px-4 text-sm\"" in t
 
 
 def test_tarjeta_global_entrego_yo():
@@ -111,3 +115,7 @@ def test_backend_soltar_libera_planificados_y_en_preparacion_pero_no_cargados():
     assert '@router.post("/recorrido/preview"' in router
     assert '@router.post("/recorrido/aplicar"' in router
     assert "recorrido_service.mejorar_pendientes(db, reparto)" in router
+    assert "def salir_reparto" in servicio
+    assert "caja_reparto_service.asegurar_abierta(db, reparto)" in servicio
+    assert '@router.post("/reparto/{reparto_id}/salir"' in router
+    assert "despacho_service.salir_reparto" in router

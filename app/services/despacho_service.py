@@ -174,6 +174,36 @@ def soltar(db: Session, usuario: Usuario, pedido_ids: List[int], de_cualquiera: 
     return sueltos
 
 
+def salir_reparto(db: Session, usuario: Usuario, reparto_id: int, de_cualquiera: bool = False) -> Reparto:
+    """Pone en la calle un reparto sin salir y abre su caja, sin pasar por Repartos."""
+    reparto = db.get(Reparto, reparto_id)
+    if reparto is None or reparto.origen == "AUTOVENTA":
+        raise ValueError("Reparto no disponible")
+    reparto_service._tomar(db, reparto)
+    reparto = db.get(Reparto, reparto_id)
+    if reparto.estado not in reparto_service.ESTADOS_SIN_SALIR:
+        raise ValueError("El reparto ya salió o está cerrado")
+    if reparto.repartidor_id != usuario.id and not de_cualquiera:
+        raise ValueError("Este reparto no es tuyo")
+    pedidos = [rp for rp in reparto.pedidos if rp.pedido]
+    if not pedidos:
+        raise ValueError("El reparto no tiene pedidos")
+    if reparto.repartidor_id is None:
+        reparto.repartidor_id = usuario.id
+        caja = db.query(CajaReparto).filter(CajaReparto.reparto_id == reparto.id).first()
+        if caja is not None:
+            caja.repartidor_id = usuario.id
+    for rp in pedidos:
+        if rp.pedido.estado in reparto_service.ESTADOS_CARGABLES:
+            rp.pedido.estado = "EN_RUTA"
+    reparto.estado = "EN_RUTA"
+    db.flush()
+    caja_reparto_service.asegurar_abierta(db, reparto)
+    db.commit()
+    db.refresh(reparto)
+    return reparto
+
+
 def repartos_de_pedidos_para_recorrido(db: Session, usuario: Usuario, pedido_ids: List[int]) -> List[Reparto]:
     """Repartos activos a nombre del usuario que contienen los pedidos indicados."""
     ids = list(dict.fromkeys(pedido_ids))

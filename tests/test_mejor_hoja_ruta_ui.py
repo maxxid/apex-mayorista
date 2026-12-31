@@ -40,7 +40,8 @@ def test_modal_mejor_hoja_de_ruta_muestra_orden_y_crea_reparto():
     assert "/api/despacho/hoja-ruta/preview" in t
     assert "/api/despacho/hoja-ruta" in t
     assert "repartidor_id: hojaRepartidor.value ? Number(hojaRepartidor.value) : null" in t
-    assert "path: '/repartos', query: { reparto: repartoId }" in t
+    assert "path: '/repartos', query: { reparto: repartoId }" not in t
+    assert "Queda en «Los llevan otros» y se hace salir desde «Entrego yo», sin pasar por Repartos." in t
     assert "{ key: 'hojaRuta', abierto: hojaRuta.value !== null, cerrar: cerrarHojaRuta }" in t
 
 

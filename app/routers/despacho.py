@@ -348,6 +348,30 @@ def hoja_ruta(
     )
 
 
+@router.post("/reparto/{reparto_id}/salir", response_model=RespuestaData)
+def salir_reparto(
+    reparto_id: int, db: Session = Depends(get_db), user: Usuario = Depends(require_role(*ROLES)),
+):
+    """Pone en la calle un reparto planificado desde Despacho, sin abrir Repartos."""
+    reparto = db.get(Reparto, reparto_id)
+    if reparto is None or reparto.origen == "AUTOVENTA":
+        raise HTTPException(status_code=404, detail="Reparto no encontrado")
+    antes = {rp.pedido_id: rp.pedido.estado for rp in reparto.pedidos if rp.pedido}
+    try:
+        reparto = despacho_service.salir_reparto(
+            db, user, reparto_id, de_cualquiera=(user.rol or "").lower() in ROLES_LIBERAN,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    for rp in reparto.pedidos:
+        if rp.pedido and antes.get(rp.pedido_id) != rp.pedido.estado:
+            _auditar(db, user, rp.pedido_id, rp.pedido.numero, antes.get(rp.pedido_id), rp.pedido.estado, f"Reparto #{reparto.id}")
+    return RespuestaData(
+        data={"reparto_id": reparto.id, "estado": reparto.estado, "hechos": len(reparto.pedidos)},
+        message="Reparto en la calle",
+    )
+
+
 @router.post("/recorrido/preview", response_model=RespuestaData)
 def recorrido_preview(data: IdsRequest, db: Session = Depends(get_db), user: Usuario = Depends(require_role(*ROLES))):
     """Vista previa del mejor orden para las paradas pendientes de mis repartos."""

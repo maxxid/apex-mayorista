@@ -252,6 +252,31 @@ def test_soltar_en_preparacion_respeta_remito_y_bloquea_cargado(db):
     assert db.query(Reparto).count() == 1
 
 
+def test_salir_reparto_planificado_desde_despacho_abre_la_calle_y_la_caja(db):
+    a, b = _pedido(db), _pedido(db, cliente=2)
+    r = router.hoja_ruta(router.HojaRutaRequest(pedido_ids=[a, b], repartidor_id=3), db=db, user=_u(db, 1)).data
+    with pytest.raises(HTTPException, match="no es tuyo"):
+        router.salir_reparto(r["reparto_id"], db=db, user=_u(db, 2))
+    router.salir_reparto(r["reparto_id"], db=db, user=_u(db, 3))
+    reparto = db.get(Reparto, r["reparto_id"])
+    assert reparto.estado == "EN_RUTA"
+    assert _estado(db, a) == "EN_RUTA" and _estado(db, b) == "EN_RUTA"
+    caja = db.query(CajaReparto).filter_by(reparto_id=reparto.id).one()
+    assert caja.estado == "ABIERTA"
+    with pytest.raises(HTTPException, match="ya salió"):
+        router.salir_reparto(r["reparto_id"], db=db, user=_u(db, 3))
+
+
+def test_salir_reparto_sin_asignar_lo_toma_el_admin(db):
+    pid = _pedido(db)
+    r = router.hoja_ruta(router.HojaRutaRequest(pedido_ids=[pid]), db=db, user=_u(db, 1)).data
+    router.salir_reparto(r["reparto_id"], db=db, user=_u(db, 1))
+    reparto = db.get(Reparto, r["reparto_id"])
+    assert reparto.estado == "EN_RUTA" and reparto.repartidor_id == 1
+    tablero = router.tablero(db=db, user=_u(db, 1)).data
+    assert tablero["pedidos"][0]["reparto"]["mio"] is True
+
+
 def test_recorrido_mejor_ruta_ordena_mis_paradas_sin_pasar_por_repartos(db):
     ids = _clientes_en_linea(db)
     pedidos = _pedidos_en_linea(db, ids)

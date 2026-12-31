@@ -267,9 +267,11 @@ const puedeModificar = p => ['BORRADOR', 'CONFIRMADO'].includes(p.estado) && !p.
   (['admin', 'encargado'].includes(auth.currentUser?.rol) || (auth.currentUser?.rol === 'preventista' && p.preventista_id === auth.currentUser?.id))
 const puedeLiberar = p => ['admin', 'encargado'].includes(auth.currentUser?.rol) &&
   ['EN_RUTA', 'PLANIFICADO', 'EN_PREPARACION'].includes(p.reparto?.estado)
-function verReparto(p) {
-  if (p.reparto?.id) router.push({ path: '/repartos', query: { reparto: p.reparto.id } })
+const puedeSalirReparto = p => {
+  if (!['PLANIFICADO', 'EN_PREPARACION', 'CARGADO'].includes(p.reparto?.estado)) return false
+  return ['admin', 'encargado'].includes(auth.currentUser?.rol) || Boolean(p.reparto?.mio)
 }
+const salirReparto = p => hacer(`reparto/${p.reparto.id}/salir`, {}, n => plural(n, 'salió a la calle', 'salieron a la calle'))
 async function modificar(p) {
   ocupado.value = true
   try {
@@ -463,7 +465,6 @@ async function crearHojaRuta() {
     hojaRuta.value = null
     hojaRepartidor.value = ''
     await cargar(true)
-    if (repartoId) router.push({ path: '/repartos', query: { reparto: repartoId } })
   } catch (e) {
     toast.error(e?.message || 'No se pudo armar la hoja de ruta')
   } finally {
@@ -642,7 +643,7 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
               <template #acciones>
                 <button type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="abrirRemito([p])"><i class="fa-solid fa-print"></i>Remito</button>
               </template>
-              <div class="px-3 pb-3"><button type="button" class="pos-btn-ghost w-full h-11 text-sm" @click="verReparto(p)"><i class="fa-solid fa-route"></i>Ver en Repartos</button></div>
+              <div class="px-3 pb-3"><button type="button" class="pos-btn-primary w-full h-12 text-sm" :disabled="ocupado" @click="salirReparto(p)"><i class="fa-solid fa-truck-fast"></i>Salir a entregar</button></div>
             </PedidoTarjeta>
           </template>
 
@@ -683,8 +684,9 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
           <template v-if="ajenos.length">
             <h2 class="titulo">Los llevan otros</h2>
             <PedidoTarjeta v-for="p in ajenos" :key="p.id" :pedido="p" :abierto="abierto === p.id" :marcas="marcas(p)" :mostrar-ubicacion="solapa === 'entregar'" @abrir="abierto = abierto === p.id ? null : p.id">
-              <template v-if="puedeLiberar(p)" #acciones>
-                <button type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="soltar([p])">Liberar</button>
+              <template v-if="puedeLiberar(p) || puedeSalirReparto(p)" #acciones>
+                <button v-if="puedeSalirReparto(p)" type="button" class="pos-btn-primary h-11 px-4 text-sm" :disabled="ocupado" @click="salirReparto(p)"><i class="fa-solid fa-truck-fast"></i>Salir</button>
+                <button v-if="puedeLiberar(p)" type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="soltar([p])">Liberar</button>
               </template>
             </PedidoTarjeta>
           </template>
@@ -803,7 +805,7 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
           <button type="button" class="pos-btn-primary w-full h-14 text-base" :disabled="ocupado" @click="crearHojaRuta">
             <i class="fa-solid" :class="ocupado ? 'fa-circle-notch fa-spin' : 'fa-route'"></i>Armar hoja de ruta
           </button>
-          <p class="text-center text-[11px] text-slate-500">Queda en Repartos para asignar, preparar y salir.</p>
+          <p class="text-center text-[11px] text-slate-500">Queda en «Los llevan otros» y se hace salir desde «Entrego yo», sin pasar por Repartos.</p>
         </template>
       </div>
     </PosSheet>
