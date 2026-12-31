@@ -141,6 +141,8 @@ const actual = computed(() => SOLAPAS.find(s => s.key === solapa.value))
 const deLaSolapa = computed(() => lugar.value === MIO ? delLugar.value : delLugar.value.filter(p => enSolapa(p, solapa.value)))
 const miosEnCalle = computed(() => deLaSolapa.value.filter(esMioEnCalle))
 const miosSinSalir = computed(() => deLaSolapa.value.filter(esMioSinSalir))
+const pedidosMio = computed(() => deLaSolapa.value.filter(esMio))
+const mostrarPieMio = computed(() => lugar.value !== null && (lugar.value === MIO || solapa.value === 'mio') && pedidosMio.value.length > 0)
 const libres = computed(() => deLaSolapa.value.filter(p => !p.reparto && p.estado !== 'EN_RUTA'))
 const ajenos = computed(() => deLaSolapa.value.filter(p => !esMio(p) && !libres.value.includes(p)))
 
@@ -275,10 +277,11 @@ async function modificar(p) {
   }
 }
 
-async function verMercaderia() {
+async function verMercaderiaDe(ps) {
+  if (ocupado.value || !ps?.length) return
   ocupado.value = true
   try {
-    const r = await api.post('/api/despacho/mercaderia', { pedido_ids: ids(paraMasivo.value) })
+    const r = await api.post('/api/despacho/mercaderia', { pedido_ids: ids(ps) })
     lista.value = Array.isArray(r) ? r : r.data
   } catch (e) {
     toast.error(e?.message || 'No se pudo armar la lista')
@@ -286,6 +289,8 @@ async function verMercaderia() {
     ocupado.value = false
   }
 }
+const verMercaderia = () => verMercaderiaDe(paraMasivo.value)
+const verMercaderiaMio = () => verMercaderiaDe(pedidosMio.value)
 async function verCaidos() {
   if (ocupado.value) return
   ocupado.value = true
@@ -655,6 +660,14 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
         <button type="button" class="pos-btn-primary w-full h-14 text-base" :disabled="ocupado || !paraMasivo.length" @click="avance.accion(paraMasivo)">
           <i class="fa-solid" :class="avance.icon"></i>{{ { nuevos: 'Confirmar', armar: 'Ya armé', entregar: 'Los llevo yo:' }[solapa] }} {{ cuantos }}
         </button>
+      </div>
+    </footer>
+    <footer v-else-if="mostrarPieMio" class="shrink-0 border-t border-white/[0.07] bg-slate-950/85 backdrop-blur-xl pb-[env(safe-area-inset-bottom)]">
+      <div class="mx-auto max-w-3xl w-full px-3 py-3">
+        <div class="flex gap-2">
+          <button type="button" class="pos-btn-ghost flex-1 h-11 text-sm" :disabled="ocupado || !pedidosMio.length" @click="verMercaderiaMio"><i class="fa-solid fa-list-check"></i>Mercadería</button>
+          <button type="button" class="pos-btn-ghost flex-1 h-11 text-sm" :disabled="ocupado || !pedidosMio.length" @click="abrirRemito(pedidosMio)"><i class="fa-solid fa-print"></i>Remitos</button>
+        </div>
       </div>
     </footer>
 

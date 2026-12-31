@@ -42,6 +42,16 @@ def test_entrego_yo_muestra_en_la_calle_y_sin_salir():
     assert "soltar(todosMiosEnCalle)" in t
 
 
+def test_entrego_yo_tiene_mercaderia_y_remitos_en_el_pie():
+    t = _texto(DESPACHO)
+    assert "const pedidosMio = computed(() => deLaSolapa.value.filter(esMio))" in t
+    assert "const mostrarPieMio = computed(() => lugar.value !== null && (lugar.value === MIO || solapa.value === 'mio') && pedidosMio.value.length > 0)" in t
+    pie = t.split('<footer v-else-if="mostrarPieMio"', 1)[1].split("</footer>", 1)[0]
+    assert "verMercaderiaMio" in pie and "Mercadería" in pie
+    assert "abrirRemito(pedidosMio)" in pie and "Remitos" in pie
+    assert "Mejor ruta" not in pie and "abrirHojaRuta" not in pie
+
+
 def test_por_entregar_solo_sin_tomar_y_otros():
     t = _texto(DESPACHO)
     assert "v-if=\"solapa === 'entregar' && libres.length\"" in t
