@@ -69,7 +69,7 @@ def test_como_llegar_modificar_y_descartar_son_solo_icono_con_etiqueta():
 def test_ubicacion_es_boton_chico_en_la_calle_y_abre_google_maps():
     despacho = _texto(DESPACHO)
     assert despacho.count(':mostrar-ubicacion="solapa === \'entregar\'"') >= 2
-    calle = despacho.split('v-if="miosEnCalle.length"', 1)[1].split("</template>", 1)[0]
+    calle = despacho.split('v-if="miosEnCalleVisibles.length"', 1)[1].split("</template>", 1)[0]
     assert ':mostrar-ubicacion="true"' in calle
 
     tarjeta = _texto(TARJETA)

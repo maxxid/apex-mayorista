@@ -304,6 +304,24 @@ def test_recorrido_mejor_ruta_ordena_mis_paradas_sin_pasar_por_repartos(db):
     assert _estado(db, pedidos[0]) == "PREPARADO"
 
 
+def test_recorrido_acepta_punto_de_partida_elegido(db):
+    ids = _clientes_en_linea(db)
+    pedidos = _pedidos_en_linea(db, ids)
+    r = router.hoja_ruta(router.HojaRutaRequest(pedido_ids=pedidos, repartidor_id=3), db=db, user=_u(db, 1)).data
+    data = router.RecorridoRequest(pedido_ids=pedidos, inicio_lat=-24.03, inicio_lng=-65.0)
+    preview = router.recorrido_preview(data, db=db, user=_u(db, 3)).data
+    bloque = preview["repartos"][0]
+    assert bloque["con_deposito"] is True and bloque["distancia_km"] > 0
+    assert bloque["paradas"][0]["cliente_nombre"] == "B"
+    router.recorrido_aplicar(data, db=db, user=_u(db, 3))
+    db.expire_all()
+    assert _nombres_paradas(db.get(Reparto, r["reparto_id"]))[0] == "B"
+    with pytest.raises(HTTPException, match="latitud y longitud"):
+        router.recorrido_preview(router.RecorridoRequest(pedido_ids=pedidos, inicio_lat=-24.0), db=db, user=_u(db, 3))
+    with pytest.raises(HTTPException, match="inválidas"):
+        router.recorrido_preview(router.RecorridoRequest(pedido_ids=pedidos, inicio_lat=100, inicio_lng=-65), db=db, user=_u(db, 3))
+
+
 def test_recorrido_respeta_las_paradas_ya_visitadas(db):
     ids = _clientes_en_linea(db)
     pedidos = _pedidos_en_linea(db, ids)

@@ -31,8 +31,8 @@ def test_solapas_nuevas_y_clasificacion():
 
 def test_entrego_yo_muestra_en_la_calle_y_sin_salir():
     t = _texto(DESPACHO)
-    assert "v-if=\"miosEnCalle.length\"" in t
-    assert "v-if=\"miosSinSalir.length\"" in t
+    assert "v-if=\"miosEnCalleVisibles.length\"" in t
+    assert "v-if=\"miosSinSalirVisibles.length\"" in t
     assert "En la calle" in t and "Sin salir" in t
     assert "En tu hoja de ruta #" in t
     assert "En hoja de ruta #" in t and "sin asignar" in t
@@ -48,7 +48,7 @@ def test_entrego_yo_muestra_en_la_calle_y_sin_salir():
 def test_entrego_yo_tiene_mercaderia_remitos_y_mejor_ruta_en_el_pie():
     t = _texto(DESPACHO)
     assert "const pedidosMio = computed(() => deLaSolapa.value.filter(esMio))" in t
-    assert "const mostrarPieMio = computed(() => lugar.value !== null && (lugar.value === MIO || solapa.value === 'mio') && pedidosMio.value.length > 0)" in t
+    assert "const mostrarPieMio = computed(() => enEntregoYo.value && pedidosMio.value.length > 0)" in t
     pie = t.split('<footer v-else-if="mostrarPieMio"', 1)[1].split("</footer>", 1)[0]
     assert "verMercaderiaMio" in pie and "Mercadería" in pie
     assert "abrirRemito(pedidosMio)" in pie and "Remitos" in pie
@@ -67,6 +67,27 @@ def test_mejor_ruta_en_entrego_yo_ordena_mis_repartos_sin_ir_a_repartos():
     assert "aplicarMiRuta" in t and "Aplicar orden" in t
     assert "Reordena las paradas pendientes de tus repartos. Las ya visitadas no se mueven." in t
     assert "{ key: 'miRuta', abierto: miRuta.value !== null, cerrar: cerrarMiRuta }" in t
+    assert "const miRutaInicio = ref(null)" in t and "const ubicandoMiRuta = ref(false)" in t
+    assert "cuerpo.inicio_lat = miRutaInicio.value.lat" in t and "cuerpo.inicio_lng = miRutaInicio.value.lng" in t
+    assert "Punto de partida" in t and "Usar mi ubicación" in t and "Usar depósito" in t
+    assert "navigator.geolocation.getCurrentPosition" in t
+    assert "textoDistanciaRuta(r, miRutaInicio ? 'tu ubicación' : 'el depósito')" in t
+
+
+def test_entrego_yo_tiene_buscador_para_muchos_pedidos():
+    t = _texto(DESPACHO)
+    assert "const busquedaMio = ref('')" in t
+    assert "const normalizarBusqueda = texto => String(texto || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase()" in t
+    assert "const mostrarBuscadorMio = computed(() => enEntregoYo.value && pedidosMio.value.length > 0)" in t
+    assert "const miosEnCalleVisibles = computed(() => miosEnCalle.value.filter(coincideBusquedaMio))" in t
+    assert "const miosSinSalirVisibles = computed(() => miosSinSalir.value.filter(coincideBusquedaMio))" in t
+    assert "const sinResultadosMio = computed(() => Boolean(busquedaMioActiva.value) && !totalVisiblesMio.value)" in t
+    assert 'placeholder="Buscar cliente, pedido o dirección"' in t
+    assert 'aria-label="Buscar en Entrego yo"' in t
+    assert 'aria-label="Limpiar búsqueda"' in t
+    assert "v-for=\"p in miosEnCalleVisibles\"" in t and "v-for=\"p in miosSinSalirVisibles\"" in t
+    assert "v-if=\"sinResultadosMio\"" in t and "Limpiar búsqueda" in t
+    assert "busquedaMio.value = ''" in t.split("function abrirLugar(id)", 1)[1].split("const dia =", 1)[0]
     assert "router.push({ path: '/repartos'" not in t.split("async function aplicarMiRuta()", 1)[1].split("async function alEntregar", 1)[0]
 
 
@@ -114,8 +135,11 @@ def test_backend_soltar_libera_planificados_y_en_preparacion_pero_no_cargados():
     assert 'antes.get(pedido_id, "EN_RUTA")' in router
     assert '@router.post("/recorrido/preview"' in router
     assert '@router.post("/recorrido/aplicar"' in router
-    assert "recorrido_service.mejorar_pendientes(db, reparto)" in router
+    assert "recorrido_service.mejorar_pendientes(db, reparto, inicio=inicio)" in router
     assert "def salir_reparto" in servicio
     assert "caja_reparto_service.asegurar_abierta(db, reparto)" in servicio
     assert '@router.post("/reparto/{reparto_id}/salir"' in router
     assert "despacho_service.salir_reparto" in router
+    assert "class RecorridoRequest(IdsRequest):" in router
+    assert "def _inicio_recorrido(data)" in router
+    assert "inicio=inicio" in router and "mejorar_pendientes(db, reparto, inicio=inicio)" in router

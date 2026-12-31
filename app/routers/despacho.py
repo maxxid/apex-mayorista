@@ -5,7 +5,7 @@ demás pantallas el preventista sigue viendo solo los suyos.
 """
 
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
@@ -48,6 +48,24 @@ class HojaRutaRequest(IdsRequest):
 
 class DescartarRequest(BaseModel):
     motivo: Optional[str] = None
+
+
+class RecorridoRequest(IdsRequest):
+    inicio_lat: Optional[float] = None
+    inicio_lng: Optional[float] = None
+
+
+def _inicio_recorrido(data) -> Optional[Tuple[float, float]]:
+    lat = getattr(data, "inicio_lat", None)
+    lng = getattr(data, "inicio_lng", None)
+    if lat is None and lng is None:
+        return None
+    if lat is None or lng is None:
+        raise HTTPException(status_code=400, detail="Indicá latitud y longitud del punto de partida")
+    lat, lng = float(lat), float(lng)
+    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
+        raise HTTPException(status_code=400, detail="Coordenadas del punto de partida inválidas")
+    return lat, lng
 
 
 def _dia_ar(fecha: Optional[datetime]) -> Optional[str]:
@@ -105,6 +123,7 @@ def _mi_reparto(db: Session, reparto: Reparto) -> dict:
 def _preview_hoja_ruta(
     db: Session, pedidos: List[Pedido], zona_id: Optional[int] = None,
     excluir_reparto_id: Optional[int] = None, inferir_zona: bool = True,
+    inicio: Optional[Tuple[float, float]] = None,
 ) -> dict:
     """Paradas ordenadas con el mejor recorrido, agrupadas por cliente."""
     if inferir_zona and zona_id is None:
@@ -112,7 +131,7 @@ def _preview_hoja_ruta(
         zona_id = next(iter(zonas)) if len(zonas) == 1 else None
     plan = recorrido_service.planificar(
         db, [p.cliente_id for p in pedidos if p.cliente_id is not None], zona_id=zona_id,
-        excluir_reparto_id=excluir_reparto_id,
+        excluir_reparto_id=excluir_reparto_id, inicio=inicio,
     )
     grupos: dict = {}
     for pedido in pedidos:
@@ -373,8 +392,9 @@ def salir_reparto(
 
 
 @router.post("/recorrido/preview", response_model=RespuestaData)
-def recorrido_preview(data: IdsRequest, db: Session = Depends(get_db), user: Usuario = Depends(require_role(*ROLES))):
+def recorrido_preview(data: RecorridoRequest, db: Session = Depends(get_db), user: Usuario = Depends(require_role(*ROLES))):
     """Vista previa del mejor orden para las paradas pendientes de mis repartos."""
+    inicio = _inicio_recorrido(data)
     try:
         repartos = despacho_service.repartos_de_pedidos_para_recorrido(db, user, data.pedido_ids)
     except ValueError as e:
@@ -387,7 +407,7 @@ def recorrido_preview(data: IdsRequest, db: Session = Depends(get_db), user: Usu
         )
         preview = _preview_hoja_ruta(
             db, [rp.pedido for rp in pendientes], zona_id=reparto.zona_id,
-            excluir_reparto_id=reparto.id, inferir_zona=False,
+            excluir_reparto_id=reparto.id, inferir_zona=False, inicio=inicio,
         )
         bloques.append({"reparto_id": reparto.id, "estado": reparto.estado, **preview})
     return RespuestaData(data={
@@ -398,15 +418,16 @@ def recorrido_preview(data: IdsRequest, db: Session = Depends(get_db), user: Usu
 
 
 @router.post("/recorrido/aplicar", response_model=RespuestaData)
-def recorrido_aplicar(data: IdsRequest, db: Session = Depends(get_db), user: Usuario = Depends(require_role(*ROLES))):
+def recorrido_aplicar(data: RecorridoRequest, db: Session = Depends(get_db), user: Usuario = Depends(require_role(*ROLES))):
     """Aplica el mejor orden a las paradas pendientes de mis repartos."""
+    inicio = _inicio_recorrido(data)
     try:
         repartos = despacho_service.repartos_de_pedidos_para_recorrido(db, user, data.pedido_ids)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     cambio = False
     for reparto in repartos:
-        _, movio = recorrido_service.mejorar_pendientes(db, reparto)
+        _, movio = recorrido_service.mejorar_pendientes(db, reparto, inicio=inicio)
         cambio = cambio or movio
     return RespuestaData(
         data={"repartos": len(repartos), "cambiado": cambio},

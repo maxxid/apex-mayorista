@@ -402,12 +402,12 @@ def mejorar(db: Session, reparto: Reparto) -> dict:
     return plan
 
 
-def mejorar_pendientes(db: Session, reparto: Reparto) -> Tuple[dict, bool]:
+def mejorar_pendientes(db: Session, reparto: Reparto, inicio: Optional[Punto] = None) -> Tuple[dict, bool]:
     """Reordena las paradas pendientes del reparto sin mover las ya visitadas."""
     paradas = sorted(reparto.pedidos, key=lambda rp: (rp.orden or 0, rp.id))
     pendientes = [rp for rp in paradas if (rp.estado_entrega or "PENDIENTE") == "PENDIENTE"]
     actuales = list(dict.fromkeys(rp.pedido.cliente_id for rp in pendientes if rp.pedido))
-    plan = planificar(db, actuales, zona_id=reparto.zona_id, excluir_reparto_id=reparto.id)
+    plan = planificar(db, actuales, zona_id=reparto.zona_id, excluir_reparto_id=reparto.id, inicio=inicio)
     lugar = {c: i for i, c in enumerate(plan["clientes"])}
     ordenadas = sorted(
         pendientes,

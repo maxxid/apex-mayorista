@@ -49,6 +49,9 @@ const negocio = ref({})
 const hojaRuta = ref(null) // { pedidos, preview, error } para armar la mejor hoja de ruta
 const hojaRepartidor = ref('')
 const miRuta = ref(null) // { pedidos, preview, error } para ordenar mis paradas pendientes
+const miRutaInicio = ref(null) // null = depósito de Ajustes; { lat, lng } = mi ubicación actual
+const ubicandoMiRuta = ref(false)
+const busquedaMio = ref('')
 const puedePlanificarRuta = computed(() => ['admin', 'encargado'].includes(auth.currentUser?.rol))
 
 useOverlayHistory(() => [
@@ -147,7 +150,21 @@ const deLaSolapa = computed(() => lugar.value === MIO ? delLugar.value : delLuga
 const miosEnCalle = computed(() => deLaSolapa.value.filter(esMioEnCalle))
 const miosSinSalir = computed(() => deLaSolapa.value.filter(esMioSinSalir))
 const pedidosMio = computed(() => deLaSolapa.value.filter(esMio))
-const mostrarPieMio = computed(() => lugar.value !== null && (lugar.value === MIO || solapa.value === 'mio') && pedidosMio.value.length > 0)
+const enEntregoYo = computed(() => lugar.value !== null && (lugar.value === MIO || solapa.value === 'mio'))
+const mostrarBuscadorMio = computed(() => enEntregoYo.value && pedidosMio.value.length > 0)
+const mostrarPieMio = computed(() => enEntregoYo.value && pedidosMio.value.length > 0)
+
+const normalizarBusqueda = texto => String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+const busquedaMioActiva = computed(() => normalizarBusqueda(busquedaMio.value).trim())
+const textoPedidoMio = p => normalizarBusqueda([
+  p.cliente_nombre, p.numero, p.cliente_direccion, p.observaciones,
+  ...(p.items || []).map(i => i.producto_nombre),
+].filter(Boolean).join(' '))
+const coincideBusquedaMio = p => !busquedaMioActiva.value || textoPedidoMio(p).includes(busquedaMioActiva.value)
+const miosEnCalleVisibles = computed(() => miosEnCalle.value.filter(coincideBusquedaMio))
+const miosSinSalirVisibles = computed(() => miosSinSalir.value.filter(coincideBusquedaMio))
+const totalVisiblesMio = computed(() => miosEnCalleVisibles.value.length + miosSinSalirVisibles.value.length)
+const sinResultadosMio = computed(() => Boolean(busquedaMioActiva.value) && !totalVisiblesMio.value)
 const libres = computed(() => deLaSolapa.value.filter(p => !p.reparto && p.estado !== 'EN_RUTA'))
 const ajenos = computed(() => deLaSolapa.value.filter(p => !esMio(p) && !libres.value.includes(p)))
 
@@ -169,6 +186,7 @@ function abrirLugar(id) {
   lugar.value = id
   abierto.value = null
   aviso.value = null
+  busquedaMio.value = ''
   elegidos.clear()
   if (id === MIO) { solapa.value = 'mio'; return }
   // Entra donde hay trabajo.
@@ -178,6 +196,7 @@ function abrirSolapa(key) {
   solapa.value = key
   abierto.value = null
   aviso.value = null
+  busquedaMio.value = ''
   elegidos.clear()
 }
 
@@ -443,10 +462,10 @@ function textoMetodoRuta(p) {
   return 'Sin ubicaciones cargadas: se respeta el orden de los pedidos.'
 }
 
-function textoDistanciaRuta(p) {
+function textoDistanciaRuta(p, origen = 'el depósito') {
   if (!p || !(Number(p.distancia_km) > 0)) return ''
   return p.con_deposito
-    ? `Distancia aproximada desde el depósito hasta la última parada: ${p.distancia_km} km`
+    ? `Distancia aproximada desde ${origen} hasta la última parada: ${p.distancia_km} km`
     : `Distancia aproximada entre paradas: ${p.distancia_km} km`
 }
 
@@ -480,7 +499,58 @@ function cerrarMiRuta() {
 
 function abrirMiRuta() {
   if (ocupado.value || !pedidosMio.value.length) return
+  miRutaInicio.value = null
+  ubicandoMiRuta.value = false
   miRuta.value = { pedidos: [...pedidosMio.value], preview: null, error: '' }
+  cargarPreviewMiRuta()
+}
+
+const inicioRutaTexto = computed(() => {
+  if (miRutaInicio.value) return `Mi ubicación (${miRutaInicio.value.lat}, ${miRutaInicio.value.lng})`
+  if (miRuta.value?.preview) {
+    return miRuta.value.preview.repartos.some(r => r.con_deposito)
+      ? 'Depósito configurado en Ajustes'
+      : 'Sin punto de partida: se mide entre paradas'
+  }
+  return 'Depósito configurado en Ajustes'
+})
+
+function cuerpoRecorridoMio(ps) {
+  const cuerpo = { pedido_ids: ids(ps) }
+  if (miRutaInicio.value) {
+    cuerpo.inicio_lat = miRutaInicio.value.lat
+    cuerpo.inicio_lng = miRutaInicio.value.lng
+  }
+  return cuerpo
+}
+
+function usarMiUbicacionRuta() {
+  if (ocupado.value || ubicandoMiRuta.value) return
+  if (!navigator.geolocation) {
+    toast.warning('Este dispositivo no permite compartir la ubicación')
+    return
+  }
+  ubicandoMiRuta.value = true
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      ubicandoMiRuta.value = false
+      miRutaInicio.value = {
+        lat: Number(pos.coords.latitude.toFixed(6)),
+        lng: Number(pos.coords.longitude.toFixed(6)),
+      }
+      cargarPreviewMiRuta()
+    },
+    () => {
+      ubicandoMiRuta.value = false
+      toast.error('No se pudo obtener la ubicación')
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+  )
+}
+
+function usarDepositoRuta() {
+  if (ocupado.value || ubicandoMiRuta.value || !miRutaInicio.value) return
+  miRutaInicio.value = null
   cargarPreviewMiRuta()
 }
 
@@ -491,7 +561,7 @@ async function cargarPreviewMiRuta() {
   actual.error = ''
   actual.preview = null
   try {
-    const preview = await api.post('/api/despacho/recorrido/preview', { pedido_ids: ids(actual.pedidos) })
+    const preview = await api.post('/api/despacho/recorrido/preview', cuerpoRecorridoMio(actual.pedidos))
     if (miRuta.value === actual) actual.preview = preview
   } catch (e) {
     if (miRuta.value === actual) actual.error = e?.message || 'No se pudo calcular la mejor ruta'
@@ -502,10 +572,10 @@ async function cargarPreviewMiRuta() {
 
 async function aplicarMiRuta() {
   const actual = miRuta.value
-  if (!actual?.preview || ocupado.value) return
+  if (!actual?.preview || ocupado.value || ubicandoMiRuta.value) return
   ocupado.value = true
   try {
-    const resp = await api.post('/api/despacho/recorrido/aplicar', { pedido_ids: ids(actual.pedidos) })
+    const resp = await api.post('/api/despacho/recorrido/aplicar', cuerpoRecorridoMio(actual.pedidos))
     const data = resp?.cambiado != null ? resp : (resp?.data || resp)
     toast.success(data?.cambiado ? 'Recorrido ordenado' : 'Las paradas ya estaban en el mejor orden')
     miRuta.value = null
@@ -626,9 +696,28 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
             <button type="button" class="icono" aria-label="Cerrar aviso" @click="aviso = null"><i class="fa-solid fa-xmark"></i></button>
           </div>
 
-          <template v-if="miosEnCalle.length">
+          <div v-if="mostrarBuscadorMio" class="sticky top-0 z-10 -mx-3 px-3 py-2 bg-[#05070f]/95 backdrop-blur">
+            <div class="relative">
+              <i class="fa-solid fa-magnifying-glass pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-xs text-slate-400" aria-hidden="true"></i>
+              <input
+                v-model="busquedaMio"
+                type="search"
+                inputmode="search"
+                enterkeyhint="search"
+                placeholder="Buscar cliente, pedido o dirección"
+                aria-label="Buscar en Entrego yo"
+                class="pos-input h-11 w-full pl-9 pr-11 text-base md:text-sm"
+              >
+              <button v-if="busquedaMio" type="button" class="absolute right-1 top-1/2 -translate-y-1/2 w-11 h-11 flex items-center justify-center text-slate-400 active:text-white" aria-label="Limpiar búsqueda" @click="busquedaMio = ''">
+                <i class="fa-solid fa-xmark"></i>
+              </button>
+            </div>
+            <p v-if="busquedaMioActiva" class="mt-1 px-1 text-[11px] text-slate-400">{{ totalVisiblesMio }} de {{ pedidosMio.length }} pedido(s)</p>
+          </div>
+
+          <template v-if="miosEnCalleVisibles.length">
             <h2 class="titulo">En la calle</h2>
-            <PedidoTarjeta v-for="p in miosEnCalle" :key="p.id" :pedido="p" :abierto="abierto === p.id" :marcas="marcas(p)" :ocupado="ocupado" :mostrar-ubicacion="true" @abrir="abierto = abierto === p.id ? null : p.id">
+            <PedidoTarjeta v-for="p in miosEnCalleVisibles" :key="p.id" :pedido="p" :abierto="abierto === p.id" :marcas="marcas(p)" :ocupado="ocupado" :mostrar-ubicacion="true" @abrir="abierto = abierto === p.id ? null : p.id">
               <template #acciones>
                 <button type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" @click="abrirRemito([p])"><i class="fa-solid fa-print"></i>Remito</button>
                 <button type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="soltar([p])">No lo llevo</button>
@@ -637,9 +726,9 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
             </PedidoTarjeta>
           </template>
 
-          <template v-if="miosSinSalir.length">
+          <template v-if="miosSinSalirVisibles.length">
             <h2 class="titulo">Sin salir</h2>
-            <PedidoTarjeta v-for="p in miosSinSalir" :key="p.id" :pedido="p" :abierto="abierto === p.id" :marcas="marcas(p)" :ocupado="ocupado" @abrir="abierto = abierto === p.id ? null : p.id">
+            <PedidoTarjeta v-for="p in miosSinSalirVisibles" :key="p.id" :pedido="p" :abierto="abierto === p.id" :marcas="marcas(p)" :ocupado="ocupado" @abrir="abierto = abierto === p.id ? null : p.id">
               <template #acciones>
                 <button type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="abrirRemito([p])"><i class="fa-solid fa-print"></i>Remito</button>
               </template>
@@ -690,6 +779,12 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
               </template>
             </PedidoTarjeta>
           </template>
+
+          <div v-if="sinResultadosMio" class="py-10 text-center">
+            <p class="font-semibold text-slate-200">Sin resultados</p>
+            <p class="mt-1 text-sm text-slate-400">Ningún pedido coincide con «{{ busquedaMio }}».</p>
+            <button type="button" class="pos-btn-ghost mt-4 h-11 px-4 text-sm" @click="busquedaMio = ''">Limpiar búsqueda</button>
+          </div>
 
           <div v-if="!deLaSolapa.length && lugar !== MIO" class="py-14 text-center">
             <p class="font-semibold text-slate-200">{{ actual.vacio }}</p>
@@ -811,6 +906,23 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
     </PosSheet>
     <PosSheet :model-value="miRuta !== null" titulo="Mejor ruta" :bloqueada="ocupado" @update:model-value="cerrarMiRuta">
       <div class="px-4 pt-1 pb-5 space-y-3">
+        <div class="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 space-y-2">
+          <div class="min-w-0">
+            <p class="text-xs font-semibold text-slate-300">Punto de partida</p>
+            <p class="mt-0.5 text-[11px] text-slate-400">{{ inicioRutaTexto }}</p>
+          </div>
+          <button v-if="!miRutaInicio" type="button" class="pos-btn-ghost w-full h-11 px-3 text-xs" :disabled="ocupado || ubicandoMiRuta" @click="usarMiUbicacionRuta">
+            <i class="fa-solid" :class="ubicandoMiRuta ? 'fa-circle-notch fa-spin' : 'fa-location-crosshairs'"></i>{{ ubicandoMiRuta ? 'Ubicando...' : 'Usar mi ubicación' }}
+          </button>
+          <div v-else class="flex gap-2">
+            <button type="button" class="pos-btn-ghost flex-1 min-w-0 h-11 px-2 text-xs" :disabled="ocupado || ubicandoMiRuta" @click="usarMiUbicacionRuta">
+              <i class="fa-solid" :class="ubicandoMiRuta ? 'fa-circle-notch fa-spin' : 'fa-location-crosshairs'"></i>{{ ubicandoMiRuta ? 'Ubicando...' : 'Actualizar ubicación' }}
+            </button>
+            <button type="button" class="pos-btn-ghost flex-1 min-w-0 h-11 px-2 text-xs" :disabled="ocupado || ubicandoMiRuta" @click="usarDepositoRuta">
+              <i class="fa-solid fa-warehouse"></i>Usar depósito
+            </button>
+          </div>
+        </div>
         <div v-if="!miRuta?.preview && !miRuta?.error" class="py-8 text-center text-sm text-slate-400">
           <i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Calculando el mejor orden...
         </div>
@@ -829,8 +941,8 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
             </div>
             <div class="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-xs text-slate-300 space-y-1">
               <p><i class="fa-solid fa-route mr-1.5 text-emerald-300"></i>{{ textoMetodoRuta(r) }}</p>
-              <p v-if="textoDistanciaRuta(r)" class="text-slate-400">{{ textoDistanciaRuta(r) }}</p>
-              <p v-if="r.con_deposito" class="text-slate-400">Sale del depósito y termina en la última parada.</p>
+              <p v-if="textoDistanciaRuta(r, miRutaInicio ? 'tu ubicación' : 'el depósito')" class="text-slate-400">{{ textoDistanciaRuta(r, miRutaInicio ? 'tu ubicación' : 'el depósito') }}</p>
+              <p v-if="r.con_deposito" class="text-slate-400">{{ miRutaInicio ? 'Sale de tu ubicación y termina en la última parada.' : 'Sale del depósito y termina en la última parada.' }}</p>
               <p v-else class="text-slate-400">Sin depósito configurado: podés cargarlo en Ajustes para arrancar desde ahí.</p>
               <p v-if="r.sin_ubicacion" class="text-amber-200">{{ r.sin_ubicacion }} parada(s) sin ubicación: quedan al final.</p>
             </div>
@@ -846,7 +958,7 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
               </li>
             </ol>
           </template>
-          <button type="button" class="pos-btn-primary w-full h-14 text-base" :disabled="ocupado" @click="aplicarMiRuta">
+          <button type="button" class="pos-btn-primary w-full h-14 text-base" :disabled="ocupado || ubicandoMiRuta" @click="aplicarMiRuta">
             <i class="fa-solid" :class="ocupado ? 'fa-circle-notch fa-spin' : 'fa-route'"></i>Aplicar orden
           </button>
           <p class="text-center text-[11px] text-slate-500">Reordena las paradas pendientes de tus repartos. Las ya visitadas no se mueven.</p>
@@ -885,5 +997,6 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
   .zona:hover { border-color: rgba(52, 211, 153, 0.4); }
   .zona-color:hover { border-color: rgba(var(--zona), 0.6); }
 }
+.pos-input[type='search']::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
 @media (prefers-reduced-motion: reduce) { .zona { transition: none; } .zona:active { transform: none; } }
 </style>
