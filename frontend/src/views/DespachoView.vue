@@ -18,10 +18,12 @@ const toast = useToastStore()
 const printer = useBluetoothPrinter()
 
 const SOLAPAS = [
-  { key: 'nuevos', label: 'Nuevos', estados: ['BORRADOR'], vacio: 'No hay pedidos sin confirmar.', ayuda: 'Los que confirmás al cargarlos van directo a Para armar.' },
-  { key: 'armar', label: 'Para armar', estados: ['CONFIRMADO'], vacio: 'No hay nada para armar.', ayuda: 'Los pedidos confirmados aparecen acá.' },
-  { key: 'entregar', label: 'Por entregar', estados: ['PREPARADO', 'REPROGRAMADO', 'EN_RUTA'], vacio: 'No hay nada por entregar.', ayuda: 'Los pedidos armados aparecen acá.' },
+  { key: 'nuevos', label: 'Nuevos', labelLargo: 'Nuevos', estados: ['BORRADOR'], vacio: 'No hay pedidos sin confirmar.', ayuda: 'Los que confirmás al cargarlos van directo a Para armar.' },
+  { key: 'armar', label: 'Armar', labelLargo: 'Para armar', estados: ['CONFIRMADO'], vacio: 'No hay nada para armar.', ayuda: 'Los pedidos confirmados aparecen acá.' },
+  { key: 'entregar', label: 'Entregar', labelLargo: 'Por entregar', estados: ['PREPARADO', 'REPROGRAMADO'], vacio: 'No hay nada por entregar.', ayuda: 'Los pedidos armados aparecen acá.' },
+  { key: 'mio', label: 'Entrego yo', labelLargo: 'Entrego yo', estados: [], vacio: 'No tenés pedidos para entregar.', ayuda: 'Los que tomás o te asignan aparecen acá.' },
 ]
+const ESTADOS_SIN_SALIR = ['PLANIFICADO', 'EN_PREPARACION', 'CARGADO']
 const TODAS = 'todas'
 const MIO = 'mio'
 const SIN_ZONA = 'sin_zona'
@@ -101,8 +103,14 @@ onUnmounted(() => {
 
 // ── Zonas y solapas ────────────────────────────────────────────────────
 const zonaDe = p => p.cliente_zona_id ?? SIN_ZONA
-const esMio = p => Boolean(p.reparto?.mio && p.reparto.estado === 'EN_RUTA')
-const enSolapa = (p, key) => SOLAPAS.find(s => s.key === key).estados.includes(p.estado)
+const esMioEnCalle = p => Boolean(p.reparto?.mio && p.reparto.estado === 'EN_RUTA')
+const esMioSinSalir = p => Boolean(p.reparto?.mio && ESTADOS_SIN_SALIR.includes(p.reparto.estado))
+const esMio = p => esMioEnCalle(p) || esMioSinSalir(p)
+const enSolapa = (p, key) => {
+  if (key === 'mio') return esMio(p)
+  if (key === 'entregar') return ['PREPARADO', 'REPROGRAMADO', 'EN_RUTA'].includes(p.estado) && !esMio(p)
+  return SOLAPAS.find(s => s.key === key).estados.includes(p.estado)
+}
 
 const zonas = computed(() => {
   const mapa = new Map()
@@ -122,7 +130,7 @@ function colorZona(id) {
   if (id === SIN_ZONA) return '148, 163, 184'
   return COLORES_ZONA[id % COLORES_ZONA.length]
 }
-const nombreLugar = computed(() => lugar.value === MIO ? 'Los llevo yo' : zonas.value.find(z => z.id === lugar.value)?.nombre || 'Zona')
+const nombreLugar = computed(() => lugar.value === MIO ? 'Entrego yo' : zonas.value.find(z => z.id === lugar.value)?.nombre || 'Zona')
 const delLugar = computed(() => {
   if (lugar.value === TODAS) return pedidos.value
   if (lugar.value === MIO) return pedidos.value.filter(esMio)
@@ -131,20 +139,31 @@ const delLugar = computed(() => {
 const cuenta = key => delLugar.value.filter(p => enSolapa(p, key)).length
 const actual = computed(() => SOLAPAS.find(s => s.key === solapa.value))
 const deLaSolapa = computed(() => lugar.value === MIO ? delLugar.value : delLugar.value.filter(p => enSolapa(p, solapa.value)))
-const mios = computed(() => deLaSolapa.value.filter(esMio))
+const miosEnCalle = computed(() => deLaSolapa.value.filter(esMioEnCalle))
+const miosSinSalir = computed(() => deLaSolapa.value.filter(esMioSinSalir))
 const libres = computed(() => deLaSolapa.value.filter(p => !p.reparto && p.estado !== 'EN_RUTA'))
 const ajenos = computed(() => deLaSolapa.value.filter(p => !esMio(p) && !libres.value.includes(p)))
 
-const todosMios = computed(() => pedidos.value.filter(esMio))
+const todosMiosEnCalle = computed(() => pedidos.value.filter(esMioEnCalle))
+const todosMiosSinSalir = computed(() => pedidos.value.filter(esMioSinSalir))
 const cobrado = computed(() => misRepartos.value.reduce((s, r) => s + r.caja.total, 0))
 const hechas = computed(() => misRepartos.value.flatMap(r => r.hechas))
+const textoMio = computed(() => {
+  const partes = []
+  const n = todosMiosEnCalle.value.length
+  if (n) partes.push(`Te ${n === 1 ? 'falta' : 'faltan'} ${n}`)
+  if (todosMiosSinSalir.value.length) partes.push(`${todosMiosSinSalir.value.length} en hoja de ruta`)
+  if (!n && !todosMiosSinSalir.value.length) partes.push('Terminaste')
+  if (misRepartos.value.length || cobrado.value) partes.push(`Cobraste ${fc(cobrado.value)}`)
+  return partes.join(' · ')
+})
 
 function abrirLugar(id) {
   lugar.value = id
   abierto.value = null
   aviso.value = null
   elegidos.clear()
-  if (id === MIO) { solapa.value = 'entregar'; return }
+  if (id === MIO) { solapa.value = 'mio'; return }
   // Entra donde hay trabajo.
   solapa.value = (SOLAPAS.find(s => s.key !== 'nuevos' && cuenta(s.key)) || SOLAPAS.find(s => cuenta(s.key)) || SOLAPAS[1]).key
 }
@@ -164,10 +183,11 @@ function marcas(p) {
   if (esFuturo(p)) m.push({ texto: `Para el ${dia(p.dia_entrega)}`, tono: 'neutro' })
   else if (p.dia_pedido && p.dia_pedido < hoy.value) m.push({ texto: `Del ${dia(p.dia_pedido)}`, tono: 'aviso' })
   if (p.reparto && !esMio(p)) {
-    m.push(p.reparto.estado === 'EN_RUTA'
-      ? { texto: `Lo lleva ${p.reparto.repartidor_nombre || 'otra persona'}`, tono: 'bien' }
-      : { texto: `En el reparto #${p.reparto.id}, sin salir`, tono: 'neutro' })
+    if (p.reparto.estado === 'EN_RUTA') m.push({ texto: `Lo lleva ${p.reparto.repartidor_nombre || 'otra persona'}`, tono: 'bien' })
+    else if (p.reparto.repartidor_nombre) m.push({ texto: `Lo lleva ${p.reparto.repartidor_nombre} · sin salir`, tono: 'neutro' })
+    else m.push({ texto: `En hoja de ruta #${p.reparto.id} · sin asignar`, tono: 'neutro' })
   }
+  if (esMioSinSalir(p)) m.push({ texto: `En tu hoja de ruta #${p.reparto.id} · sin salir`, tono: 'neutro' })
   if (lugar.value === TODAS || lugar.value === MIO) m.push({ texto: p.cliente_zona_nombre || 'Sin zona', tono: 'neutro' })
   return m
 }
@@ -214,7 +234,7 @@ const confirmarPedidos = (ps, conStock = false) => hacer('confirmar', { pedido_i
 const armar = ps => hacer('armar', { pedido_ids: ids(ps) }, n => plural(n, 'pasó a Por entregar', 'pasaron a Por entregar'))
 const desarmar = p => hacer('desarmar', { pedido_ids: [p.id] }, () => 'Volvió a Para armar')
 const llevar = ps => hacer('llevar', { pedido_ids: ids(ps) }, n => plural(n, 'a tu nombre. Ya podés salir.', 'a tu nombre. Ya podés salir.'))
-const soltar = ps => hacer('soltar', { pedido_ids: ids(ps) }, n => plural(n, 'volvió a Por entregar', 'volvieron a Por entregar'))
+const soltar = ps => hacer('soltar', { pedido_ids: ids(ps) }, n => plural(n, 'quedó libre', 'quedaron libres'))
 
 async function descartar(p) {
   const ok = await confirmar({
@@ -238,6 +258,11 @@ function retroceso(p) {
 
 const puedeModificar = p => ['BORRADOR', 'CONFIRMADO'].includes(p.estado) && !p.reparto &&
   (['admin', 'encargado'].includes(auth.currentUser?.rol) || (auth.currentUser?.rol === 'preventista' && p.preventista_id === auth.currentUser?.id))
+const puedeLiberar = p => ['admin', 'encargado'].includes(auth.currentUser?.rol) &&
+  ['EN_RUTA', 'PLANIFICADO', 'EN_PREPARACION'].includes(p.reparto?.estado)
+function verReparto(p) {
+  if (p.reparto?.id) router.push({ path: '/repartos', query: { reparto: p.reparto.id } })
+}
 async function modificar(p) {
   ocupado.value = true
   try {
@@ -444,7 +469,7 @@ async function alEntregar({ pedido, estado }) {
 }
 async function alFallar({ pedido, error: e }) {
   await cargar(true)
-  const sigue = pedidos.value.find(p => p.id === pedido.id && esMio(p))
+  const sigue = pedidos.value.find(p => p.id === pedido.id && esMioEnCalle(p))
   if (sigue || !e?.status) {
     toast.error(e?.status ? e.message : 'No se pudo confirmar por falta de señal. Lo que cargaste sigue acá.')
   } else {
@@ -489,9 +514,9 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
         <h1 class="flex-1 min-w-0 truncate px-1.5 md:px-2.5 font-display text-lg font-extrabold !text-white">{{ lugar === null ? 'Despacho' : nombreLugar }}</h1>
         <button type="button" class="icono" aria-label="Actualizar" :disabled="ocupado" @click="cargar()"><i class="fa-solid fa-rotate" :class="ocupado && 'fa-spin'"></i></button>
       </div>
-      <nav v-if="lugar !== null && lugar !== MIO" class="mx-auto max-w-3xl w-full grid grid-cols-3 gap-1.5 px-3 pb-2.5" aria-label="Estado de los pedidos">
-        <button v-for="s in SOLAPAS" :key="s.key" type="button" class="pos-chip min-h-[44px] justify-center !gap-1.5 px-1 text-[13px] font-bold" :class="solapa === s.key && 'pos-chip-activo'" :aria-current="solapa === s.key ? 'page' : undefined" @click="abrirSolapa(s.key)">
-          {{ s.label }}<span class="font-mono-data text-xs tabular-nums" :class="solapa === s.key ? 'text-white' : 'text-slate-400'">{{ cuenta(s.key) }}</span>
+      <nav v-if="lugar !== null && lugar !== MIO" class="mx-auto max-w-3xl w-full grid grid-cols-4 gap-1 px-3 pb-2.5" aria-label="Estado de los pedidos">
+        <button v-for="s in SOLAPAS" :key="s.key" type="button" class="pos-chip min-h-[44px] justify-center !gap-1 px-0.5 text-[11px] font-bold" :class="solapa === s.key && 'pos-chip-activo'" :aria-current="solapa === s.key ? 'page' : undefined" :aria-label="s.labelLargo" :title="s.labelLargo" @click="abrirSolapa(s.key)">
+          {{ s.label }}<span class="font-mono-data text-[11px] tabular-nums" :class="solapa === s.key ? 'text-white' : 'text-slate-400'">{{ cuenta(s.key) }}</span>
         </button>
       </nav>
     </header>
@@ -508,20 +533,20 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
 
         <!-- Zonas -->
         <template v-else-if="lugar === null">
-          <button v-if="misRepartos.length" type="button" class="zona zona-mia" @click="abrirLugar(MIO)">
+          <button v-if="misRepartos.length || todosMiosSinSalir.length" type="button" class="zona zona-mia" @click="abrirLugar(MIO)">
             <span class="flex-1 min-w-0">
-              <span class="block font-display text-base font-extrabold !text-white">Los llevo yo</span>
-              <span class="block mt-0.5 text-sm text-emerald-50">{{ todosMios.length ? `Te ${todosMios.length === 1 ? 'falta' : 'faltan'} ${todosMios.length}` : 'Terminaste' }} · Cobraste {{ fc(cobrado) }}</span>
+              <span class="block font-display text-base font-extrabold !text-white">Entrego yo</span>
+              <span class="block mt-0.5 text-sm text-emerald-50">{{ textoMio }}</span>
             </span>
             <i class="fa-solid fa-chevron-right text-xs"></i>
           </button>
           <button v-for="z in zonas" :key="z.id" type="button" class="zona zona-color" :style="{ '--zona': colorZona(z.id) }" @click="abrirLugar(z.id)">
             <span class="flex-1 min-w-0">
               <span class="block font-display text-base font-extrabold !text-white truncate">{{ z.nombre }}</span>
-              <span class="mt-1.5 grid grid-cols-3 gap-2">
-                <span v-for="(s, i) in SOLAPAS" :key="s.key" class="block">
+              <span class="mt-1.5 grid grid-cols-4 gap-1.5">
+                <span v-for="(s, i) in SOLAPAS" :key="s.key" class="block min-w-0">
                   <span class="block font-mono-data text-xl leading-none font-bold tabular-nums" :class="z.cuentas[i] ? 'text-white' : 'text-slate-400'">{{ z.cuentas[i] }}</span>
-                  <span class="block mt-1 text-xs text-slate-300">{{ s.label }}</span>
+                  <span class="block mt-1 text-[11px] text-slate-300 truncate">{{ s.label }}</span>
                 </span>
               </span>
             </span>
@@ -545,9 +570,9 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
             <button type="button" class="icono" aria-label="Cerrar aviso" @click="aviso = null"><i class="fa-solid fa-xmark"></i></button>
           </div>
 
-          <template v-if="mios.length">
-            <h2 v-if="lugar !== MIO" class="titulo">Los llevo yo</h2>
-            <PedidoTarjeta v-for="p in mios" :key="p.id" :pedido="p" :abierto="abierto === p.id" :marcas="marcas(p)" :ocupado="ocupado" :mostrar-ubicacion="solapa === 'entregar'" @abrir="abierto = abierto === p.id ? null : p.id">
+          <template v-if="miosEnCalle.length">
+            <h2 class="titulo">En la calle</h2>
+            <PedidoTarjeta v-for="p in miosEnCalle" :key="p.id" :pedido="p" :abierto="abierto === p.id" :marcas="marcas(p)" :ocupado="ocupado" :mostrar-ubicacion="true" @abrir="abierto = abierto === p.id ? null : p.id">
               <template #acciones>
                 <button type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" @click="abrirRemito([p])"><i class="fa-solid fa-print"></i>Remito</button>
                 <button type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="soltar([p])">No lo llevo</button>
@@ -556,7 +581,17 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
             </PedidoTarjeta>
           </template>
 
-          <section v-if="lugar === MIO" class="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
+          <template v-if="miosSinSalir.length">
+            <h2 class="titulo">Sin salir</h2>
+            <PedidoTarjeta v-for="p in miosSinSalir" :key="p.id" :pedido="p" :abierto="abierto === p.id" :marcas="marcas(p)" :ocupado="ocupado" @abrir="abierto = abierto === p.id ? null : p.id">
+              <template #acciones>
+                <button type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="abrirRemito([p])"><i class="fa-solid fa-print"></i>Remito</button>
+              </template>
+              <div class="px-3 pb-3"><button type="button" class="pos-btn-ghost w-full h-11 text-sm" @click="verReparto(p)"><i class="fa-solid fa-route"></i>Ver en Repartos</button></div>
+            </PedidoTarjeta>
+          </template>
+
+          <section v-if="lugar === MIO && misRepartos.length" class="rounded-2xl border border-white/10 bg-slate-900/60 p-4">
             <div class="flex items-baseline justify-between gap-3">
               <h2 class="text-sm font-semibold text-slate-300">Cobraste</h2>
               <p class="font-display text-2xl font-extrabold tabular-nums !text-white">{{ fc(cobrado) }}</p>
@@ -569,12 +604,12 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
                 <span class="font-mono-data text-slate-300">{{ fc(h.cobrado) }}</span>
               </li>
             </ul>
-            <button v-if="misRepartos.length && !todosMios.length" type="button" class="pos-btn-success mt-4 w-full h-14 text-base" :disabled="ocupado" @click="rendir">{{ cobrado ? 'Rendir la caja' : 'Terminar el reparto' }}</button>
-            <p v-else-if="misRepartos.length" class="mt-3 text-sm text-slate-400">Vas a poder rendir cuando termines de entregar.</p>
-            <button v-if="todosMios.length > 1" type="button" class="pos-btn-ghost mt-3 w-full h-11 text-sm" :disabled="ocupado" @click="soltar(todosMios)">No los llevo: devolver los {{ todosMios.length }}</button>
+            <button v-if="!miosEnCalle.length" type="button" class="pos-btn-success mt-4 w-full h-14 text-base" :disabled="ocupado" @click="rendir">{{ cobrado ? 'Rendir la caja' : 'Terminar el reparto' }}</button>
+            <p v-else class="mt-3 text-sm text-slate-400">Vas a poder rendir cuando termines de entregar.</p>
+            <button v-if="todosMiosEnCalle.length > 1" type="button" class="pos-btn-ghost mt-3 w-full h-11 text-sm" :disabled="ocupado" @click="soltar(todosMiosEnCalle)">No los llevo: devolver los {{ todosMiosEnCalle.length }}</button>
           </section>
 
-          <h2 v-if="mios.length && libres.length" class="titulo">Sin tomar</h2>
+          <h2 v-if="solapa === 'entregar' && libres.length" class="titulo">Sin tomar</h2>
           <PedidoTarjeta
             v-for="p in libres" :key="p.id" :pedido="p" :abierto="abierto === p.id" :marcas="marcas(p)" :ocupado="ocupado"
             :mostrar-ubicacion="solapa === 'entregar'"
@@ -593,7 +628,7 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
           <template v-if="ajenos.length">
             <h2 class="titulo">Los llevan otros</h2>
             <PedidoTarjeta v-for="p in ajenos" :key="p.id" :pedido="p" :abierto="abierto === p.id" :marcas="marcas(p)" :mostrar-ubicacion="solapa === 'entregar'" @abrir="abierto = abierto === p.id ? null : p.id">
-              <template v-if="p.reparto?.estado === 'EN_RUTA' && ['admin', 'encargado'].includes(auth.currentUser?.rol)" #acciones>
+              <template v-if="puedeLiberar(p)" #acciones>
                 <button type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="soltar([p])">Liberar</button>
               </template>
             </PedidoTarjeta>

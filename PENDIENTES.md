@@ -111,6 +111,13 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 
 ## ✅ Completados recientemente
 
+### Despacho: solapa «Entrego yo» y liberar repartos sin salir (31/12/2026)
+- **Cuarta solapa por zona:** Nuevos (`BORRADOR`), Armar (`CONFIRMADO`), Entregar (`PREPARADO`/`REPROGRAMADO` libres + sección informativa "Los llevan otros") y **Entrego yo** (lo mío: `EN_RUTA` en la calle + míos en repartos `PLANIFICADO`/`EN_PREPARACION`/`CARGADO` como "Sin salir"). "Entregar" ya no mezcla pedidos que ya están en la calle; etiquetas cortas en 4 columnas para 360 px.
+- **Tarjeta global "Entrego yo":** reemplaza "Los llevo yo" en el inicio y abre la vista de todas las zonas con En la calle, Sin salir, cobranza y *Rendir*. La solapa de cada zona muestra solo lo mío de esa zona; los contadores de zona pasan a 4.
+- **Etiquetas y Liberar:** "Los llevan otros" distingue "Lo lleva X · sin salir", "En hoja de ruta #X · sin asignar" y "Lo lleva X" (en ruta). *Liberar* (admin/encargado) funciona también en repartos `PLANIFICADO` y `EN_PREPARACION`; `CARGADO` sigue bloqueado ("volvelo a preparación"). En `EN_PREPARACION` se respeta la regla existente: vuelve a Confirmado si no tenía remito impreso.
+- **Backend:** `despacho_service.soltar` acepta `EN_RUTA`, `PLANIFICADO` y `EN_PREPARACION`; el router audita el estado real de origen.
+- **Verificación:** tests nuevos en `tests/test_despacho.py` y `tests/test_despacho_entrego_yo_ui.py`; contrato de ubicación actualizado en `tests/test_despacho_remitos_bt.py`; suite completa en verde; `npm run build` OK; `impeccable detect` sin hallazgos; verificado en 360×844 y escritorio con datos de prueba.
+
 ### Despacho: del pedido a la entrega en una pantalla (30/12/2026)
 - `/despacho`: se entra por zona y hay tres solapas (Nuevos, Para armar, Por entregar) con deslizar, botones masivos, lista de mercadería y remitos. Tocar un pedido abre su detalle.
 - "Los llevo yo" crea el reparto a nombre de quien toca y lo deja en la calle en un solo paso. Preventista y repartidor ven y llevan pedidos de cualquiera; entregar y rendir, solo lo propio.

@@ -1,0 +1,71 @@
+"""Despacho: la solapa Entrego yo separa lo mío de lo que falta tomar."""
+
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+DESPACHO = RAIZ / "frontend" / "src" / "views" / "DespachoView.vue"
+SERVICIO = RAIZ / "app" / "services" / "despacho_service.py"
+ROUTER = RAIZ / "app" / "routers" / "despacho.py"
+
+
+def _texto(path):
+    t = path.read_text(encoding="utf-8")
+    assert "\ufffd" not in t, f"mojibake en {path}"
+    return t
+
+
+def test_solapas_nuevas_y_clasificacion():
+    t = _texto(DESPACHO)
+    assert "{ key: 'nuevos', label: 'Nuevos', labelLargo: 'Nuevos'" in t
+    assert "{ key: 'armar', label: 'Armar', labelLargo: 'Para armar'" in t
+    assert "{ key: 'entregar', label: 'Entregar', labelLargo: 'Por entregar'" in t
+    assert "{ key: 'mio', label: 'Entrego yo', labelLargo: 'Entrego yo'" in t
+    assert "const ESTADOS_SIN_SALIR = ['PLANIFICADO', 'EN_PREPARACION', 'CARGADO']" in t
+    assert "const esMioEnCalle = p => Boolean(p.reparto?.mio && p.reparto.estado === 'EN_RUTA')" in t
+    assert "const esMioSinSalir = p => Boolean(p.reparto?.mio && ESTADOS_SIN_SALIR.includes(p.reparto.estado))" in t
+    assert "if (key === 'mio') return esMio(p)" in t
+    assert "if (key === 'entregar') return ['PREPARADO', 'REPROGRAMADO', 'EN_RUTA'].includes(p.estado) && !esMio(p)" in t
+    assert "grid-cols-4" in t
+    assert "{{ s.label }}<span" in t
+
+
+def test_entrego_yo_muestra_en_la_calle_y_sin_salir():
+    t = _texto(DESPACHO)
+    assert "v-if=\"miosEnCalle.length\"" in t
+    assert "v-if=\"miosSinSalir.length\"" in t
+    assert "En la calle" in t and "Sin salir" in t
+    assert "En tu hoja de ruta #" in t
+    assert "En hoja de ruta #" in t and "sin asignar" in t
+    assert "Ver en Repartos" in t and "verReparto(p)" in t
+    assert "v-if=\"lugar === MIO && misRepartos.length\"" in t
+    assert "v-if=\"!miosEnCalle.length\"" in t
+    assert "soltar(todosMiosEnCalle)" in t
+
+
+def test_por_entregar_solo_sin_tomar_y_otros():
+    t = _texto(DESPACHO)
+    assert "v-if=\"solapa === 'entregar' && libres.length\"" in t
+    assert "<h2 v-if=\"solapa === 'entregar' && libres.length\" class=\"titulo\">Sin tomar</h2>" in t
+    assert "v-if=\"puedeLiberar(p)\" #acciones" in t
+    assert "const puedeLiberar = p => ['admin', 'encargado'].includes(auth.currentUser?.rol) &&" in t
+    assert "['EN_RUTA', 'PLANIFICADO', 'EN_PREPARACION'].includes(p.reparto?.estado)" in t
+
+
+def test_tarjeta_global_entrego_yo():
+    t = _texto(DESPACHO)
+    assert "v-if=\"misRepartos.length || todosMiosSinSalir.length\"" in t
+    assert ">Entrego yo</span>" in t
+    assert "{{ textoMio }}" in t
+    assert "const todosMiosEnCalle = computed(() => pedidos.value.filter(esMioEnCalle))" in t
+    assert "const todosMiosSinSalir = computed(() => pedidos.value.filter(esMioSinSalir))" in t
+
+
+def test_backend_soltar_libera_planificados_y_en_preparacion_pero_no_cargados():
+    servicio = _texto(SERVICIO)
+    assert 'ESTADOS_PARA_SOLTAR = ("EN_RUTA", "PLANIFICADO", "EN_PREPARACION")' in servicio
+    assert 'if reparto.estado == "CARGADO":' in servicio
+    assert "volvelo a preparación en Repartos" in servicio
+    assert "reparto_service._soltar(reparto, parada)" in servicio
+    router = _texto(ROUTER)
+    assert 'antes = {p.id: p.estado for p in _pedidos(db, data.pedido_ids)}' in router
+    assert 'antes.get(pedido_id, "EN_RUTA")' in router

@@ -340,6 +340,7 @@ def hoja_ruta(
 
 @router.post("/soltar", response_model=RespuestaData)
 def soltar(data: IdsRequest, db: Session = Depends(get_db), user: Usuario = Depends(require_role(*ROLES))):
+    antes = {p.id: p.estado for p in _pedidos(db, data.pedido_ids)}
     try:
         sueltos = despacho_service.soltar(
             db, user, data.pedido_ids, de_cualquiera=(user.rol or "").lower() in ROLES_LIBERAN
@@ -347,7 +348,7 @@ def soltar(data: IdsRequest, db: Session = Depends(get_db), user: Usuario = Depe
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     for pedido_id, numero, estado in [(p.id, p.numero, p.estado) for p in sueltos]:
-        _auditar(db, user, pedido_id, numero, "EN_RUTA", estado, "Soltado")
+        _auditar(db, user, pedido_id, numero, antes.get(pedido_id, "EN_RUTA"), estado, "Soltado")
     return RespuestaData(data={"hechos": len(sueltos)}, message=f"{len(sueltos)} pedido(s) sin tomar")
 
 

@@ -213,6 +213,54 @@ def test_soltar_devuelve_el_pedido_y_no_deja_un_reparto_vacio(db):
     assert _estado(db, pid) == "PREPARADO"
 
 
+def test_soltar_libera_pedido_de_hoja_de_ruta_planificada(db):
+    pid = _pedido(db)
+    router.hoja_ruta(router.HojaRutaRequest(pedido_ids=[pid], repartidor_id=3), db=db, user=_u(db, 1))
+    with pytest.raises(HTTPException, match="otra persona"):
+        router.soltar(_ids(pid), db=db, user=_u(db, 2))
+    router.soltar(_ids(pid), db=db, user=_u(db, 3))
+    assert _estado(db, pid) == "PREPARADO"
+    assert db.query(Reparto).count() == 0 and db.query(RepartoPedido).count() == 0
+
+
+def test_soltar_en_preparacion_respeta_remito_y_bloquea_cargado(db):
+    from app.services import reparto_service
+
+    pid = _pedido(db)
+    r = router.hoja_ruta(router.HojaRutaRequest(pedido_ids=[pid], repartidor_id=3), db=db, user=_u(db, 1)).data
+    reparto_service.cambiar_estado(db, db.get(Reparto, r["reparto_id"]), "EN_PREPARACION")
+    router.soltar(_ids(pid), db=db, user=_u(db, 1))
+    assert _estado(db, pid) == "CONFIRMADO"
+    assert db.query(Reparto).count() == 0
+
+    pid2 = _pedido(db)
+    db.get(Pedido, pid2).remito_impreso = True
+    db.commit()
+    r2 = router.hoja_ruta(router.HojaRutaRequest(pedido_ids=[pid2], repartidor_id=3), db=db, user=_u(db, 1)).data
+    reparto_service.cambiar_estado(db, db.get(Reparto, r2["reparto_id"]), "EN_PREPARACION")
+    router.soltar(_ids(pid2), db=db, user=_u(db, 3))
+    assert _estado(db, pid2) == "PREPARADO"
+
+    pid3 = _pedido(db)
+    r3 = router.hoja_ruta(router.HojaRutaRequest(pedido_ids=[pid3], repartidor_id=3), db=db, user=_u(db, 1)).data
+    reparto = db.get(Reparto, r3["reparto_id"])
+    reparto_service.cambiar_estado(db, reparto, "EN_PREPARACION")
+    reparto_service.cambiar_estado(db, db.get(Reparto, r3["reparto_id"]), "CARGADO")
+    with pytest.raises(HTTPException, match="cargado"):
+        router.soltar(_ids(pid3), db=db, user=_u(db, 1))
+    assert _estado(db, pid3) == "PREPARADO"
+    assert db.query(Reparto).count() == 1
+
+
+def test_tablero_marca_hoja_de_ruta_sin_salir_como_mia(db):
+    pid = _pedido(db)
+    router.hoja_ruta(router.HojaRutaRequest(pedido_ids=[pid], repartidor_id=3), db=db, user=_u(db, 1))
+    data = router.tablero(db=db, user=_u(db, 3)).data
+    assert data["pedidos"][0]["reparto"]["mio"] is True
+    assert data["pedidos"][0]["reparto"]["estado"] == "PLANIFICADO"
+    assert data["mis_repartos"] == []
+
+
 def test_preventista_no_entrega_ni_rinde_lo_de_otro(db):
     pid = _pedido(db)
     router.llevar(_ids(pid), db=db, user=_u(db, 3))

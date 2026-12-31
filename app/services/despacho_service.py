@@ -20,6 +20,7 @@ from app.models.zona import Zona
 from app.services import caja_reparto_service, recorrido_service, reparto_service
 
 ESTADOS_PARA_LLEVAR = ("PREPARADO", "REPROGRAMADO")
+ESTADOS_PARA_SOLTAR = ("EN_RUTA", "PLANIFICADO", "EN_PREPARACION")
 
 
 def _hoy_ar() -> datetime:
@@ -138,18 +139,26 @@ def llevar(
 
 
 def soltar(db: Session, usuario: Usuario, pedido_ids: List[int], de_cualquiera: bool = False) -> List[Pedido]:
-    """Devuelve a Por entregar pedidos que se habían tomado y no se entregaron."""
+    """Devuelve pedidos que se habían tomado o quedaron en una hoja de ruta sin salir."""
     try:
         sueltos, repartos = [], {}
         for pedido in _bloquear(db, list(dict.fromkeys(pedido_ids))):
             parada = reparto_service.reparto_activo_de_pedido(db, pedido.id)
-            if parada is None or parada.reparto.estado != "EN_RUTA":
+            if parada is None:
                 raise ValueError(f"El pedido {pedido.numero} no está en la calle")
-            if parada.reparto.repartidor_id != usuario.id and not de_cualquiera:
+            reparto = parada.reparto
+            if reparto.estado == "CARGADO":
+                raise ValueError(f"El pedido {pedido.numero} está en un reparto cargado: volvelo a preparación en Repartos")
+            if reparto.estado not in ESTADOS_PARA_SOLTAR:
+                raise ValueError(f"El pedido {pedido.numero} no está en la calle")
+            if reparto.repartidor_id != usuario.id and not de_cualquiera:
                 raise ValueError(f"El pedido {pedido.numero} lo lleva otra persona")
-            repartos[parada.reparto_id] = parada.reparto
-            entregado = any(float(i.cantidad_entregada or 0) > 0 for i in pedido.items)
-            pedido.estado = "REPROGRAMADO" if entregado else "PREPARADO"
+            repartos[reparto.id] = reparto
+            if reparto.estado == "EN_RUTA":
+                entregado = any(float(i.cantidad_entregada or 0) > 0 for i in pedido.items)
+                pedido.estado = "REPROGRAMADO" if entregado else "PREPARADO"
+            else:
+                reparto_service._soltar(reparto, parada)
             db.delete(parada)
             sueltos.append(pedido)
         db.flush()
