@@ -115,7 +115,8 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 - `/despacho`: se entra por zona y hay tres solapas (Nuevos, Para armar, Por entregar) con deslizar, botones masivos, lista de mercadería y remitos. Tocar un pedido abre su detalle.
 - "Los llevo yo" crea el reparto a nombre de quien toca y lo deja en la calle en un solo paso. Preventista y repartidor ven y llevan pedidos de cualquiera; entregar y rendir, solo lo propio.
 - Usa los mismos repartos, entregas y caja de siempre. Pipeline, Repartos y Hoja de Ruta siguen igual.
-- **Falta:** recorrido y ruta, y decidir qué pestañas viejas se ocultan cuando Despacho esté probado.
+- **Remitos:** los botones "Remito/Remitos" abren un modal con **PDF** o **Impresora BT** (remito térmico ESC/POS por pedido; al imprimir queda marcado `remito_impreso`). En **Por entregar** cada tarjeta suma un botón chico de ubicación que abre Google Maps.
+- **Falta:** botón para armar automáticamente la mejor hoja de ruta (optimizar el orden de las paradas), recorrido y ruta, y decidir qué pestañas viejas se ocultan cuando Despacho esté probado.
 
 ### UI alineada con Apex Minorista (29/12/2026)
 

@@ -7,6 +7,7 @@ import { useToastStore } from '@/stores/toasts'
 import { formatCurrency as fc } from '@/composables/useUtils'
 import { confirmar } from '@/composables/useConfirmar'
 import { useOverlayHistory } from '@/composables/useOverlayHistory'
+import { useBluetoothPrinter } from '@/composables/useBluetoothPrinter'
 import PedidoTarjeta from '@/components/despacho/PedidoTarjeta.vue'
 import EntregaHoja from '@/components/despacho/EntregaHoja.vue'
 import PosSheet from '@/components/ui/PosSheet.vue'
@@ -14,6 +15,7 @@ import PosSheet from '@/components/ui/PosSheet.vue'
 const router = useRouter()
 const auth = useAuthStore()
 const toast = useToastStore()
+const printer = useBluetoothPrinter()
 
 const SOLAPAS = [
   { key: 'nuevos', label: 'Nuevos', estados: ['BORRADOR'], vacio: 'No hay pedidos sin confirmar.', ayuda: 'Los que confirmás al cargarlos van directo a Para armar.' },
@@ -38,11 +40,15 @@ const aviso = ref(null) // { titulo, lineas }
 const lista = ref(null) // mercadería a juntar
 const entregando = ref(null)
 const caidos = ref(null) // rechazados y anulados
+const remito = ref(null) // pedidos a sacar: PDF o impresora Bluetooth
+const remitoTrabajando = ref('') // 'pdf' | 'bt' mientras se genera o imprime
+const negocio = ref({})
 
 useOverlayHistory(() => [
   { key: 'lugar', abierto: lugar.value !== null, cerrar: () => { lugar.value = null } },
   { key: 'lista', abierto: lista.value !== null, cerrar: () => { lista.value = null } },
   { key: 'caidos', abierto: caidos.value !== null, cerrar: () => { caidos.value = null } },
+  { key: 'remito', abierto: remito.value !== null, cerrar: cerrarRemito },
   { key: 'entrega', abierto: entregando.value !== null, cerrar: () => { entregando.value = null } },
 ])
 
@@ -72,8 +78,15 @@ function refrescar() {
   if (document.hidden || ocupado.value || entregando.value || cargando.value) return
   cargar(true)
 }
+async function cargarNegocio() {
+  try {
+    const datos = await api.get('/api/autoventa/ticket-config')
+    if (datos) negocio.value = datos
+  } catch { /* el remito usa el nombre por defecto */ }
+}
 onMounted(() => {
   cargar()
+  cargarNegocio()
   refresco = setInterval(refrescar, 45000)
   document.addEventListener('visibilitychange', refrescar)
 })
@@ -98,6 +111,13 @@ const zonas = computed(() => {
   if (orden.length > 1) orden.unshift({ id: TODAS, nombre: 'Todas las zonas', pedidos: pedidos.value })
   return orden.map(z => ({ ...z, cuentas: SOLAPAS.map(s => z.pedidos.filter(p => enSolapa(p, s.key)).length) }))
 })
+// Cada zona conserva siempre su color. Sin violeta: es del minorista.
+const COLORES_ZONA = ['14, 165, 233', '245, 158, 11', '244, 63, 94', '132, 204, 22', '249, 115, 22']
+function colorZona(id) {
+  if (id === TODAS) return '16, 185, 129'
+  if (id === SIN_ZONA) return '148, 163, 184'
+  return COLORES_ZONA[id % COLORES_ZONA.length]
+}
 const nombreLugar = computed(() => lugar.value === MIO ? 'Los llevo yo' : zonas.value.find(z => z.id === lugar.value)?.nombre || 'Zona')
 const delLugar = computed(() => {
   if (lugar.value === TODAS) return pedidos.value
@@ -260,8 +280,23 @@ function cantidadLista(f) {
   return f.unidades_sueltas ? `${bultos} + ${numero(f.unidades_sueltas)} u.` : bultos
 }
 
-async function imprimir(ps) {
-  if (ocupado.value || !ps.length) return
+const tituloRemito = computed(() => {
+  const ps = remito.value || []
+  if (!ps.length) return 'Remito'
+  if (ps.length > 1) return `Remitos (${ps.length})`
+  return `Remito · ${ps[0].cliente_nombre || ps[0].numero || 'pedido'}`
+})
+
+function cerrarRemito() {
+  if (!ocupado.value) remito.value = null
+}
+function abrirRemito(ps) {
+  if (ocupado.value || !ps?.length) return
+  remito.value = ps
+}
+
+async function generarPdfRemitos(ps) {
+  if (ocupado.value || !ps?.length) return false
   ocupado.value = true
   try {
     const blob = await api.request('POST', '/api/despacho/remitos', { pedido_ids: ids(ps) }, null, { responseType: 'blob' })
@@ -271,10 +306,57 @@ async function imprimir(ps) {
     a.click()
     a.remove()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
+    return true
   } catch {
     toast.error('No se pudo generar el PDF')
+    return false
   } finally {
     ocupado.value = false
+  }
+}
+
+async function sacarRemitoPdf() {
+  if (ocupado.value) return
+  remitoTrabajando.value = 'pdf'
+  try {
+    if (await generarPdfRemitos(remito.value || [])) remito.value = null
+  } finally {
+    remitoTrabajando.value = ''
+  }
+}
+
+async function imprimirRemitosBt() {
+  const ps = remito.value || []
+  if (ocupado.value || !ps.length) return
+  if (!printer.supported.value) {
+    toast.error('Este navegador no soporta impresora Bluetooth. Usá PDF.')
+    return
+  }
+  ocupado.value = true
+  remitoTrabajando.value = 'bt'
+  let hechos = 0
+  try {
+    // Conectar directo desde el click: el diálogo de Web Bluetooth necesita
+    // el gesto del usuario (no hacer otra espera antes de requestDevice).
+    if (!printer.connected.value) await printer.connect()
+    for (const p of ps) {
+      await printer.printRemito(p, negocio.value)
+      hechos += 1
+      if (hechos < ps.length) await new Promise(r => setTimeout(r, 250))
+    }
+    try {
+      await api.post('/api/despacho/remitos/impresos', { pedido_ids: ids(ps) })
+    } catch { /* ya salió impreso; el PDF también lo marca */ }
+    toast.success(ps.length === 1 ? 'Remito enviado a la impresora' : `${ps.length} remitos enviados a la impresora`)
+    remito.value = null
+  } catch (e) {
+    const motivo = e?.name === 'NotFoundError' ? 'No se eligió ninguna impresora' : (e?.message || 'No se pudo imprimir')
+    if (hechos) toast.warning(`Se imprimieron ${hechos} de ${ps.length}. ${motivo}`)
+    else toast.error(`No se pudo imprimir: ${motivo}`)
+  } finally {
+    if (hechos) await cargar(true)
+    ocupado.value = false
+    remitoTrabajando.value = ''
   }
 }
 
@@ -357,13 +439,13 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
             </span>
             <i class="fa-solid fa-chevron-right text-xs"></i>
           </button>
-          <button v-for="z in zonas" :key="z.id" type="button" class="zona" @click="abrirLugar(z.id)">
+          <button v-for="z in zonas" :key="z.id" type="button" class="zona zona-color" :style="{ '--zona': colorZona(z.id) }" @click="abrirLugar(z.id)">
             <span class="flex-1 min-w-0">
               <span class="block font-display text-base font-extrabold !text-white truncate">{{ z.nombre }}</span>
               <span class="mt-1.5 grid grid-cols-3 gap-2">
                 <span v-for="(s, i) in SOLAPAS" :key="s.key" class="block">
-                  <span class="block font-mono-data text-xl leading-none font-bold tabular-nums" :class="z.cuentas[i] ? 'text-white' : 'text-slate-500'">{{ z.cuentas[i] }}</span>
-                  <span class="block mt-1 text-xs text-slate-400">{{ s.label }}</span>
+                  <span class="block font-mono-data text-xl leading-none font-bold tabular-nums" :class="z.cuentas[i] ? 'text-white' : 'text-slate-400'">{{ z.cuentas[i] }}</span>
+                  <span class="block mt-1 text-xs text-slate-300">{{ s.label }}</span>
                 </span>
               </span>
             </span>
@@ -389,9 +471,9 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
 
           <template v-if="mios.length">
             <h2 v-if="lugar !== MIO" class="titulo">Los llevo yo</h2>
-            <PedidoTarjeta v-for="p in mios" :key="p.id" :pedido="p" :abierto="abierto === p.id" :marcas="marcas(p)" :ocupado="ocupado" @abrir="abierto = abierto === p.id ? null : p.id">
+            <PedidoTarjeta v-for="p in mios" :key="p.id" :pedido="p" :abierto="abierto === p.id" :marcas="marcas(p)" :ocupado="ocupado" :mostrar-ubicacion="solapa === 'entregar'" @abrir="abierto = abierto === p.id ? null : p.id">
               <template #acciones>
-                <button type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" @click="imprimir([p])"><i class="fa-solid fa-print"></i>Remito</button>
+                <button type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" @click="abrirRemito([p])"><i class="fa-solid fa-print"></i>Remito</button>
                 <button type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="soltar([p])">No lo llevo</button>
               </template>
               <div class="px-3 pb-3"><button type="button" class="pos-btn-success w-full h-12 text-sm" @click="entregando = p"><i class="fa-solid fa-box-open"></i>Entregar y cobrar</button></div>
@@ -419,13 +501,14 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
           <h2 v-if="mios.length && libres.length" class="titulo">Sin tomar</h2>
           <PedidoTarjeta
             v-for="p in libres" :key="p.id" :pedido="p" :abierto="abierto === p.id" :marcas="marcas(p)" :ocupado="ocupado"
+            :mostrar-ubicacion="solapa === 'entregar'"
             elegible :elegido="elegidos.has(p.id)" :derecha="avance" :izquierda="retroceso(p)"
             @abrir="abierto = abierto === p.id ? null : p.id" @elegir="elegir(p.id)"
             @derecha="avance.accion([p])" @izquierda="retroceso(p).accion(p)"
           >
             <template #acciones>
               <button v-if="puedeModificar(p)" type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="modificar(p)"><i class="fa-solid fa-pen"></i>Modificar</button>
-              <button v-if="solapa !== 'nuevos'" type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="imprimir([p])"><i class="fa-solid fa-print"></i>Remito</button>
+              <button v-if="solapa !== 'nuevos'" type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="abrirRemito([p])"><i class="fa-solid fa-print"></i>Remito</button>
               <button v-if="retroceso(p)" type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="retroceso(p).accion(p)"><i class="fa-solid" :class="retroceso(p).icon"></i>{{ retroceso(p).label }}</button>
               <button type="button" class="pos-btn-primary h-11 px-4 text-sm" :disabled="ocupado" @click="avance.accion([p])"><i class="fa-solid" :class="avance.icon"></i>{{ avance.label }}</button>
             </template>
@@ -433,7 +516,7 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
 
           <template v-if="ajenos.length">
             <h2 class="titulo">Los llevan otros</h2>
-            <PedidoTarjeta v-for="p in ajenos" :key="p.id" :pedido="p" :abierto="abierto === p.id" :marcas="marcas(p)" @abrir="abierto = abierto === p.id ? null : p.id">
+            <PedidoTarjeta v-for="p in ajenos" :key="p.id" :pedido="p" :abierto="abierto === p.id" :marcas="marcas(p)" :mostrar-ubicacion="solapa === 'entregar'" @abrir="abierto = abierto === p.id ? null : p.id">
               <template v-if="p.reparto?.estado === 'EN_RUTA' && ['admin', 'encargado'].includes(auth.currentUser?.rol)" #acciones>
                 <button type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="soltar([p])">Liberar</button>
               </template>
@@ -454,7 +537,7 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
           <button v-if="solapa === 'nuevos'" type="button" class="pos-btn-ghost flex-1 h-11 text-sm" :disabled="ocupado || !paraMasivo.length" @click="confirmarPedidos(paraMasivo, true)">Solo los que tienen stock</button>
           <template v-else>
             <button type="button" class="pos-btn-ghost flex-1 h-11 text-sm" :disabled="ocupado || !paraMasivo.length" @click="verMercaderia"><i class="fa-solid fa-list-check"></i>Mercadería</button>
-            <button type="button" class="pos-btn-ghost flex-1 h-11 text-sm" :disabled="ocupado || !paraMasivo.length" @click="imprimir(paraMasivo)"><i class="fa-solid fa-print"></i>Remitos</button>
+            <button type="button" class="pos-btn-ghost flex-1 h-11 text-sm" :disabled="ocupado || !paraMasivo.length" @click="abrirRemito(paraMasivo)"><i class="fa-solid fa-print"></i>Remitos</button>
           </template>
         </div>
         <button type="button" class="pos-btn-primary w-full h-14 text-base" :disabled="ocupado || !paraMasivo.length" @click="avance.accion(paraMasivo)">
@@ -484,6 +567,23 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
         </div>
       </div>
     </PosSheet>
+    <PosSheet :model-value="remito !== null" :titulo="tituloRemito" :bloqueada="ocupado" @update:model-value="cerrarRemito">
+      <div class="px-4 pt-1 pb-5 space-y-3">
+        <p class="text-sm text-slate-400">
+          <template v-if="remito?.length > 1">{{ remito.length }} pedidos seleccionados. </template>
+          Elegí cómo sacar {{ remito?.length > 1 ? 'los remitos' : 'el remito' }}.
+        </p>
+        <button type="button" class="pos-btn-primary w-full h-14 text-base" :disabled="ocupado" @click="sacarRemitoPdf">
+          <i class="fa-solid" :class="remitoTrabajando === 'pdf' ? 'fa-circle-notch fa-spin' : 'fa-file-pdf'"></i>PDF
+        </button>
+        <button type="button" class="pos-btn-ghost w-full h-14 text-base" :disabled="ocupado || !printer.supported.value" @click="imprimirRemitosBt">
+          <i class="fa-solid" :class="remitoTrabajando === 'bt' ? 'fa-circle-notch fa-spin' : 'fa-print'"></i>Impresora BT
+        </button>
+        <p v-if="!printer.supported.value" class="text-center text-xs text-amber-200/80">
+          Este navegador no soporta impresora Bluetooth. Usá PDF desde Chrome en Android.
+        </p>
+      </div>
+    </PosSheet>
     <EntregaHoja :pedido="entregando" @cerrar="entregando = null" @listo="alEntregar" @fallo="alFallar" />
   </div>
 </template>
@@ -505,11 +605,16 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
   transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms;
 }
 .zona:active { transform: scale(0.99); }
+.zona-color {
+  border-color: rgba(var(--zona), 0.28);
+  background-image: linear-gradient(120deg, rgba(var(--zona), 0.34) 0%, rgba(var(--zona), 0.12) 48%, rgba(var(--zona), 0.02) 100%);
+}
 .zona-mia { border-color: transparent; background-image: linear-gradient(135deg, #059669 0%, #047857 55%, #0f766e 100%); }
 .icono:focus-visible, .zona:focus-visible, .pos-chip:focus-visible { outline: none; box-shadow: 0 0 0 2px #05070f, 0 0 0 4px #34d399; }
 @media (hover: hover) {
   .icono:hover { @apply bg-white/[0.08] text-white; }
   .zona:hover { border-color: rgba(52, 211, 153, 0.4); }
+  .zona-color:hover { border-color: rgba(var(--zona), 0.6); }
 }
 @media (prefers-reduced-motion: reduce) { .zona { transition: none; } .zona:active { transform: none; } }
 </style>

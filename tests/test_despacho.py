@@ -237,6 +237,16 @@ def test_imprimir_no_mueve_el_pedido(db):
     assert _estado(db, pid) == "CONFIRMADO" and db.get(Pedido, pid).remito_impreso
 
 
+def test_remito_por_bluetooth_marca_impreso_sin_mover_estado(db):
+    pid = _pedido(db, estado="PREPARADO")
+    assert db.get(Pedido, pid).remito_impreso is False
+    r = router.remitos_impresos(_ids(pid), db=db, user=_u(db))
+    db.expire_all()
+    assert r.data["actualizados"] == 1
+    assert _estado(db, pid) == "PREPARADO"
+    assert db.get(Pedido, pid).remito_impreso is True
+
+
 def test_armar_informa_lo_que_ya_cambio_de_solapa(db):
     a, b = _pedido(db, estado="CONFIRMADO"), _pedido(db, estado="EN_RUTA")
     r = router.armar(_ids(a, b), db=db, user=_u(db)).data

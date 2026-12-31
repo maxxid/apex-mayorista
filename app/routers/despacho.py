@@ -295,3 +295,21 @@ def remitos(data: IdsRequest, db: Session = Depends(get_db), user: Usuario = Dep
     pedido_service.marcar_remitos_impresos(db, pedidos, True)
     return Response(content=pdf, media_type="application/pdf",
                     headers={"Content-Disposition": 'attachment; filename="remitos.pdf"'})
+
+
+@router.post("/remitos/impresos", response_model=RespuestaData)
+def remitos_impresos(data: IdsRequest, db: Session = Depends(get_db), user: Usuario = Depends(require_role(*ROLES))):
+    """Marca los remitos enviados a la impresora Bluetooth (el PDF ya marca al generarse)."""
+    pedidos = _pedidos(db, data.pedido_ids)
+    cambiados = pedido_service.marcar_remitos_impresos(db, pedidos, True)
+    for pedido in cambiados:
+        auditoria_service.registrar(db, user.id, "pedido_remito_impreso", None, pedido.numero, {
+            "pedido_id": pedido.id,
+            "impreso": True,
+            "lote": True,
+            "medio": "bluetooth",
+        })
+    return RespuestaData(
+        data={"actualizados": len(cambiados)},
+        message="Remitos marcados como impresos",
+    )

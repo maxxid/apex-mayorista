@@ -1,0 +1,64 @@
+"""Despacho: modal de remitos (PDF / Impresora BT) y acceso a la ubicación.
+
+Los contratos verifican lo que no puede romperse: todo botón de remito pasa
+por el modal, la impresión Bluetooth usa el mismo generador ESC/POS térmico y
+la ubicación aparece como botón chico solo en la solapa Por entregar.
+"""
+
+import re
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parent.parent
+DESPACHO = RAIZ / "frontend" / "src" / "views" / "DespachoView.vue"
+TARJETA = RAIZ / "frontend" / "src" / "components" / "despacho" / "PedidoTarjeta.vue"
+PRINTER = RAIZ / "frontend" / "src" / "composables" / "useBluetoothPrinter.js"
+ROUTER = RAIZ / "app" / "routers" / "despacho.py"
+
+
+def _texto(path):
+    t = path.read_text(encoding="utf-8")
+    assert "\ufffd" not in t, f"mojibake en {path}"
+    return t
+
+
+def test_botones_de_remito_abren_modal_con_pdf_e_impresora_bt():
+    texto = _texto(DESPACHO)
+    assert len(re.findall(r'@click="abrirRemito\(', texto)) >= 3, "algún Remito sigue yendo directo al PDF"
+    assert not re.search(r"\bimprimir\(", texto), "no debe quedar el atajo viejo que salteaba el modal"
+    assert 'titulo="Remitos' not in texto or "tituloRemito" in texto
+
+    modal = texto.split('<PosSheet :model-value="remito !== null"', 1)[1].split("</PosSheet>", 1)[0]
+    assert "sacarRemitoPdf" in modal and "imprimirRemitosBt" in modal
+    assert re.search(r"</i>\s*PDF", modal)
+    assert "Impresora BT" in modal
+    assert "printer.supported.value" in modal, "en navegadores sin Web Bluetooth debe explicar que use PDF"
+
+
+def test_impresora_bt_arma_un_remito_termico_y_marca_impreso():
+    texto = _texto(PRINTER)
+    assert "export function buildRemitoEscPos" in texto
+    assert "REMITO / BOLETA DE ENTREGA" in texto
+    assert "Firma cliente:" in texto
+    assert "hayEntregas" in texto, "debe remitir solo lo entregado si hubo entrega parcial"
+    assert "printRemito" in texto
+    assert "printer.printRemito(p, negocio.value)" in _texto(DESPACHO)
+    assert "/api/despacho/remitos/impresos" in _texto(DESPACHO)
+
+    router = _texto(ROUTER)
+    assert '@router.post("/remitos/impresos"' in router
+    assert "marcar_remitos_impresos(db, pedidos, True)" in router
+
+
+def test_ubicacion_es_boton_chico_en_por_entregar_y_abre_google_maps():
+    despacho = _texto(DESPACHO)
+    assert despacho.count(':mostrar-ubicacion="solapa === \'entregar\'"') >= 3
+
+    tarjeta = _texto(TARJETA)
+    assert "mostrarUbicacion" in tarjeta
+    assert "https://www.google.com/maps/dir/?api=1&destination=" in tarjeta
+    assert 'v-if="mostrarUbicacion && mapa"' in tarjeta
+    assert 'target="_blank"' in tarjeta and 'rel="noopener"' in tarjeta
+    assert 'aria-label="`Ver ubicación de entrega de' in tarjeta
+    assert "class=\"ubicacion\"" in tarjeta
+    assert re.search(r"\.ubicacion\s*\{[^}]*@apply w-10", tarjeta), "el botón de ubicación debe ser chico"
+    assert "Cerrar detalle" not in tarjeta

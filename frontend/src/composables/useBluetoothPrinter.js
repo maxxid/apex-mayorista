@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { FIRMA_TICKET } from '@/config/marca'
+import { FIRMA_TICKET, NEGOCIO_POR_DEFECTO } from '@/config/marca'
 
 /**
  * Web Bluetooth + ESC/POS para impresora térmica portátil (58 mm, 32 caracteres).
@@ -241,6 +241,120 @@ export function buildEscPos(ticket, { ancho: cols = 32, acentos: conAcentos = tr
   return Uint8Array.from(bytes)
 }
 
+const PAGO_REMITO = {
+  ANTICIPADO: 'Pago anticipado',
+  CONTRA_ENTREGA: 'Paga al recibir',
+  CUENTA_CORRIENTE: 'Cuenta corriente',
+}
+
+function _fechaDia(iso) {
+  const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/)
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : ''
+}
+
+/**
+ * Remito compacto para impresora térmica (58/80 mm).
+ *
+ * Usa los mismos datos que el PDF: si el pedido ya tiene entregas parciales,
+ * imprime solo lo entregado (como `_items_boleta` en documentos_pdf.py). No
+ * mueve el pedido: el estado lo maneja Despacho.
+ */
+export function buildRemitoEscPos(pedido, {
+  ancho: cols = 32,
+  acentos: conAcentos = true,
+  negocio = {},
+  fecha = new Date(),
+} = {}) {
+  const bytes = []
+  const push = (...b) => bytes.push(...b)
+  const text = (s) => bytes.push(..._encode(s, conAcentos))
+  const center = () => push(0x1B, 0x61, 0x01)
+  const left = () => push(0x1B, 0x61, 0x00)
+  const bold = (on) => push(0x1B, 0x45, on ? 1 : 0)
+  const tall = (on) => push(0x1D, 0x21, on ? 0x01 : 0x00)
+  const letraChica = (on) => push(0x1B, 0x4D, on ? 1 : 0)
+  const line = () => text('-'.repeat(cols) + '\n')
+  const parrafo = (etiqueta, valor, maxLineas = 3) => {
+    const limpio = String(valor ?? '').trim()
+    if (!limpio) return
+    for (const l of partirLineas(`${etiqueta}: ${limpio}`, cols, maxLineas)) text(`${l}\n`)
+  }
+
+  const nombreNegocio = String(negocio?.negocio_nombre || NEGOCIO_POR_DEFECTO).toUpperCase()
+  push(0x1B, 0x40) // init
+  if (conAcentos) push(0x1B, 0x74, 0x02) // ESC t 2: CP850
+
+  center()
+  bold(true); tall(true)
+  for (const l of partirLineas(nombreNegocio, cols, 2)) text(`${l}\n`)
+  tall(false); bold(false)
+  if (negocio?.negocio_direccion) text(`${String(negocio.negocio_direccion).slice(0, cols)}\n`)
+  if (negocio?.negocio_telefono) text(`Tel. ${String(negocio.negocio_telefono).slice(0, cols)}\n`)
+
+  line()
+  bold(true)
+  text('REMITO / BOLETA DE ENTREGA\n')
+  bold(false)
+  text(`Pedido ${pedido.numero || '-'}\n`)
+  text(`${_fecha(fecha)}\n`)
+  line()
+  left()
+
+  parrafo('Cliente', pedido.cliente_nombre || 'Consumidor final', 2)
+  parrafo('Dirección', pedido.cliente_direccion, 2)
+  parrafo('Teléfono', pedido.cliente_telefono, 1)
+  parrafo('Zona', pedido.cliente_zona_nombre, 1)
+  const pago = PAGO_REMITO[String(pedido.condicion_pago || '').toUpperCase()]
+  if (pago) parrafo('Pago', pago, 1)
+  const entrega = _fechaDia(pedido.fecha_entrega)
+  if (entrega) parrafo('Entrega', entrega, 1)
+  parrafo('Vendedor', pedido.preventista_nombre, 1)
+  parrafo('Observaciones', pedido.observaciones, 4)
+
+  line()
+  const items = Array.isArray(pedido.items) ? pedido.items : []
+  const hayEntregas = items.some(i => Number(i.cantidad_entregada || 0) > 0)
+  let bruto = 0
+  let impresos = 0
+  for (const it of items) {
+    const entregada = Number(it.cantidad_entregada || 0)
+    if (hayEntregas && entregada <= 0) continue
+    const cantidad = hayEntregas ? entregada : Number(it.cantidad || 0)
+    if (cantidad <= 0) continue
+    const precio = Number(it.precio_unitario) || 0
+    const subtotal = Math.round(cantidad * precio * 100) / 100
+    bruto = Math.round((bruto + subtotal) * 100) / 100
+    impresos += 1
+    const nombre = `${it.producto_nombre || 'Producto'}${it.es_bonificacion ? ' (bonificación)' : ''}`
+    for (const l of partirLineas(nombre, cols, 3)) text(`${l}\n`)
+    const unidad = it.unidad_pedido === 'bulto' ? (cantidad === 1 ? 'bulto' : 'bultos') : 'u.'
+    const izq = `  ${_cantidad(cantidad)} ${unidad} x ${money(precio)}`
+    text(_padLine(izq, money(subtotal), cols) + '\n')
+  }
+  if (!impresos) text('Sin ítems para remitar\n')
+
+  const descuento = Math.max(0, Number(pedido.descuento || 0))
+  const total = Math.max(0, Math.round((bruto - descuento) * 100) / 100)
+  line()
+  if (descuento > 0) text(_padLine('Descuento', `-${money(descuento)}`, cols) + '\n')
+  center(); bold(true); tall(true)
+  text(_padLine('TOTAL', money(total), cols) + '\n')
+  tall(false); bold(false); left()
+
+  text('\nFirma cliente:\n')
+  text('_'.repeat(cols) + '\n')
+  text('Aclaración:\n')
+  text('_'.repeat(cols) + '\n')
+
+  center()
+  letraChica(true)
+  text(`${FIRMA_TICKET}\n`)
+  letraChica(false)
+  push(0x1B, 0x64, 0x03) // feed 3 líneas
+  push(0x1D, 0x56, 0x00) // corte
+  return Uint8Array.from(bytes)
+}
+
 // ── Conexión / escritura ──────────────────────────────────────────────────
 async function _buscarCharacteristic(server) {
   const candidatos = []
@@ -373,6 +487,12 @@ async function printTicket(ticket) {
   return true
 }
 
+async function printRemito(pedido, negocio = {}) {
+  const bytes = buildRemitoEscPos(pedido, { ancho: ancho.value, acentos: acentos.value, negocio })
+  await _escribir(bytes)
+  return true
+}
+
 async function testPrint() {
   const ticket = {
     negocio_nombre: 'PRUEBA DE IMPRESION',
@@ -449,7 +569,7 @@ export function useBluetoothPrinter() {
     supported, connected, connecting, error, deviceName,
     enabled, ancho, acentos, pendientes,
     connect, reconectar, disconnect,
-    printTicket, testPrint, printPending,
+    printTicket, printRemito, testPrint, printPending,
     enqueue, dequeue,
     setEnabled, setAncho, setAcentos,
   }

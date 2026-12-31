@@ -12,6 +12,7 @@ const props = defineProps({
   izquierda: { type: Object, default: null },
   marcas: { type: Array, default: () => [] }, // [{ texto, tono }]
   ocupado: { type: Boolean, default: false },
+  mostrarUbicacion: { type: Boolean, default: false }, // botón chico a Google Maps (Por entregar)
 })
 const emit = defineEmits(['abrir', 'elegir', 'derecha', 'izquierda'])
 
@@ -102,6 +103,16 @@ function alTocar() {
           <span class="shrink-0 font-display text-[17px] font-extrabold tabular-nums tracking-tight !text-white">{{ fc(pedido.por_entregar) }}</span>
           <i class="fa-solid fa-chevron-down shrink-0 text-xs text-slate-400 transition-transform duration-200" :class="abierto && 'rotate-180'"></i>
         </button>
+        <a
+          v-if="mostrarUbicacion && mapa"
+          :href="mapa"
+          target="_blank"
+          rel="noopener"
+          class="ubicacion"
+          :aria-label="`Ver ubicación de entrega de ${pedido.cliente_nombre || 'este cliente'}`"
+          title="Ver ubicación de entrega"
+          @click.stop
+        ><i class="fa-solid fa-location-dot"></i></a>
       </div>
 
       <div class="detalle" :class="{ 'detalle-abierto': abierto }">
@@ -144,6 +155,9 @@ function alTocar() {
 .cara.en-mano { transition: none; }
 .tocar:active { background-color: rgba(255, 255, 255, 0.04); }
 .tocar:focus-visible { outline: 2px solid #34d399; outline-offset: -3px; border-radius: 1rem; }
+.ubicacion { @apply w-10 shrink-0 flex items-center justify-center text-emerald-300; border-left: 1px solid rgba(255, 255, 255, 0.07); font-size: 15px; }
+.ubicacion:active { background-color: rgba(255, 255, 255, 0.06); }
+.ubicacion:focus-visible { outline: 2px solid #34d399; outline-offset: -3px; }
 .detalle { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 240ms cubic-bezier(0.16, 1, 0.3, 1); }
 .detalle-abierto { grid-template-rows: 1fr; }
 @media (hover: hover) { .tarjeta:hover { border-color: rgba(52, 211, 153, 0.35); } }
