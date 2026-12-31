@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.models.cliente import Cliente
 from app.models.pedido import Pedido
 from app.models.reparto import Reparto, RepartoPedido
+from app.services.config_service import get_config
 
 RECORRIDOS_A_MIRAR = 6
 # Entregas cargadas todas juntas al final del día no dicen nada del recorrido.
@@ -33,6 +34,7 @@ CERCANIA, SIN_DATOS = "CERCANIA", "SIN_DATOS"
 # Arriba de esto la búsqueda exhaustiva de 2-opt se vuelve pesada y no aporta
 # tanto: las zonas reales suelen tener bastante menos paradas.
 MAX_PARADAS_DOS_OPT = 60
+INICIO_RUTA = "__inicio__"  # nodo ficticio del depósito dentro de la matriz de distancias
 Punto = Tuple[float, float]
 
 
@@ -128,6 +130,18 @@ def _punto(lat, lng) -> Optional[Punto]:
     if lat is None or lng is None or (abs(lat) < 0.01 and abs(lng) < 0.01):
         return None
     return float(lat), float(lng)
+
+
+def deposito(db: Session) -> Optional[Punto]:
+    """Coordenadas del depósito configuradas en Ajustes, si están cargadas."""
+    lat = get_config(db, "deposito_lat")
+    lng = get_config(db, "deposito_lng")
+    if not lat or not lng:
+        return None
+    try:
+        return _punto(float(lat), float(lng))
+    except (TypeError, ValueError):
+        return None
 
 
 def ubicaciones(db: Session, cliente_ids) -> Dict[int, Punto]:
@@ -271,18 +285,34 @@ def _dos_opt(orden: List[int], dist: List[List[float]]) -> List[int]:
     return orden
 
 
-def _optimizar_por_cercania(actuales: List[int], puntos: Dict[int, Punto]) -> Tuple[List[int], Dict[int, str]]:
+def _optimizar_por_cercania(
+    actuales: List[int], puntos: Dict[int, Punto], inicio: Optional[Punto] = None,
+) -> Tuple[List[int], Dict[int, str]]:
     ubicados = [c for c in actuales if c in puntos]
     sin_dato = [c for c in actuales if c not in puntos]
     origen = {c: OPTIMIZADO for c in ubicados}
     origen.update({c: SIN_DATO for c in sin_dato})
+    if not ubicados:
+        return sin_dato, origen
+
+    if inicio is not None:
+        # El depósito es la primera parada fija; el recorrido sigue abierto y
+        # termina en el último cliente (no vuelve).
+        ids = [INICIO_RUTA] + ubicados
+        puntos_red = {**puntos, INICIO_RUTA: inicio}
+        dist = _matriz_distancias(ids, puntos_red)
+        ruta = _vecino_mas_cercano(0, dist)
+        if len(ids) <= MAX_PARADAS_DOS_OPT + 1:
+            ruta = _dos_opt(ruta, dist)
+        return [ubicados[i - 1] for i in ruta[1:]] + sin_dato, origen
+
     if len(ubicados) <= 2:
         return ubicados + sin_dato, origen
 
     dist = _matriz_distancias(ubicados, puntos)
     mejor, mejor_costo = None, float("inf")
-    for inicio in range(len(ubicados)):
-        ruta = _vecino_mas_cercano(inicio, dist)
+    for arranque in range(len(ubicados)):
+        ruta = _vecino_mas_cercano(arranque, dist)
         costo = _costo_orden(ruta, dist)
         if costo < mejor_costo - 1e-9:
             mejor, mejor_costo = ruta, costo
@@ -291,11 +321,15 @@ def _optimizar_por_cercania(actuales: List[int], puntos: Dict[int, Punto]) -> Tu
     return [ubicados[i] for i in mejor] + sin_dato, origen
 
 
-def _distancia_entre_paradas(clientes: List[int], puntos: Dict[int, Punto]) -> float:
+def _distancia_entre_paradas(
+    clientes: List[int], puntos: Dict[int, Punto], inicio: Optional[Punto] = None,
+) -> float:
     ubicados = [c for c in clientes if c in puntos]
-    if len(ubicados) < 2:
+    if not ubicados:
         return 0.0
-    return round(sum(distancia_km(puntos[a], puntos[b]) for a, b in zip(ubicados, ubicados[1:])), 1)
+    total = distancia_km(inicio, puntos[ubicados[0]]) if inicio is not None else 0.0
+    total += sum(distancia_km(puntos[a], puntos[b]) for a, b in zip(ubicados, ubicados[1:]))
+    return round(total, 1)
 
 
 def planificar(
@@ -303,13 +337,15 @@ def planificar(
     cliente_ids: List[int],
     zona_id: Optional[int] = None,
     excluir_reparto_id: Optional[int] = None,
+    inicio: Optional[Punto] = None,
 ) -> dict:
     """Mejor orden conocido para estos clientes.
 
     - Con recorrido aprendido en la zona: manda lo aprendido y los clientes
       nuevos se insertan donde menos desvían (igual que siempre).
     - Sin historia: se ordena por cercanía con coordenadas (vecino más cercano
-      + 2-opt). Los clientes sin ubicación van al final.
+      + 2-opt). Si hay depósito configurado, sale de ahí; termina en el último
+      cliente. Los clientes sin ubicación van al final.
     - ``metodo`` dice cuál se usó: APRENDIDO, CERCANIA o SIN_DATOS.
     """
     actuales: List[int] = []
@@ -319,26 +355,29 @@ def planificar(
     if not actuales:
         return {
             "clientes": [], "origen": {}, "recorridos": 0, "metodo": SIN_DATOS,
-            "distancia_km": 0.0, "con_ubicacion": 0, "sin_ubicacion": 0, "ubicados": [],
+            "distancia_km": 0.0, "con_ubicacion": 0, "sin_ubicacion": 0,
+            "ubicados": [], "con_deposito": False,
         }
 
+    punto_inicio = inicio if inicio is not None else deposito(db)
     recorridos = recorridos_hechos(db, zona_id, excluir_reparto_id=excluir_reparto_id) if zona_id else []
     puntos = ubicaciones(db, actuales)
     if recorridos:
         clientes, origen = _combinar_aprendido(db, actuales, recorridos)
         metodo = APRENDIDO
     else:
-        clientes, origen = _optimizar_por_cercania(actuales, puntos)
+        clientes, origen = _optimizar_por_cercania(actuales, puntos, punto_inicio)
         metodo = CERCANIA if any(c in puntos for c in actuales) else SIN_DATOS
     return {
         "clientes": clientes,
         "origen": origen,
         "recorridos": len(recorridos),
         "metodo": metodo,
-        "distancia_km": _distancia_entre_paradas(clientes, puntos),
+        "distancia_km": _distancia_entre_paradas(clientes, puntos, punto_inicio),
         "con_ubicacion": sum(1 for c in actuales if c in puntos),
         "sin_ubicacion": sum(1 for c in actuales if c not in puntos),
         "ubicados": [c for c in actuales if c in puntos],
+        "con_deposito": punto_inicio is not None,
     }
 
 

@@ -201,6 +201,27 @@ def test_mejorar_recorrido_ordena_por_cercania_sin_historia(db):
     assert _nombres(db.get(Reparto, r.id)) == "ACB"
 
 
+def test_planificar_arranca_en_el_deposito_configurado_y_no_vuelve(db):
+    from app.services import config_service
+    config_service.set_config(db, "deposito_lat", "-24.00")
+    config_service.set_config(db, "deposito_lng", "-65.00")
+    # Clientes cargados en desorden; el depósito está al norte de todos.
+    a = _cliente(db, "A", -24.10, -65.0)
+    b = _cliente(db, "B", -24.12, -65.0)
+    c = _cliente(db, "C", -24.01, -65.0)
+    d = _cliente(db, "D", -24.05, -65.0)
+    plan = rs.planificar(db, [a.id, b.id, c.id, d.id], zona_id=1)
+    assert plan["con_deposito"] is True and plan["metodo"] == rs.CERCANIA
+    assert plan["clientes"] == [c.id, d.id, a.id, b.id], "debe salir del depósito y terminar en el último cliente"
+    # ~13,3 km de ida; si volviera al depósito serían ~26,6 km.
+    assert 13.0 < plan["distancia_km"] < 13.8
+    # El optimizador del reparto usa el mismo punto de partida.
+    for cli in (a, b, c, d):
+        _pedido(db, cli)
+    r = reparto_service.armar_por_zona_y_dia(db, HOY, db.get(Zona, 1))
+    assert _nombres(r) == "CDAB"
+
+
 def test_mejorar_recorrido_sin_ubicaciones_respeta_el_orden(db, abcd):
     r = reparto_service.crear(db, HOY, zona=db.get(Zona, 1))
     for cli in abcd[::-1]:

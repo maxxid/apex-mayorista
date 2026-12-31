@@ -139,6 +139,7 @@ def _preview_hoja_ruta(db: Session, pedidos: List[Pedido]) -> dict:
         "distancia_km": plan["distancia_km"],
         "con_ubicacion": plan["con_ubicacion"],
         "sin_ubicacion": plan["sin_ubicacion"],
+        "con_deposito": plan["con_deposito"],
     }
 
 

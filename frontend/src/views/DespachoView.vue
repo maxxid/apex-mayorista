@@ -402,8 +402,15 @@ function textoMetodoRuta(p) {
       ? `Recorrido aprendido ${n === 1 ? 'del último reparto' : `de los últimos ${n} repartos`} de la zona.`
       : 'Recorrido aprendido de la zona.'
   }
-  if (p.metodo === 'CERCANIA') return 'Paradas ordenadas por cercanía.'
+  if (p.metodo === 'CERCANIA') return p.con_deposito ? 'Paradas ordenadas por cercanía desde el depósito.' : 'Paradas ordenadas por cercanía.'
   return 'Sin ubicaciones cargadas: se respeta el orden de los pedidos.'
+}
+
+function textoDistanciaRuta(p) {
+  if (!p || !(Number(p.distancia_km) > 0)) return ''
+  return p.con_deposito
+    ? `Distancia aproximada desde el depósito hasta la última parada: ${p.distancia_km} km`
+    : `Distancia aproximada entre paradas: ${p.distancia_km} km`
 }
 
 async function crearHojaRuta() {
@@ -669,9 +676,9 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
           </p>
           <div class="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-xs text-slate-300 space-y-1">
             <p><i class="fa-solid fa-route mr-1.5 text-emerald-300"></i>{{ textoMetodoRuta(hojaRuta.preview) }}</p>
-            <p v-if="hojaRuta.preview.con_ubicacion > 1" class="text-slate-400">
-              Distancia aproximada entre paradas: {{ hojaRuta.preview.distancia_km }} km
-            </p>
+            <p v-if="textoDistanciaRuta(hojaRuta.preview)" class="text-slate-400">{{ textoDistanciaRuta(hojaRuta.preview) }}</p>
+            <p v-if="hojaRuta.preview.con_deposito" class="text-slate-400">Sale del depósito y termina en la última parada.</p>
+            <p v-else class="text-slate-400">Sin depósito configurado: podés cargarlo en Ajustes para arrancar desde ahí.</p>
             <p v-if="hojaRuta.preview.sin_ubicacion" class="text-amber-200">
               {{ hojaRuta.preview.sin_ubicacion }} parada(s) sin ubicación: quedan al final.
             </p>

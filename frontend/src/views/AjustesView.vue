@@ -31,6 +31,8 @@ const certContent = ref('')
 const claveGenerada = ref('')
 const pemUpload = ref('')
 const ticketExpanded = ref(false)
+const depositoExpanded = ref(false)
+const ubicandoDeposito = ref(false)
 const afipExpanded = ref(false)
 const facturacionExpanded = ref(false)
 const bancariosExpanded = ref(false)
@@ -442,6 +444,8 @@ const config = ref({
     banco_alias: '',
     pos_carritos_default: '',
     ticket_nombre: '',
+    deposito_lat: '',
+    deposito_lng: '',
     empresa_nombre: '',
   empresa_domicilio: '',
   empresa_condicion_iva: 'responsable_inscripto',
@@ -544,6 +548,7 @@ async function loadCertInfo() {
 const AFIP_BASIC_KEYS = ['afip_mode', 'facturacion_provider', 'afip_cuit', 'afip_pto_vta']
 const BANCOS_KEYS = ['banco_nombre', 'banco_titular', 'banco_alias']
 const TICKET_KEYS = ['ticket_nombre']
+const DEPOSITO_KEYS = ['deposito_lat', 'deposito_lng']
 const EMISOR_KEYS = ['empresa_nombre', 'empresa_domicilio', 'empresa_condicion_iva', 'empresa_ingresos_brutos', 'empresa_fecha_inicio']
 const AFIP_ALL_KEYS = [...AFIP_BASIC_KEYS, ...EMISOR_KEYS]
 
@@ -564,6 +569,8 @@ const descs = {
   telegram_chat_id: 'Chat ID o ID del canal donde se manda el aviso (lo da @userinfobot)',
   alerta_resumen_diario: 'Manda todos los días a la noche un "todo bien" con el estado de los respaldos. Es la prueba de que las alertas andan',
   ticket_nombre: 'Nombre comercial que sale arriba del ticket',
+  deposito_lat: 'Latitud del depósito: punto de partida de las hojas de ruta',
+  deposito_lng: 'Longitud del depósito: punto de partida de las hojas de ruta',
   empresa_nombre: 'Razón Social para facturas electrónicas',
   empresa_domicilio: 'Domicilio comercial para facturas',
   empresa_condicion_iva: 'Condición frente al IVA: responsable_inscripto, monotributista, exento',
@@ -618,6 +625,53 @@ async function saveConfig(keys = null) {
     toast.error('Error al guardar configuración')
   }
   saving.value = false
+}
+
+const enlaceDeposito = computed(() => {
+  const lat = Number(String(config.value.deposito_lat || '').replace(',', '.'))
+  const lng = Number(String(config.value.deposito_lng || '').replace(',', '.'))
+  if (!String(config.value.deposito_lat || '').trim() || !String(config.value.deposito_lng || '').trim()) return ''
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return ''
+  return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`
+})
+
+function usarMiUbicacionDeposito() {
+  if (!navigator.geolocation) {
+    toast.warning('Este dispositivo no permite compartir la ubicación')
+    return
+  }
+  ubicandoDeposito.value = true
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      config.value.deposito_lat = pos.coords.latitude.toFixed(6)
+      config.value.deposito_lng = pos.coords.longitude.toFixed(6)
+      ubicandoDeposito.value = false
+      toast.info('Ubicación tomada. Guardá los cambios para usarla en las hojas de ruta.')
+    },
+    () => {
+      ubicandoDeposito.value = false
+      toast.error('No se pudo obtener la ubicación')
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+  )
+}
+
+async function guardarDeposito() {
+  const latTexto = String(config.value.deposito_lat || '').trim().replace(',', '.')
+  const lngTexto = String(config.value.deposito_lng || '').trim().replace(',', '.')
+  if (!latTexto && !lngTexto) {
+    await saveConfig(DEPOSITO_KEYS)
+    return
+  }
+  const lat = Number(latTexto)
+  const lng = Number(lngTexto)
+  if (!latTexto || !lngTexto || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    toast.warning('Completá latitud y longitud válidas, o dejá las dos vacías para no usar depósito')
+    return
+  }
+  config.value.deposito_lat = String(lat)
+  config.value.deposito_lng = String(lng)
+  await saveConfig(DEPOSITO_KEYS)
 }
 
 const probando = ref(false)
@@ -1114,6 +1168,54 @@ onMounted(async () => {
         <BaseButton variant="primary" :loading="saving" @click="saveConfig(TICKET_KEYS)">
           <i class="fa-solid fa-floppy-disk"></i> Guardar
         </BaseButton>
+      </div>
+    </BaseCard>
+
+    <BaseCard v-if="!loading">
+      <button class="w-full text-left" :aria-expanded="depositoExpanded" @click="depositoExpanded = !depositoExpanded">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <i class="fa-solid fa-warehouse text-brand-600"></i>
+            Depósito / punto de partida de reparto
+          </h3>
+          <i :class="['fa-solid fa-chevron-down text-xs transition-transform', depositoExpanded ? 'rotate-180' : '']"></i>
+        </div>
+      </button>
+
+      <div v-if="depositoExpanded" class="mt-4 space-y-4 max-w-lg">
+        <p class="text-xs text-slate-500 dark:text-slate-400">
+          Las hojas de ruta nuevas arrancan desde estas coordenadas y terminan en el último cliente. Si las dejás vacías, el orden se calcula sin punto de partida.
+        </p>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <BaseInput
+            v-model="config.deposito_lat"
+            label="Latitud"
+            placeholder="-24.185000"
+            :input-attrs="{ inputmode: 'decimal', autocomplete: 'off' }"
+          />
+          <BaseInput
+            v-model="config.deposito_lng"
+            label="Longitud"
+            placeholder="-65.299000"
+            :input-attrs="{ inputmode: 'decimal', autocomplete: 'off' }"
+          />
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <BaseButton variant="secondary" :loading="ubicandoDeposito" @click="usarMiUbicacionDeposito">
+            <i class="fa-solid fa-location-crosshairs"></i> Usar mi ubicación
+          </BaseButton>
+          <BaseButton variant="primary" :loading="saving" @click="guardarDeposito">
+            <i class="fa-solid fa-floppy-disk"></i> Guardar
+          </BaseButton>
+          <a
+            v-if="enlaceDeposito"
+            :href="enlaceDeposito"
+            target="_blank"
+            rel="noopener"
+            class="text-xs font-semibold text-brand-600 dark:text-brand-400 hover:underline px-2 py-2"
+          >Ver en Google Maps</a>
+        </div>
+        <p v-if="enlaceDeposito" class="text-[11px] text-slate-400">Revisá en el mapa que el pin corresponda al depósito antes de guardar.</p>
       </div>
     </BaseCard>
 

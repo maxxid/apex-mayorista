@@ -29,10 +29,13 @@ def test_modal_mejor_hoja_de_ruta_muestra_orden_y_crea_reparto():
     modal = t.split('titulo="Mejor hoja de ruta"', 1)[1].split("</PosSheet>", 1)[0]
     assert "cargarPreviewHojaRuta" in modal and "crearHojaRuta" in modal
     assert "textoMetodoRuta(hojaRuta.preview)" in modal
-    assert "Distancia aproximada entre paradas" in modal
+    assert "textoDistanciaRuta(hojaRuta.preview)" in modal
+    assert "Sale del depósito y termina en la última parada." in modal
+    assert "Sin depósito configurado" in modal
     assert "Repartidor (opcional)" in modal
     assert "Armar hoja de ruta" in modal
     assert "v-for=\"p in hojaRuta.preview.paradas\"" in modal
+    assert "Paradas ordenadas por cercanía desde el depósito." in t
 
     assert "/api/despacho/hoja-ruta/preview" in t
     assert "/api/despacho/hoja-ruta" in t
@@ -53,6 +56,18 @@ def test_repartos_abre_el_reparto_recien_armado_y_permite_mejorar_recorrido():
     router = _texto(ROUTER_REPARTOS)
     assert '@router.post("/{reparto_id}/mejorar-recorrido"' in router
     assert "recorrido_service.mejorar(db, reparto)" in router
+
+
+def test_ajustes_permite_cargar_el_deposito():
+    ajustes = _texto(RAIZ / "frontend" / "src" / "views" / "AjustesView.vue")
+    assert "deposito_lat: ''" in ajustes and "deposito_lng: ''" in ajustes
+    assert "const DEPOSITO_KEYS = ['deposito_lat', 'deposito_lng']" in ajustes
+    assert "Depósito / punto de partida de reparto" in ajustes
+    assert "usarMiUbicacionDeposito" in ajustes
+    assert "guardarDeposito" in ajustes
+    assert "enlaceDeposito" in ajustes
+    assert "navigator.geolocation.getCurrentPosition" in ajustes
+    assert "/api/config/ajustes" in ajustes
 
 
 def test_backend_expone_preview_y_creacion_de_hoja_de_ruta():
