@@ -48,6 +48,7 @@ const remitoTrabajando = ref('') // 'pdf' | 'bt' mientras se genera o imprime
 const negocio = ref({})
 const hojaRuta = ref(null) // { pedidos, preview, error } para armar la mejor hoja de ruta
 const hojaRepartidor = ref('')
+const miRuta = ref(null) // { pedidos, preview, error } para ordenar mis paradas pendientes
 const puedePlanificarRuta = computed(() => ['admin', 'encargado'].includes(auth.currentUser?.rol))
 
 useOverlayHistory(() => [
@@ -56,6 +57,7 @@ useOverlayHistory(() => [
   { key: 'caidos', abierto: caidos.value !== null, cerrar: () => { caidos.value = null } },
   { key: 'remito', abierto: remito.value !== null, cerrar: cerrarRemito },
   { key: 'hojaRuta', abierto: hojaRuta.value !== null, cerrar: cerrarHojaRuta },
+  { key: 'miRuta', abierto: miRuta.value !== null, cerrar: cerrarMiRuta },
   { key: 'entrega', abierto: entregando.value !== null, cerrar: () => { entregando.value = null } },
 ])
 
@@ -469,6 +471,51 @@ async function crearHojaRuta() {
   }
 }
 
+const ESTADO_REPARTO = { PLANIFICADO: 'Sin salir', EN_PREPARACION: 'En preparación', CARGADO: 'Cargado', EN_RUTA: 'En la calle' }
+
+function cerrarMiRuta() {
+  if (!ocupado.value) miRuta.value = null
+}
+
+function abrirMiRuta() {
+  if (ocupado.value || !pedidosMio.value.length) return
+  miRuta.value = { pedidos: [...pedidosMio.value], preview: null, error: '' }
+  cargarPreviewMiRuta()
+}
+
+async function cargarPreviewMiRuta() {
+  const actual = miRuta.value
+  if (!actual || ocupado.value) return
+  ocupado.value = true
+  actual.error = ''
+  actual.preview = null
+  try {
+    const preview = await api.post('/api/despacho/recorrido/preview', { pedido_ids: ids(actual.pedidos) })
+    if (miRuta.value === actual) actual.preview = preview
+  } catch (e) {
+    if (miRuta.value === actual) actual.error = e?.message || 'No se pudo calcular la mejor ruta'
+  } finally {
+    ocupado.value = false
+  }
+}
+
+async function aplicarMiRuta() {
+  const actual = miRuta.value
+  if (!actual?.preview || ocupado.value) return
+  ocupado.value = true
+  try {
+    const resp = await api.post('/api/despacho/recorrido/aplicar', { pedido_ids: ids(actual.pedidos) })
+    const data = resp?.cambiado != null ? resp : (resp?.data || resp)
+    toast.success(data?.cambiado ? 'Recorrido ordenado' : 'Las paradas ya estaban en el mejor orden')
+    miRuta.value = null
+    await cargar(true)
+  } catch (e) {
+    toast.error(e?.message || 'No se pudo ordenar el recorrido')
+  } finally {
+    ocupado.value = false
+  }
+}
+
 async function alEntregar({ pedido, estado }) {
   entregando.value = null
   toast.success({ ENTREGADO: 'Entregado. Ya está en Ventas.', PARCIAL: 'Entregado en parte. El resto vuelve a Por entregar.', RECHAZADO: 'Anotado como rechazado.', REPROGRAMADO: 'Vuelve a Por entregar.' }[estado])
@@ -670,6 +717,7 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
         <div class="flex gap-2">
           <button type="button" class="pos-btn-ghost flex-1 h-11 text-sm" :disabled="ocupado || !pedidosMio.length" @click="verMercaderiaMio"><i class="fa-solid fa-list-check"></i>Mercadería</button>
           <button type="button" class="pos-btn-ghost flex-1 h-11 text-sm" :disabled="ocupado || !pedidosMio.length" @click="abrirRemito(pedidosMio)"><i class="fa-solid fa-print"></i>Remitos</button>
+          <button type="button" class="pos-btn-ghost flex-1 h-11 text-sm" :disabled="ocupado || !pedidosMio.length" @click="abrirMiRuta"><i class="fa-solid fa-route"></i>Mejor ruta</button>
         </div>
       </div>
     </footer>
@@ -756,6 +804,50 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
             <i class="fa-solid" :class="ocupado ? 'fa-circle-notch fa-spin' : 'fa-route'"></i>Armar hoja de ruta
           </button>
           <p class="text-center text-[11px] text-slate-500">Queda en Repartos para asignar, preparar y salir.</p>
+        </template>
+      </div>
+    </PosSheet>
+    <PosSheet :model-value="miRuta !== null" titulo="Mejor ruta" :bloqueada="ocupado" @update:model-value="cerrarMiRuta">
+      <div class="px-4 pt-1 pb-5 space-y-3">
+        <div v-if="!miRuta?.preview && !miRuta?.error" class="py-8 text-center text-sm text-slate-400">
+          <i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Calculando el mejor orden...
+        </div>
+        <template v-else-if="miRuta?.error">
+          <p class="rounded-xl border border-rose-400/25 bg-rose-500/10 p-3 text-sm text-rose-200">{{ miRuta.error }}</p>
+          <button type="button" class="pos-btn-ghost w-full h-12 text-sm" :disabled="ocupado" @click="cargarPreviewMiRuta">Reintentar</button>
+        </template>
+        <template v-else-if="miRuta?.preview">
+          <p class="text-sm text-slate-400">
+            {{ miRuta.preview.paradas_count }} parada(s) · {{ miRuta.preview.pedidos_count }} pedido(s)
+          </p>
+          <template v-for="r in miRuta.preview.repartos" :key="r.reparto_id">
+            <div class="flex items-center justify-between gap-2 pt-1">
+              <p class="text-sm font-bold text-slate-100">Reparto #{{ r.reparto_id }}</p>
+              <span class="rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[11px] font-semibold text-slate-300">{{ ESTADO_REPARTO[r.estado] || r.estado }}</span>
+            </div>
+            <div class="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-xs text-slate-300 space-y-1">
+              <p><i class="fa-solid fa-route mr-1.5 text-emerald-300"></i>{{ textoMetodoRuta(r) }}</p>
+              <p v-if="textoDistanciaRuta(r)" class="text-slate-400">{{ textoDistanciaRuta(r) }}</p>
+              <p v-if="r.con_deposito" class="text-slate-400">Sale del depósito y termina en la última parada.</p>
+              <p v-else class="text-slate-400">Sin depósito configurado: podés cargarlo en Ajustes para arrancar desde ahí.</p>
+              <p v-if="r.sin_ubicacion" class="text-amber-200">{{ r.sin_ubicacion }} parada(s) sin ubicación: quedan al final.</p>
+            </div>
+            <ol class="space-y-1.5 max-h-[34dvh] overflow-y-auto overscroll-contain pr-1">
+              <li v-for="p in r.paradas" :key="p.cliente_id" class="flex items-start gap-2.5 rounded-xl border border-white/[0.07] bg-slate-900/60 px-3 py-2.5">
+                <span class="mt-0.5 w-6 h-6 shrink-0 rounded-full bg-brand-600 text-white text-[11px] font-bold flex items-center justify-center">{{ p.orden }}</span>
+                <span class="min-w-0 flex-1">
+                  <span class="block text-sm font-semibold text-slate-100 break-words">{{ p.cliente_nombre }}<template v-if="p.pedidos_count > 1"> · {{ p.pedidos_count }} pedidos</template></span>
+                  <span class="block text-xs text-slate-400 truncate">{{ p.direccion || 'Sin dirección' }}</span>
+                  <span v-if="!p.con_ubicacion" class="text-[11px] text-amber-300">Sin ubicación</span>
+                </span>
+                <span class="shrink-0 text-xs font-mono-data text-slate-300">{{ fc(p.total) }}</span>
+              </li>
+            </ol>
+          </template>
+          <button type="button" class="pos-btn-primary w-full h-14 text-base" :disabled="ocupado" @click="aplicarMiRuta">
+            <i class="fa-solid" :class="ocupado ? 'fa-circle-notch fa-spin' : 'fa-route'"></i>Aplicar orden
+          </button>
+          <p class="text-center text-[11px] text-slate-500">Reordena las paradas pendientes de tus repartos. Las ya visitadas no se mueven.</p>
         </template>
       </div>
     </PosSheet>

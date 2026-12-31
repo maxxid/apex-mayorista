@@ -42,14 +42,29 @@ def test_entrego_yo_muestra_en_la_calle_y_sin_salir():
     assert "soltar(todosMiosEnCalle)" in t
 
 
-def test_entrego_yo_tiene_mercaderia_y_remitos_en_el_pie():
+def test_entrego_yo_tiene_mercaderia_remitos_y_mejor_ruta_en_el_pie():
     t = _texto(DESPACHO)
     assert "const pedidosMio = computed(() => deLaSolapa.value.filter(esMio))" in t
     assert "const mostrarPieMio = computed(() => lugar.value !== null && (lugar.value === MIO || solapa.value === 'mio') && pedidosMio.value.length > 0)" in t
     pie = t.split('<footer v-else-if="mostrarPieMio"', 1)[1].split("</footer>", 1)[0]
     assert "verMercaderiaMio" in pie and "Mercadería" in pie
     assert "abrirRemito(pedidosMio)" in pie and "Remitos" in pie
-    assert "Mejor ruta" not in pie and "abrirHojaRuta" not in pie
+    assert "abrirMiRuta" in pie and "Mejor ruta" in pie
+    assert "abrirHojaRuta" not in pie
+
+
+def test_mejor_ruta_en_entrego_yo_ordena_mis_repartos_sin_ir_a_repartos():
+    t = _texto(DESPACHO)
+    assert "const miRuta = ref(null)" in t
+    assert "/api/despacho/recorrido/preview" in t
+    assert "/api/despacho/recorrido/aplicar" in t
+    assert "const ESTADO_REPARTO = { PLANIFICADO: 'Sin salir', EN_PREPARACION: 'En preparación', CARGADO: 'Cargado', EN_RUTA: 'En la calle' }" in t
+    assert 'titulo="Mejor ruta"' in t
+    assert "v-for=\"r in miRuta.preview.repartos\"" in t
+    assert "aplicarMiRuta" in t and "Aplicar orden" in t
+    assert "Reordena las paradas pendientes de tus repartos. Las ya visitadas no se mueven." in t
+    assert "{ key: 'miRuta', abierto: miRuta.value !== null, cerrar: cerrarMiRuta }" in t
+    assert "router.push({ path: '/repartos'" not in t.split("async function aplicarMiRuta()", 1)[1].split("async function alEntregar", 1)[0]
 
 
 def test_por_entregar_solo_sin_tomar_y_otros():
@@ -88,6 +103,11 @@ def test_backend_soltar_libera_planificados_y_en_preparacion_pero_no_cargados():
     assert 'if reparto.estado == "CARGADO":' in servicio
     assert "volvelo a preparación en Repartos" in servicio
     assert "reparto_service._soltar(reparto, parada)" in servicio
+    assert 'ESTADOS_REPARTO_RECORRIDO = ("PLANIFICADO", "EN_PREPARACION", "CARGADO", "EN_RUTA")' in servicio
+    assert "def repartos_de_pedidos_para_recorrido" in servicio
     router = _texto(ROUTER)
     assert 'antes = {p.id: p.estado for p in _pedidos(db, data.pedido_ids)}' in router
     assert 'antes.get(pedido_id, "EN_RUTA")' in router
+    assert '@router.post("/recorrido/preview"' in router
+    assert '@router.post("/recorrido/aplicar"' in router
+    assert "recorrido_service.mejorar_pendientes(db, reparto)" in router

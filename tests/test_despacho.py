@@ -252,6 +252,55 @@ def test_soltar_en_preparacion_respeta_remito_y_bloquea_cargado(db):
     assert db.query(Reparto).count() == 1
 
 
+def test_recorrido_mejor_ruta_ordena_mis_paradas_sin_pasar_por_repartos(db):
+    ids = _clientes_en_linea(db)
+    pedidos = _pedidos_en_linea(db, ids)
+    r = router.hoja_ruta(router.HojaRutaRequest(pedido_ids=pedidos, repartidor_id=3), db=db, user=_u(db, 1)).data
+    reparto = db.get(Reparto, r["reparto_id"])
+    for i, rp in enumerate(sorted(reparto.pedidos, key=lambda x: x.pedido.cliente.nombre), start=1):
+        rp.orden = i
+    db.commit()
+
+    with pytest.raises(HTTPException, match="no está a tu nombre"):
+        router.recorrido_preview(_ids(*pedidos), db=db, user=_u(db, 2))
+    with pytest.raises(HTTPException, match="No hay paradas tuyas"):
+        router.recorrido_preview(_ids(_pedido(db, cliente=ids["A"])), db=db, user=_u(db, 3))
+
+    preview = router.recorrido_preview(_ids(*pedidos), db=db, user=_u(db, 3)).data
+    assert len(preview["repartos"]) == 1 and preview["repartos"][0]["metodo"] == "CERCANIA"
+    assert preview["pedidos_count"] == 4 and preview["paradas_count"] == 4
+    assert [p["cliente_nombre"] for p in preview["repartos"][0]["paradas"]] in (["A", "C", "D", "B"], ["B", "D", "C", "A"])
+
+    aplicado = router.recorrido_aplicar(_ids(*pedidos), db=db, user=_u(db, 3)).data
+    assert aplicado["cambiado"] is True
+    db.expire_all()
+    reparto = db.get(Reparto, r["reparto_id"])
+    assert _nombres_paradas(reparto) in (["A", "C", "D", "B"], ["B", "D", "C", "A"])
+    assert _estado(db, pedidos[0]) == "PREPARADO"
+
+
+def test_recorrido_respeta_las_paradas_ya_visitadas(db):
+    ids = _clientes_en_linea(db)
+    pedidos = _pedidos_en_linea(db, ids)
+    router.llevar(_ids(*pedidos), db=db, user=_u(db, 3))
+    reparto = db.query(Reparto).one()
+    paradas = sorted(reparto.pedidos, key=lambda x: x.orden)
+    paradas[0].estado_entrega = "ENTREGADO"
+    db.commit()
+    visitada = paradas[0]
+    pendientes = paradas[1:]
+    for i, rp in enumerate(reversed(pendientes), start=2):
+        rp.orden = i
+    db.commit()
+    pendientes_ids = [rp.pedido_id for rp in pendientes]
+    router.recorrido_aplicar(_ids(*pendientes_ids), db=db, user=_u(db, 3))
+    db.expire_all()
+    reparto = db.get(Reparto, reparto.id)
+    ordenadas = sorted(reparto.pedidos, key=lambda x: x.orden)
+    assert ordenadas[0].id == visitada.id and ordenadas[0].estado_entrega == "ENTREGADO"
+    assert [rp.estado_entrega for rp in ordenadas] == ["ENTREGADO", "PENDIENTE", "PENDIENTE", "PENDIENTE"]
+
+
 def test_tablero_incluye_zonas_activas_aunque_no_tengan_pedidos(db):
     db.add_all([Zona(nombre="Centro", activo=True), Zona(nombre="Vieja", activo=False)])
     db.commit()

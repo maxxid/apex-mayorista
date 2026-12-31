@@ -21,6 +21,7 @@ from app.services import caja_reparto_service, recorrido_service, reparto_servic
 
 ESTADOS_PARA_LLEVAR = ("PREPARADO", "REPROGRAMADO")
 ESTADOS_PARA_SOLTAR = ("EN_RUTA", "PLANIFICADO", "EN_PREPARACION")
+ESTADOS_REPARTO_RECORRIDO = ("PLANIFICADO", "EN_PREPARACION", "CARGADO", "EN_RUTA")
 
 
 def _hoy_ar() -> datetime:
@@ -171,6 +172,25 @@ def soltar(db: Session, usuario: Usuario, pedido_ids: List[int], de_cualquiera: 
         db.rollback()
         raise
     return sueltos
+
+
+def repartos_de_pedidos_para_recorrido(db: Session, usuario: Usuario, pedido_ids: List[int]) -> List[Reparto]:
+    """Repartos activos a nombre del usuario que contienen los pedidos indicados."""
+    ids = list(dict.fromkeys(pedido_ids))
+    repartos = {}
+    for pedido in db.query(Pedido).filter(Pedido.id.in_(ids)).all():
+        parada = reparto_service.reparto_activo_de_pedido(db, pedido.id)
+        if parada is None:
+            continue
+        reparto = parada.reparto
+        if reparto.origen == "AUTOVENTA" or reparto.estado not in ESTADOS_REPARTO_RECORRIDO:
+            continue
+        if reparto.repartidor_id != usuario.id:
+            raise ValueError(f"El pedido {pedido.numero} no está a tu nombre")
+        repartos[reparto.id] = reparto
+    if not repartos:
+        raise ValueError("No hay paradas tuyas para ordenar")
+    return [repartos[k] for k in sorted(repartos)]
 
 
 def armar_hoja_ruta(

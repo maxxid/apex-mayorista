@@ -402,6 +402,32 @@ def mejorar(db: Session, reparto: Reparto) -> dict:
     return plan
 
 
+def mejorar_pendientes(db: Session, reparto: Reparto) -> Tuple[dict, bool]:
+    """Reordena las paradas pendientes del reparto sin mover las ya visitadas."""
+    paradas = sorted(reparto.pedidos, key=lambda rp: (rp.orden or 0, rp.id))
+    pendientes = [rp for rp in paradas if (rp.estado_entrega or "PENDIENTE") == "PENDIENTE"]
+    actuales = list(dict.fromkeys(rp.pedido.cliente_id for rp in pendientes if rp.pedido))
+    plan = planificar(db, actuales, zona_id=reparto.zona_id, excluir_reparto_id=reparto.id)
+    lugar = {c: i for i, c in enumerate(plan["clientes"])}
+    ordenadas = sorted(
+        pendientes,
+        key=lambda rp: (
+            lugar.get(rp.pedido.cliente_id if rp.pedido else None, len(lugar)),
+            rp.orden or 0, rp.id,
+        ),
+    )
+    cambio = [rp.id for rp in ordenadas] != [rp.id for rp in pendientes]
+    if cambio:
+        slots = [i for i, rp in enumerate(paradas) if (rp.estado_entrega or "PENDIENTE") == "PENDIENTE"]
+        for slot, rp in zip(slots, ordenadas):
+            paradas[slot] = rp
+        for i, rp in enumerate(paradas, start=1):
+            rp.orden = i
+        db.commit()
+        db.refresh(reparto)
+    return plan, cambio
+
+
 def sugerir(db: Session, reparto: Reparto) -> Optional[dict]:
     """Orden sugerido para el reparto. ``None`` si no tiene zona.
 

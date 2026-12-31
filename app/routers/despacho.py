@@ -102,12 +102,17 @@ def _mi_reparto(db: Session, reparto: Reparto) -> dict:
     }
 
 
-def _preview_hoja_ruta(db: Session, pedidos: List[Pedido]) -> dict:
+def _preview_hoja_ruta(
+    db: Session, pedidos: List[Pedido], zona_id: Optional[int] = None,
+    excluir_reparto_id: Optional[int] = None, inferir_zona: bool = True,
+) -> dict:
     """Paradas ordenadas con el mejor recorrido, agrupadas por cliente."""
-    zonas = {p.cliente.zona_id if p.cliente else None for p in pedidos}
-    zona_id = next(iter(zonas)) if len(zonas) == 1 else None
+    if inferir_zona and zona_id is None:
+        zonas = {p.cliente.zona_id if p.cliente else None for p in pedidos}
+        zona_id = next(iter(zonas)) if len(zonas) == 1 else None
     plan = recorrido_service.planificar(
         db, [p.cliente_id for p in pedidos if p.cliente_id is not None], zona_id=zona_id,
+        excluir_reparto_id=excluir_reparto_id,
     )
     grupos: dict = {}
     for pedido in pedidos:
@@ -340,6 +345,48 @@ def hoja_ruta(
             "sin_ubicacion": plan["sin_ubicacion"],
         },
         message=f"Hoja de ruta #{reparto.id} armada con {paradas} parada(s)",
+    )
+
+
+@router.post("/recorrido/preview", response_model=RespuestaData)
+def recorrido_preview(data: IdsRequest, db: Session = Depends(get_db), user: Usuario = Depends(require_role(*ROLES))):
+    """Vista previa del mejor orden para las paradas pendientes de mis repartos."""
+    try:
+        repartos = despacho_service.repartos_de_pedidos_para_recorrido(db, user, data.pedido_ids)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    bloques = []
+    for reparto in repartos:
+        pendientes = sorted(
+            [rp for rp in reparto.pedidos if (rp.estado_entrega or "PENDIENTE") == "PENDIENTE" and rp.pedido],
+            key=lambda rp: (rp.orden or 0, rp.id),
+        )
+        preview = _preview_hoja_ruta(
+            db, [rp.pedido for rp in pendientes], zona_id=reparto.zona_id,
+            excluir_reparto_id=reparto.id, inferir_zona=False,
+        )
+        bloques.append({"reparto_id": reparto.id, "estado": reparto.estado, **preview})
+    return RespuestaData(data={
+        "repartos": bloques,
+        "paradas_count": sum(b["paradas_count"] for b in bloques),
+        "pedidos_count": sum(b["pedidos_count"] for b in bloques),
+    })
+
+
+@router.post("/recorrido/aplicar", response_model=RespuestaData)
+def recorrido_aplicar(data: IdsRequest, db: Session = Depends(get_db), user: Usuario = Depends(require_role(*ROLES))):
+    """Aplica el mejor orden a las paradas pendientes de mis repartos."""
+    try:
+        repartos = despacho_service.repartos_de_pedidos_para_recorrido(db, user, data.pedido_ids)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    cambio = False
+    for reparto in repartos:
+        _, movio = recorrido_service.mejorar_pendientes(db, reparto)
+        cambio = cambio or movio
+    return RespuestaData(
+        data={"repartos": len(repartos), "cambiado": cambio},
+        message="Recorrido ordenado" if cambio else "Las paradas ya estaban en el mejor orden",
     )
 
 
