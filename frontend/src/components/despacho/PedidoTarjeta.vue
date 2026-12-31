@@ -138,7 +138,7 @@ function alTocar() {
             <p class="mt-2.5 text-xs text-slate-400">{{ pedido.numero }}<template v-if="pedido.preventista_nombre"> · Lo tomó {{ pedido.preventista_nombre }}</template></p>
             <div class="mt-3 flex flex-wrap gap-2">
               <a v-if="pedido.cliente_telefono" :href="`tel:${pedido.cliente_telefono}`" class="pos-btn-ghost h-11 px-3.5 text-sm"><i class="fa-solid fa-phone"></i>Llamar</a>
-              <a v-if="mapa" :href="mapa" target="_blank" rel="noopener" class="pos-btn-ghost h-11 px-3.5 text-sm"><i class="fa-solid fa-location-dot"></i>Cómo llegar</a>
+              <a v-if="mapa" :href="mapa" target="_blank" rel="noopener" class="pos-btn-ghost w-11 h-11 px-0 text-sm" aria-label="Cómo llegar" title="Cómo llegar"><i class="fa-solid fa-diamond-turn-right" aria-hidden="true"></i></a>
               <slot name="acciones" />
             </div>
           </div>

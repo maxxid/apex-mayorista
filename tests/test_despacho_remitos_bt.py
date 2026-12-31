@@ -49,6 +49,23 @@ def test_impresora_bt_arma_un_remito_termico_y_marca_impreso():
     assert "marcar_remitos_impresos(db, pedidos, True)" in router
 
 
+def test_como_llegar_modificar_y_descartar_son_solo_icono_con_etiqueta():
+    vista = _texto(DESPACHO)
+    tarjeta = _texto(TARJETA)
+
+    modificar = next(l for l in vista.splitlines() if 'aria-label="Modificar"' in l)
+    assert "w-11 h-11 px-0" in modificar and "fa-pen" in modificar
+    assert ">Modificar<" not in modificar, "el botón Modificar debe ser solo ícono"
+
+    assert "soloIcono: true" in vista, "Descartar debe marcarse como solo ícono"
+    descartar = next(l for l in vista.splitlines() if "retroceso(p).soloIcono ? 'w-11 px-0'" in l)
+    assert ':aria-label="retroceso(p).label"' in descartar and "!retroceso(p).soloIcono" in descartar
+
+    como_llegar = next(l for l in tarjeta.splitlines() if 'aria-label="Cómo llegar"' in l)
+    assert "w-11 h-11 px-0" in como_llegar and "fa-diamond-turn-right" in como_llegar
+    assert ">Cómo llegar<" not in como_llegar, "el botón Cómo llegar debe ser solo ícono"
+
+
 def test_ubicacion_es_boton_chico_en_por_entregar_y_abre_google_maps():
     despacho = _texto(DESPACHO)
     assert despacho.count(':mostrar-ubicacion="solapa === \'entregar\'"') >= 3

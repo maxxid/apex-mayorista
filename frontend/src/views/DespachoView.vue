@@ -229,7 +229,7 @@ const avance = computed(() => AVANCE[solapa.value])
 function retroceso(p) {
   if (p.estado === 'PREPARADO') return { label: 'A Para armar', icon: 'fa-rotate-left', accion: desarmar }
   if (p.estado === 'REPROGRAMADO') return null
-  return { label: 'Descartar', icon: 'fa-trash-can', accion: descartar }
+  return { label: 'Descartar', icon: 'fa-trash-can', accion: descartar, soloIcono: true }
 }
 
 const puedeModificar = p => ['BORRADOR', 'CONFIRMADO'].includes(p.estado) && !p.reparto &&
@@ -507,9 +507,9 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
             @derecha="avance.accion([p])" @izquierda="retroceso(p).accion(p)"
           >
             <template #acciones>
-              <button v-if="puedeModificar(p)" type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="modificar(p)"><i class="fa-solid fa-pen"></i>Modificar</button>
+              <button v-if="puedeModificar(p)" type="button" class="pos-btn-ghost w-11 h-11 px-0 text-sm" :disabled="ocupado" aria-label="Modificar" title="Modificar" @click="modificar(p)"><i class="fa-solid fa-pen" aria-hidden="true"></i></button>
               <button v-if="solapa !== 'nuevos'" type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="abrirRemito([p])"><i class="fa-solid fa-print"></i>Remito</button>
-              <button v-if="retroceso(p)" type="button" class="pos-btn-ghost h-11 px-3.5 text-sm" :disabled="ocupado" @click="retroceso(p).accion(p)"><i class="fa-solid" :class="retroceso(p).icon"></i>{{ retroceso(p).label }}</button>
+              <button v-if="retroceso(p)" type="button" class="pos-btn-ghost h-11 text-sm" :class="retroceso(p).soloIcono ? 'w-11 px-0' : 'px-3.5'" :disabled="ocupado" :aria-label="retroceso(p).label" :title="retroceso(p).label" @click="retroceso(p).accion(p)"><i class="fa-solid" :class="retroceso(p).icon" aria-hidden="true"></i><span v-if="!retroceso(p).soloIcono">{{ retroceso(p).label }}</span></button>
               <button type="button" class="pos-btn-primary h-11 px-4 text-sm" :disabled="ocupado" @click="avance.accion([p])"><i class="fa-solid" :class="avance.icon"></i>{{ avance.label }}</button>
             </template>
           </PedidoTarjeta>
