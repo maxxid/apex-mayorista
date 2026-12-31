@@ -29,6 +29,7 @@ const MIO = 'mio'
 const SIN_ZONA = 'sin_zona'
 
 const pedidos = ref([])
+const zonasCatalogo = ref([])
 const misRepartos = ref([])
 const hoy = ref('')
 const cargando = ref(true)
@@ -67,6 +68,7 @@ async function cargar(callado = false) {
     if (esta !== carga) return
     const data = r?.data?.pedidos ? r.data : r
     pedidos.value = data.pedidos
+    zonasCatalogo.value = data.zonas || []
     misRepartos.value = data.mis_repartos
     hoy.value = data.hoy
     error.value = ''
@@ -114,6 +116,7 @@ const enSolapa = (p, key) => {
 
 const zonas = computed(() => {
   const mapa = new Map()
+  for (const z of zonasCatalogo.value) mapa.set(z.id, { id: z.id, nombre: z.nombre || 'Zona', pedidos: [] })
   for (const p of pedidos.value) {
     const id = zonaDe(p)
     if (!mapa.has(id)) mapa.set(id, { id, nombre: p.cliente_zona_nombre || 'Sin zona', pedidos: [] })
@@ -558,7 +561,7 @@ const ENTREGA = { ENTREGADO: 'Entregado', PARCIAL: 'En parte', RECHAZADO: 'Recha
             <i class="fa-solid fa-chevron-right text-xs text-slate-400"></i>
           </button>
           <button v-if="!error" type="button" class="h-11 px-1 text-sm font-semibold text-slate-400 hover:text-white" @click="verCaidos">Rechazados y anulados</button>
-          <div v-if="!zonas.length && !error" class="py-14 text-center">
+          <div v-if="!pedidos.length && !error" class="py-10 text-center">
             <p class="font-semibold text-slate-200">No hay pedidos pendientes</p>
             <p class="mt-1 text-sm text-slate-400">Los que cargues aparecen acá, por zona.</p>
             <button v-if="auth.currentUser?.rol !== 'repartidor'" type="button" class="pos-btn-primary mt-4 h-12 px-5 text-sm" @click="router.push('/pedidos/nuevo')">Cargar un pedido</button>

@@ -252,6 +252,14 @@ def test_soltar_en_preparacion_respeta_remito_y_bloquea_cargado(db):
     assert db.query(Reparto).count() == 1
 
 
+def test_tablero_incluye_zonas_activas_aunque_no_tengan_pedidos(db):
+    db.add_all([Zona(nombre="Centro", activo=True), Zona(nombre="Vieja", activo=False)])
+    db.commit()
+    data = router.tablero(db=db, user=_u(db)).data
+    nombres = [z["nombre"] for z in data["zonas"]]
+    assert "Centro" in nombres and "Vieja" not in nombres
+
+
 def test_tablero_marca_hoja_de_ruta_sin_salir_como_mia(db):
     pid = _pedido(db)
     router.hoja_ruta(router.HojaRutaRequest(pedido_ids=[pid], repartidor_id=3), db=db, user=_u(db, 1))

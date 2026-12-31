@@ -17,6 +17,7 @@ from app.models.cliente import Cliente
 from app.models.pedido import Pedido, PedidoItem
 from app.models.reparto import Reparto, RepartoPedido
 from app.models.usuario import Usuario
+from app.models.zona import Zona
 from app.routers.pedidos import _pedido_to_dict
 from app.schemas.common import RespuestaData, RespuestaLista
 from app.services import (
@@ -170,6 +171,10 @@ def tablero(db: Session = Depends(get_db), user: Usuario = Depends(require_role(
     ahora = datetime.now(timezone.utc).replace(tzinfo=None)
     return RespuestaData(data={
         "hoy": _dia_ar(ahora),
+        "zonas": [
+            {"id": z.id, "nombre": z.nombre}
+            for z in db.query(Zona).filter(Zona.activo == True).order_by(Zona.nombre).all()
+        ],
         # Un borrador sin productos todavía no es un pedido.
         "pedidos": [_tarjeta(p, paradas.get(p.id), user, ahora) for p in pedidos
                     if p.items or p.estado != "BORRADOR"],

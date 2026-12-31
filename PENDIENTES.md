@@ -112,6 +112,7 @@ Usable con el pulgar en 360×740, targets ≥44px, inputs sin zoom, modales full
 ## ✅ Completados recientemente
 
 ### Despacho: solapa «Entrego yo» y liberar repartos sin salir (31/12/2026)
+- **Zonas nuevas visibles:** `/api/despacho` devuelve todas las zonas activas (`zonas`) y Despacho arma la lista desde ahí, no solo desde los pedidos abiertos. Una zona recién creada aparece con los contadores en 0; "Sin zona" sigue apareciendo solo si hay pedidos sin zona y el mensaje de "No hay pedidos pendientes" queda debajo de la lista cuando no hay ninguno.
 - **Cuarta solapa por zona:** Nuevos (`BORRADOR`), Armar (`CONFIRMADO`), Entregar (`PREPARADO`/`REPROGRAMADO` libres + sección informativa "Los llevan otros") y **Entrego yo** (lo mío: `EN_RUTA` en la calle + míos en repartos `PLANIFICADO`/`EN_PREPARACION`/`CARGADO` como "Sin salir"). "Entregar" ya no mezcla pedidos que ya están en la calle; etiquetas cortas en 4 columnas para 360 px.
 - **Tarjeta global "Entrego yo":** reemplaza "Los llevo yo" en el inicio y abre la vista de todas las zonas con En la calle, Sin salir, cobranza y *Rendir*. La solapa de cada zona muestra solo lo mío de esa zona; los contadores de zona pasan a 4.
 - **Etiquetas y Liberar:** "Los llevan otros" distingue "Lo lleva X · sin salir", "En hoja de ruta #X · sin asignar" y "Lo lleva X" (en ruta). *Liberar* (admin/encargado) funciona también en repartos `PLANIFICADO` y `EN_PREPARACION`; `CARGADO` sigue bloqueado ("volvelo a preparación"). En `EN_PREPARACION` se respeta la regla existente: vuelve a Confirmado si no tenía remito impreso.

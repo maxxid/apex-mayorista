@@ -70,6 +70,18 @@ def test_tarjeta_global_entrego_yo():
     assert "const todosMiosSinSalir = computed(() => pedidos.value.filter(esMioSinSalir))" in t
 
 
+def test_despacho_muestra_zonas_activas_aunque_esten_vacias():
+    t = _texto(DESPACHO)
+    assert "const zonasCatalogo = ref([])" in t
+    assert "zonasCatalogo.value = data.zonas || []" in t
+    assert "for (const z of zonasCatalogo.value) mapa.set(z.id, { id: z.id, nombre: z.nombre || 'Zona', pedidos: [] })" in t
+    assert 'v-if="!pedidos.length && !error"' in t
+    router = _texto(ROUTER)
+    assert "from app.models.zona import Zona" in router
+    assert 'db.query(Zona).filter(Zona.activo == True).order_by(Zona.nombre).all()' in router
+    assert '"zonas": [' in router
+
+
 def test_backend_soltar_libera_planificados_y_en_preparacion_pero_no_cargados():
     servicio = _texto(SERVICIO)
     assert 'ESTADOS_PARA_SOLTAR = ("EN_RUTA", "PLANIFICADO", "EN_PREPARACION")' in servicio
