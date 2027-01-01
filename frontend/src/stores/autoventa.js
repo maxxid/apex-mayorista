@@ -1007,6 +1007,9 @@ export const useAutoventaStore = defineStore('autoventa', () => {
       negocio_nombre: base.negocio_nombre || NEGOCIO_POR_DEFECTO,
       negocio_direccion: base.negocio_direccion || '',
       negocio_telefono: base.negocio_telefono || '',
+      ticket_aliases: base.ticket_aliases || [],
+      ticket_titulares: base.ticket_titulares || [],
+      ticket_telefonos: base.ticket_telefonos || [],
       fecha: new Date().toISOString(),
       venta_numero: payload.numero_local || codigoOffline(),
       pedido_numero: '',
@@ -1215,6 +1218,9 @@ export const useAutoventaStore = defineStore('autoventa', () => {
         negocio_nombre: resultado.ticket?.negocio_nombre,
         negocio_direccion: resultado.ticket?.negocio_direccion,
         negocio_telefono: resultado.ticket?.negocio_telefono,
+        ticket_aliases: resultado.ticket?.ticket_aliases,
+        ticket_titulares: resultado.ticket?.ticket_titulares,
+        ticket_telefonos: resultado.ticket?.ticket_telefonos,
       }
       if (base.negocio_nombre) {
         negocio.value = base

@@ -1,6 +1,6 @@
 <script setup>
 import { computed } from 'vue'
-import { medioLabel, partirLineas } from '@/composables/useBluetoothPrinter'
+import { detallesTicket, medioLabel, partirLineas } from '@/composables/useBluetoothPrinter'
 import { FIRMA_TICKET } from '@/config/marca'
 
 const props = defineProps({
@@ -77,6 +77,13 @@ const texto = computed(() => {
     pad('Vuelto', money(pagaCon - total))
   } else {
     pad(medioLabel(t.medio_pago), money(total))
+  }
+  const detalles = detallesTicket(t)
+  if (detalles.length) {
+    line()
+    for (const d of detalles) {
+      for (const l of partirLineas(d, W, 2)) out.push(l)
+    }
   }
   line()
   center('¡Gracias por su compra!')

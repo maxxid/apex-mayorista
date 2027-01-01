@@ -369,6 +369,31 @@ def test_nombre_del_ticket_se_elige_en_ajustes(db):
     assert autoventa_service.datos_negocio(db)["negocio_nombre"] == "Perez Juan SRL"
 
 
+def test_detalles_del_ticket_hasta_tres_de_cada_uno(db):
+    assert autoventa_service.datos_negocio(db)["ticket_aliases"] == []
+    assert autoventa_service.datos_negocio(db)["ticket_titulares"] == []
+    assert autoventa_service.datos_negocio(db)["ticket_telefonos"] == []
+    valores = {
+        "ticket_alias_1": " alias.uno ", "ticket_alias_2": "alias.dos", "ticket_alias_3": "alias.tres",
+        "ticket_titular_1": "Juan Pérez", "ticket_titular_3": "Ana Gómez",
+        "ticket_telefono_1": "3884000001", "ticket_telefono_2": "3884000002",
+    }
+    for clave, valor in valores.items():
+        config_service.set_config(db, clave, valor)
+    negocio = autoventa_service.datos_negocio(db)
+    assert negocio["ticket_aliases"] == ["alias.uno", "alias.dos", "alias.tres"]
+    assert negocio["ticket_titulares"] == ["Juan Pérez", "Ana Gómez"]
+    assert negocio["ticket_telefonos"] == ["3884000001", "3884000002"]
+
+    admin = _admin(db)
+    cliente = _cliente(db)
+    prod = _producto(db, stock=50)
+    ticket = _venta_basica(db, admin, cliente, prod)["ticket"]
+    assert ticket["ticket_aliases"] == ["alias.uno", "alias.dos", "alias.tres"]
+    assert ticket["ticket_titulares"] == ["Juan Pérez", "Ana Gómez"]
+    assert ticket["ticket_telefonos"] == ["3884000001", "3884000002"]
+
+
 def test_ticket_usa_datos_del_negocio_y_fecha_local(db):
     admin = _admin(db)
     cliente = _cliente(db)

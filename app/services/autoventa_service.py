@@ -1056,6 +1056,9 @@ def datos_negocio(db: Session) -> dict:
     def texto(clave: str) -> str:
         return (config_service.get_config(db, clave) or "").strip()
 
+    def hasta_tres(prefijo: str) -> list:
+        return [texto(f"{prefijo}_{i}") for i in range(1, 4) if texto(f"{prefijo}_{i}")]
+
     return {
         # Nombre comercial (Ajustes > Ticket); si falta, la razón social de facturas.
         "negocio_nombre": texto("ticket_nombre") or texto("empresa_nombre") or "Apex Mayorista",
@@ -1065,6 +1068,9 @@ def datos_negocio(db: Session) -> dict:
             or config_service.get_config(db, "telefono")
             or ""
         ),
+        "ticket_aliases": hasta_tres("ticket_alias"),
+        "ticket_titulares": hasta_tres("ticket_titular"),
+        "ticket_telefonos": hasta_tres("ticket_telefono"),
     }
 
 

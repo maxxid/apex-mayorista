@@ -153,6 +153,16 @@ function _padLine(izq, der, ancho) {
   return i + ' '.repeat(espacios) + d
 }
 
+export function detallesTicket(ticket) {
+  const lista = (valores) => (Array.isArray(valores) ? valores : [])
+    .map(v => String(v ?? '').trim()).filter(Boolean)
+  return [
+    ...lista(ticket?.ticket_aliases).map(v => `Alias: ${v}`),
+    ...lista(ticket?.ticket_titulares).map(v => `Titular: ${v}`),
+    ...lista(ticket?.ticket_telefonos).map(v => `Teléfono: ${v}`),
+  ]
+}
+
 export function buildEscPos(ticket, { ancho: cols = 32, acentos: conAcentos = true } = {}) {
   const bytes = []
   const push = (...b) => bytes.push(...b)
@@ -227,6 +237,14 @@ export function buildEscPos(ticket, { ancho: cols = 32, acentos: conAcentos = tr
     text(_padLine('Vuelto', money(pagaCon - total), cols) + '\n')
   } else {
     text(_padLine(medioLabel(ticket.medio_pago), money(total), cols) + '\n')
+  }
+
+  const detalles = detallesTicket(ticket)
+  if (detalles.length) {
+    line()
+    for (const d of detalles) {
+      for (const l of partirLineas(d, cols, 2)) text(`${l}\n`)
+    }
   }
 
   line()

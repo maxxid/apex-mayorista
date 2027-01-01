@@ -83,6 +83,10 @@
             </div>
           </div>
 
+          <div v-if="detallesTicket.length" class="border-t border-dotted border-slate-300 mt-2 pt-1 text-[9px] space-y-0.5">
+            <p v-for="d in detallesTicket" :key="d" class="font-semibold">{{ d }}</p>
+          </div>
+
           <!-- Footer -->
           <div class="text-center text-[8px] text-slate-400 mt-3 pt-2 border-t border-slate-200">
             <p>Gracias por su compra</p>
@@ -107,12 +111,23 @@ const props = defineProps({
 const emit = defineEmits(['close', 'emitir-factura'])
 
 const closeBtn = ref(null)
-const negocioNombre = ref(NEGOCIO_POR_DEFECTO)
+const negocio = ref({})
+const negocioNombre = computed(() => negocio.value.negocio_nombre || NEGOCIO_POR_DEFECTO)
+const detallesTicket = computed(() => {
+  const lista = (valores) => (Array.isArray(valores) ? valores : [])
+    .map(v => String(v ?? '').trim()).filter(Boolean)
+  const n = negocio.value
+  return [
+    ...lista(n.ticket_aliases).map(v => `Alias: ${v}`),
+    ...lista(n.ticket_titulares).map(v => `Titular: ${v}`),
+    ...lista(n.ticket_telefonos).map(v => `Teléfono: ${v}`),
+  ]
+})
 
 async function cargarNegocio() {
   try {
     const datos = await api.get('/api/autoventa/ticket-config')
-    if (datos?.negocio_nombre) negocioNombre.value = datos.negocio_nombre
+    if (datos) negocio.value = datos
   } catch (e) {
     console.warn('No se pudo leer el nombre del negocio para el ticket', e)
   }

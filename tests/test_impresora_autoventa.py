@@ -58,6 +58,36 @@ def test_firma_de_apex_al_pie_de_todos_los_tickets():
         assert "FIRMA_TICKET" in _texto(archivo)
 
 
+def test_detalles_del_ticket_salen_en_impresion_preview_modal_y_ajustes():
+    printer = _texto(PRINTER)
+    assert "export function detallesTicket(ticket)" in printer
+    assert "Alias: ${v}" in printer and "Titular: ${v}" in printer and "Teléfono: ${v}" in printer
+    assert "const detalles = detallesTicket(ticket)" in printer
+    assert "ticket_aliases" in printer and "ticket_titulares" in printer and "ticket_telefonos" in printer
+
+    preview = _texto(PREVIEW)
+    assert "detallesTicket" in preview and "const detalles = detallesTicket(t)" in preview
+
+    modal = _texto(RAIZ / "frontend/src/components/layout/TicketModal.vue")
+    assert "detallesTicket = computed" in modal and "Alias: ${v}" in modal
+    assert "v-for=\"d in detallesTicket\"" in modal
+
+    ajustes = _texto(RAIZ / "frontend/src/views/AjustesView.vue")
+    for clave in (
+        "ticket_alias_1", "ticket_alias_2", "ticket_alias_3",
+        "ticket_titular_1", "ticket_titular_2", "ticket_titular_3",
+        "ticket_telefono_1", "ticket_telefono_2", "ticket_telefono_3",
+    ):
+        assert f"v-model=\"config.{clave}\"" in ajustes
+        assert f"'{clave}'" in ajustes
+    assert "Detalles para transferencias y contacto" in ajustes
+    assert "hasta 3 de cada uno" in ajustes
+
+    store = _texto(RAIZ / "frontend/src/stores/autoventa.js")
+    assert "ticket_aliases: base.ticket_aliases || []" in store
+    assert "ticket_aliases: resultado.ticket?.ticket_aliases" in store
+
+
 def test_ticket_de_ventas_lleva_producto_y_fecha_legible():
     """La API manda `producto_nombre` y fecha ISO en UTC; el ticket usa `nombre`."""
     vista = _texto(RAIZ / "frontend/src/views/VentasView.vue")

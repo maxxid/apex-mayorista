@@ -444,6 +444,15 @@ const config = ref({
     banco_alias: '',
     pos_carritos_default: '',
     ticket_nombre: '',
+    ticket_alias_1: '',
+    ticket_alias_2: '',
+    ticket_alias_3: '',
+    ticket_titular_1: '',
+    ticket_titular_2: '',
+    ticket_titular_3: '',
+    ticket_telefono_1: '',
+    ticket_telefono_2: '',
+    ticket_telefono_3: '',
     deposito_lat: '',
     deposito_lng: '',
     empresa_nombre: '',
@@ -547,7 +556,12 @@ async function loadCertInfo() {
 
 const AFIP_BASIC_KEYS = ['afip_mode', 'facturacion_provider', 'afip_cuit', 'afip_pto_vta']
 const BANCOS_KEYS = ['banco_nombre', 'banco_titular', 'banco_alias']
-const TICKET_KEYS = ['ticket_nombre']
+const TICKET_KEYS = [
+  'ticket_nombre',
+  'ticket_alias_1', 'ticket_alias_2', 'ticket_alias_3',
+  'ticket_titular_1', 'ticket_titular_2', 'ticket_titular_3',
+  'ticket_telefono_1', 'ticket_telefono_2', 'ticket_telefono_3',
+]
 const DEPOSITO_KEYS = ['deposito_lat', 'deposito_lng']
 const EMISOR_KEYS = ['empresa_nombre', 'empresa_domicilio', 'empresa_condicion_iva', 'empresa_ingresos_brutos', 'empresa_fecha_inicio']
 const AFIP_ALL_KEYS = [...AFIP_BASIC_KEYS, ...EMISOR_KEYS]
@@ -569,6 +583,15 @@ const descs = {
   telegram_chat_id: 'Chat ID o ID del canal donde se manda el aviso (lo da @userinfobot)',
   alerta_resumen_diario: 'Manda todos los días a la noche un "todo bien" con el estado de los respaldos. Es la prueba de que las alertas andan',
   ticket_nombre: 'Nombre comercial que sale arriba del ticket',
+  ticket_alias_1: 'Alias para transferencias que sale en el ticket (opcional)',
+  ticket_alias_2: 'Segundo alias para transferencias (opcional)',
+  ticket_alias_3: 'Tercer alias para transferencias (opcional)',
+  ticket_titular_1: 'Titular de la cuenta que sale en el ticket (opcional)',
+  ticket_titular_2: 'Segundo titular (opcional)',
+  ticket_titular_3: 'Tercer titular (opcional)',
+  ticket_telefono_1: 'Teléfono de contacto que sale en el ticket (opcional)',
+  ticket_telefono_2: 'Segundo teléfono (opcional)',
+  ticket_telefono_3: 'Tercer teléfono (opcional)',
   deposito_lat: 'Latitud del depósito: punto de partida de las hojas de ruta',
   deposito_lng: 'Longitud del depósito: punto de partida de las hojas de ruta',
   empresa_nombre: 'Razón Social para facturas electrónicas',
@@ -1165,6 +1188,36 @@ onMounted(async () => {
           hint="Sale arriba de cada ticket. Si lo dejás vacío se usa la razón social."
           :input-attrs="{ maxlength: 60 }"
         />
+        <div class="space-y-3">
+          <div>
+            <p class="text-xs font-semibold text-slate-700 dark:text-slate-300">Detalles para transferencias y contacto</p>
+            <p class="mt-0.5 text-[11px] text-slate-400">Todos opcionales. Salen al pie del ticket antes de la firma; podés cargar hasta 3 de cada uno.</p>
+          </div>
+          <div>
+            <p class="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Alias</p>
+            <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <BaseInput v-model="config.ticket_alias_1" label="Alias 1" placeholder="Ej: mi.negocio" :input-attrs="{ maxlength: 60 }" />
+              <BaseInput v-model="config.ticket_alias_2" label="Alias 2" placeholder="Opcional" :input-attrs="{ maxlength: 60 }" />
+              <BaseInput v-model="config.ticket_alias_3" label="Alias 3" placeholder="Opcional" :input-attrs="{ maxlength: 60 }" />
+            </div>
+          </div>
+          <div>
+            <p class="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Titular</p>
+            <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <BaseInput v-model="config.ticket_titular_1" label="Titular 1" placeholder="Ej: Juan Pérez" :input-attrs="{ maxlength: 60 }" />
+              <BaseInput v-model="config.ticket_titular_2" label="Titular 2" placeholder="Opcional" :input-attrs="{ maxlength: 60 }" />
+              <BaseInput v-model="config.ticket_titular_3" label="Titular 3" placeholder="Opcional" :input-attrs="{ maxlength: 60 }" />
+            </div>
+          </div>
+          <div>
+            <p class="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Teléfono</p>
+            <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <BaseInput v-model="config.ticket_telefono_1" label="Teléfono 1" placeholder="Ej: 388 400-0000" :input-attrs="{ maxlength: 40 }" />
+              <BaseInput v-model="config.ticket_telefono_2" label="Teléfono 2" placeholder="Opcional" :input-attrs="{ maxlength: 40 }" />
+              <BaseInput v-model="config.ticket_telefono_3" label="Teléfono 3" placeholder="Opcional" :input-attrs="{ maxlength: 40 }" />
+            </div>
+          </div>
+        </div>
         <BaseButton variant="primary" :loading="saving" @click="saveConfig(TICKET_KEYS)">
           <i class="fa-solid fa-floppy-disk"></i> Guardar
         </BaseButton>
